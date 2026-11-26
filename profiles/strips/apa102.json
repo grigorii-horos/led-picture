@@ -1,0 +1,1 @@
+{"id": "apa102", "chip": "APA102", "description": "data + clock, 5-bit global brightness per LED", "protocol": "spi", "color_order": "BGR", "global_brightness_levels": 32, "ma_per_channel": 20, "idle_ma_per_led": 1, "max_data_rate_hz": 1000000, "recommended_data_rate_hz": 200000, "voltage": 5, "tested": false}

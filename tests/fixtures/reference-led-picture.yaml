@@ -1,0 +1,359 @@
+# The hand-written ESPHome config of the reference picture before profiles (2026-11), kept as
+# the expected output of tools/build.py for profiles/devices/picture-13x11-hd107s.json.
+# LED "picture": HD107S strip (APA102-compatible, SPI) behind a white canvas.
+# Board: Seeed XIAO ESP32S3 with its external U.FL antenna attached.
+# Wiring: D10/GPIO9 -> DI, D8/GPIO7 -> CI (47 R in each), 5V/GND to the strip input.
+# Power: 5 V 6 A PSU; never USB and PSU at the same time (no D1 diode yet).
+# Grid: 13 columns x 11 LEDs = 143, vertical strips, serpentine, first LED bottom-left
+# going up. Animations come in as compiled .led files (led-picture/led.py, Claude only;
+# no pictures since 2026-11-17) over the actions upload_*, play, delete; colours are raw
+# LED values, row-major from the top-left corner. Switching: select "Animation" in HA.
+# 2026-11-16: two ESP32-C3 SuperMini boards never joined the home router ('Auth
+# Expired'); ESP32-S3 boards do, hence the XIAO. WLED ran here too; owner preferred ESPHome.
+esphome:
+  name: led-picture
+  friendly_name: LED Picture
+  # animation library + player: PSRAM + raw flash partition "frames"
+  # (led-picture/player.h); the last played animation comes back after power loss
+  includes:
+    - ../player.h
+  on_boot:
+    priority: -100
+    then:
+      - lambda: |-
+          led_player::init();
+          led_player::fill_options(id(animation_select));
+          led_player::http_start();  // HTTP control on port 80
+          const std::string last(id(last_played).data(), strnlen(id(last_played).data(), 32));
+          if (!last.empty()) led_player::play(last);
+
+external_components:
+  # apa102_like: brightness via the strip's 5-bit per-LED field (32 levels)
+  - source:
+      type: local
+      path: ../components
+
+esp32:
+  board: seeed_xiao_esp32s3
+  flash_size: 8MB
+  # own table (USB flash 2026-11-17): 2 x 3 MB app, 1.9 MB "frames"
+  partitions: ../partitions/8mb.csv
+  framework:
+    type: esp-idf
+
+psram:
+  mode: octal
+  speed: 80MHz
+
+logger:
+
+api:
+  encryption:
+    key: !secret led_picture_api_key
+  actions:
+    # HA services esphome.led_picture_*. Pixels are raw LED values 0xRRGGBB (no
+    # gamma), row-major from the top-left corner, 143 per frame.
+    # upload a compiled animation (led-picture/led.py) in parts, one HA -> ESPHome
+    # message is limited to ~64 KB: upload_begin -> upload_data ... -> upload_end
+    # (saves to the library and plays). data = ints of 3 bytes each.
+    - action: upload_begin
+      variables:
+        name: string
+        size: int
+      then:
+        - lambda: led_player::upload_begin(name, size);
+    - action: upload_data
+      variables:
+        offset: int
+        data: int[]
+      then:
+        - lambda: led_player::upload_data(offset, data);
+    - action: upload_end
+      then:
+        - lambda: |-
+            std::string err;
+            const std::string name(led_player::stage_name);
+            if (led_player::upload_end(err) && led_player::play(name)) {
+              strncpy(id(last_played).data(), name.c_str(), 32);
+            } else {
+              if (err.empty()) led_player::last_status += " (play failed)";
+              ESP_LOGE("led_player", "upload '%s': %s", name.c_str(), err.c_str());
+            }
+        - component.update: library
+        - light.turn_on:
+            id: picture
+            effect: "Picture"
+    - action: play
+      variables:
+        name: string
+      then:
+        - if:
+            condition:
+              lambda: return led_player::play(name);
+            then:
+              - lambda: strncpy(id(last_played).data(), name.c_str(), 32);
+              - light.turn_on:
+                  id: picture
+                  effect: "Picture"
+    # values for the animations' "when" conditions (owner 2026-11-18): set = comma list of
+    # key=value (a bare key = key=true; a new value replaces the old one), clear = keys to
+    # forget ("*" = all). The same over HTTP: /flags?set=season=winter,wind=9&clear=wash
+    - action: flags
+      variables:
+        set: string
+        clear: string
+      then:
+        - lambda: led_player::flags_update(set, clear);
+        - component.update: flags
+    - action: delete
+      variables:
+        name: string
+      then:
+        - lambda: led_player::remove(name);
+        - component.update: library
+
+ota:
+  - platform: esphome
+    password: !secret led_picture_ota_password
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+  manual_ip:
+    static_ip: 192.0.2.36
+    gateway: 192.0.2.1
+    subnet: 255.255.255.0
+    dns1: 192.0.2.200
+  ap:
+    ssid: "LED-Picture Fallback"
+
+captive_portal:
+
+# the board's clock (synced from HA)
+time:
+  - platform: homeassistant
+    id: ha_time
+
+globals:
+  - id: last_played
+    type: std::array<char, 32>
+    restore_value: true
+
+sensor:
+  # PSRAM left after the 6 MB frame buffer (2026-11-26): the margin for Wi-Fi, the inflater, notes
+  - platform: template
+    name: "PSRAM free"
+    unit_of_measurement: KB
+    icon: mdi:memory
+    entity_category: diagnostic
+    accuracy_decimals: 0
+    update_interval: 60s
+    lambda: return heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024.f;
+  - platform: template
+    name: "PSRAM largest block"
+    unit_of_measurement: KB
+    icon: mdi:memory
+    entity_category: diagnostic
+    accuracy_decimals: 0
+    update_interval: 60s
+    lambda: return heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) / 1024.f;
+  # consumption (owner 2026-11-18): an estimate, there is no current sensor. LEDs: from the
+  # colours and the 5-bit level of every frame sent (apa102_like, after the limiter),
+  # averaged over 10 s; + ~0.35 A for the board (ESP32-S3 + Wi-Fi ~0.2 A) and the idle
+  # draw of the 143 LED chips (~0.15 A). 5 V supply.
+  - platform: template
+    id: picture_power
+    name: "Power"
+    unit_of_measurement: W
+    device_class: power
+    state_class: measurement
+    accuracy_decimals: 1
+    update_interval: 10s
+    lambda: |-
+      auto *s = static_cast<esphome::apa102_like::Apa102LikeStrip *>(id(picture).get_output());
+      return (s->take_avg_ma() + 350.f) * 5.f / 1000.f;
+  - platform: copy
+    source_id: picture_power
+    name: "Current"
+    unit_of_measurement: A
+    device_class: current
+    state_class: measurement
+    accuracy_decimals: 2
+    filters:
+      - multiply: 0.2   # W / 5 V
+  - platform: integration
+    sensor: picture_power
+    name: "Energy"
+    time_unit: h
+    unit_of_measurement: kWh
+    device_class: energy
+    state_class: total_increasing
+    accuracy_decimals: 3
+    restore: true
+    integration_method: left
+    filters:
+      - multiply: 0.001   # Wh -> kWh
+
+text_sensor:
+  - platform: template
+    id: playing
+    name: "Animation"
+    icon: mdi:animation-play
+    update_interval: 2s
+    lambda: |-
+      return led_player::current;
+  - platform: template
+    id: library
+    name: "Library"
+    icon: mdi:folder-multiple-image
+    update_interval: 60s
+    lambda: |-
+      return led_player::lib ? led_player::list() : std::string();
+  # a new random value on every start: HA re-sends the values/flags (they live in RAM) when
+  # it changes (homeassistant.event would need "allow actions" in the integration)
+  - platform: template
+    id: boot_id
+    name: "Boot"
+    icon: mdi:restart
+    entity_category: diagnostic
+    update_interval: 60s
+    lambda: |-
+      static char b[9] = {0};
+      if (!b[0]) snprintf(b, sizeof(b), "%08x", (unsigned) esp_random());
+      return std::string(b);
+  # flags that are on, "a,b,c" or "-"
+  - platform: template
+    id: flags
+    name: "Flags"
+    icon: mdi:flag-variant-outline
+    update_interval: 5s
+    lambda: |-
+      return led_player::flags_text();
+  # result of the last upload, read back by led-picture/led.py to confirm it landed
+  # ("<seq> <name>: ok, <free> KB free" or "...: error: ..."); before this the script
+  # reported success when the library was full (2026-11-17)
+  - platform: template
+    id: upload_status
+    name: "Upload status"
+    icon: mdi:upload
+    entity_category: diagnostic
+    update_interval: 1s
+    lambda: |-
+      return led_player::last_status;
+
+# HA control: pick an animation from the library (options built at boot from the
+# library; HA reads them on connect, so new uploads appear after a restart - owner OK)
+# crosstalk compensation (owner 2026-11-22): the canvas spreads each pixel's light onto its
+# neighbours and glows as a whole; the picture subtracts what will arrive (its own shares here,
+# no measurement - compare by eye with the switch)
+switch:
+  - platform: template
+    id: xtalk
+    name: "Crosstalk compensation"
+    icon: mdi:blur-off
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_ON
+
+number:
+  - platform: template
+    id: xtalk_near
+    name: "Crosstalk near"
+    icon: mdi:blur
+    unit_of_measurement: "%"
+    min_value: 0
+    max_value: 10
+    step: 0.5
+    initial_value: 5
+    optimistic: true
+    restore_value: true
+    mode: box
+  - platform: template
+    id: xtalk_refl
+    name: "Crosstalk reflections"
+    icon: mdi:brightness-5
+    unit_of_measurement: "%"
+    min_value: 0
+    max_value: 15
+    step: 0.5
+    initial_value: 3
+    optimistic: true
+    restore_value: true
+    mode: box
+
+select:
+  - platform: template
+    id: animation_select
+    name: "Animation"
+    icon: mdi:animation-play-outline
+    options: ["-"]
+    update_interval: 2s
+    lambda: |-
+      return led_player::current;
+    set_action:
+      - lambda: |-
+          const std::string n(x.c_str(), x.size());
+          if (led_player::play(n)) strncpy(id(last_played).data(), n.c_str(), 32);
+      - light.turn_on:
+          id: picture
+          effect: "Picture"
+
+spi:
+  clk_pin: GPIO7   # D8  -> CI
+  mosi_pin: GPIO9  # D10 -> DI
+
+light:
+  - platform: apa102_like
+    id: picture
+    # main entity of the device: HA shows the device name ("Picture", set in HA)
+    name: None
+    num_leds: 143
+    # low clock: 3.3 V logic without a level shifter; under WLED 2 MHz flickered,
+    # 1 MHz glitched now and then, 500 kHz was fine (ESPHome steps: 1MHz, 200kHz)
+    data_rate: 200kHz
+    # Brightness only in the HD107S 5-bit global field (all 31 levels), colours stay
+    # full 8-bit. No cap (owner 2026-11-17): full white at 100 % would be
+    # 143 x 60 mA = 8.6 A > 6 A PSU, so the limiter lowers the level for such
+    # frames to stay under 5.6 A; ordinary pictures are not affected.
+    max_brightness: 100%
+    max_current: 5600  # owner 2026-11-17; + ESP ~0.2 A + LED idle ~0.15 A on top
+    led_current: 20
+    # USB guard (owner 2026-11-17): with a computer on USB the strip would draw
+    # from the USB port (no D1 diode) - cap to level 2 of 31 and 300 mA
+    usb_max_level: 2
+    usb_max_current: 300
+    brightness_gamma: 1.0  # linear: 31 equal steps; 2.0 left the bottom of the slider at level 1
+    # direct drive: a colour byte goes to the LED channel as is (0-255 = current),
+    # no gamma; animations are stored as linear values (.led matrices) (owner 2026-11-17)
+    gamma_correct: 1.0
+    default_transition_length: 500ms
+    restore_mode: RESTORE_DEFAULT_OFF
+    # switched on without an effect (HA's plain "on" gives a solid colour) -> the animations
+    # (owner 2026-11-19: start with the animation, not a colour); a colour picked while it is
+    # already on stays
+    on_turn_on:
+      - if:
+          condition:
+            lambda: 'return id(picture).get_effect_name() == "None";'
+          then:
+            - light.turn_on:
+                id: picture
+                effect: "Picture"
+    effects:
+      - addressable_lambda:
+          name: "Picture"
+          # 25 fps; a frame takes ~23 ms on the wire at 200 kHz, sent in the background
+          update_interval: 40ms
+          lambda: |-
+            // crosstalk compensation from HA (owner 2026-11-22): on / off and the shares in %
+            led_player::xtalk_on = id(xtalk).state;
+            led_player::xt_near = id(xtalk_near).state / 100.f;
+            led_player::xt_refl = id(xtalk_refl).state / 100.f;
+            led_player::render(it, static_cast<esphome::apa102_like::Apa102LikeStrip *>(id(picture).get_output()));
+      # built-in Rainbow/Twinkle/Fireworks/Flicker/Pulse removed (owner 2026-11-17):
+      # only our animations; E1.31 kept for realtime input
+      - e131:
+          name: "E1.31"  # realtime sACN from LedFx, xLights, Jinx!
+          universe: 1
+          channels: RGB
+
+e131:

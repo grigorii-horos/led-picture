@@ -1,0 +1,1 @@
+{"id": "ws2812b", "chip": "WS2812B", "description": "one data wire, no global brightness: the scale works through the colours", "protocol": "one-wire", "color_order": "GRB", "global_brightness_levels": 0, "ma_per_channel": 12, "idle_ma_per_led": 1, "voltage": 5, "tested": false}

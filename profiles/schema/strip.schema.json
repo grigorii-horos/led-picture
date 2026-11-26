@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "LED strip profile",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["id", "chip", "protocol", "color_order", "global_brightness_levels", "ma_per_channel", "voltage"],
+  "properties": {
+    "id": {"type": "string", "pattern": "^[a-z0-9-]+$"},
+    "chip": {"type": "string"},
+    "description": {"type": "string"},
+    "protocol": {"enum": ["spi", "one-wire"], "description": "spi = data + clock (APA102 family), one-wire = data only (WS2812 family)"},
+    "color_order": {"enum": ["RGB", "RBG", "GRB", "GBR", "BRG", "BGR"]},
+    "white_channel": {"type": "boolean", "default": false},
+    "global_brightness_levels": {"enum": [0, 32], "description": "32 = a 5-bit per-LED brightness field (APA102, HD107S, SK9822); 0 = none (WS2812): brightness only through the colours"},
+    "ma_per_channel": {"type": "number", "exclusiveMinimum": 0, "description": "current of one colour channel at full value, mA"},
+    "idle_ma_per_led": {"type": "number", "minimum": 0, "default": 1},
+    "max_data_rate_hz": {"type": "integer", "minimum": 1},
+    "recommended_data_rate_hz": {"type": "integer", "minimum": 1},
+    "voltage": {"enum": [5, 12, 24]},
+    "tested": {"type": "boolean", "description": "run on real hardware by the project"}
+  }
+}

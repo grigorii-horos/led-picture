@@ -1,0 +1,35 @@
+{
+  "name": "panel-32x8",
+  "friendly_name": "LED Panel 32x8",
+  "board": "esp32-s3-devkitc-1",
+  "flash_size": "8MB",
+  "psram": {
+    "mode": "octal",
+    "speed": "80MHz"
+  },
+  "grid": {
+    "width": 32,
+    "height": 8
+  },
+  "layout": {
+    "start_corner": "top-left",
+    "direction": "columns",
+    "serpentine": true
+  },
+  "strip": "ws2812b",
+  "pins": {
+    "data": "GPIO5"
+  },
+  "power": {
+    "supply_ma": 6000,
+    "limit_ma": 5000,
+    "board_ma": 300
+  },
+  "time_source": "sntp",
+  "timezone": "UTC",
+  "animations_dir": "32x8",
+  "brightness": {
+    "virtual_positions": 0,
+    "modifier_only_levels": 0
+  }
+}

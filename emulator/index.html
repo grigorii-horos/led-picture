@@ -1,0 +1,965 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LED picture: emulator</title>
+<!--
+  Emulator of the led-picture player (esphome/led-picture/player.h) for checks without
+  the board: open this file in a browser, drop .led files (or pick them). Same model:
+  segments with weighted "next", overlays with own random timers, weighted variants (no
+  variant twice in a row), groups, "only" segments, fade in/out with the first frame's
+  fade, frame hold +- jitter, transitions, bri levels. Keep in step with player.h and
+  the parser in led-picture/led.py (parse_led, build_model).
+-->
+<style>
+  :root { --bg:#16171b; --panel:#202127; --fg:#e8e8ea; --dim:#9a9ba3; --acc:#ffb347; --line:#2e3038; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--fg); font:14px/1.4 system-ui, sans-serif; }
+  main { display:grid; grid-template-columns: minmax(0,1fr) 340px; gap:16px; padding:16px; max-width:1200px; margin:auto; }
+  @media (max-width: 820px) { main { grid-template-columns: 1fr; } }
+  h1 { font-size:16px; margin:0 0 8px; font-weight:600; }
+  .panel { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:12px; }
+  #stage { position:relative; width:100%; aspect-ratio: 13 / 11; background:#000; border-radius:8px; overflow:hidden; }
+  #stage canvas { position:absolute; inset:0; width:100%; height:100%; }
+  #glow { filter: blur(14px); opacity:.85; }
+  #drop { border:2px dashed var(--line); border-radius:8px; padding:12px; text-align:center; color:var(--dim); margin-top:12px; }
+  #drop.over { border-color:var(--acc); color:var(--fg); }
+  button, select { background:#2b2d35; color:var(--fg); border:1px solid var(--line); border-radius:6px; padding:5px 9px; font:inherit; cursor:pointer; }
+  button:hover { border-color:var(--acc); }
+  .row { display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin:6px 0; }
+  .lbl { color:var(--dim); font-size:12px; text-transform:uppercase; letter-spacing:.04em; margin-top:10px; }
+  #files button.on { border-color:var(--acc); color:var(--acc); }
+  table { width:100%; border-collapse:collapse; font-size:13px; }
+  td { padding:3px 4px; border-bottom:1px solid var(--line); vertical-align:top; }
+  td.n { text-align:right; color:var(--dim); white-space:nowrap; }
+  .on-seg { color:var(--acc); font-weight:600; }
+  #err { color:#ff7b7b; white-space:pre-wrap; }
+  input[type=range] { width:140px; }
+  code { color:var(--acc); }
+</style>
+</head>
+<body>
+<main>
+  <section>
+    <h1>LED picture <span id="grid">13 × 11</span> — player emulator</h1>
+    <div id="stage"><canvas id="glow" width="130" height="110"></canvas><canvas id="leds" width="650" height="550"></canvas><canvas id="real" width="208" height="176"></canvas></div>
+    <div class="row">
+      <button id="pause">⏸ pause</button>
+      <button id="restart">⟲ restart</button>
+      <label>speed <select id="speed"><option>0.25</option><option>0.5</option><option selected>1</option><option>2</option><option>4</option><option>8</option></select></label>
+      <label>HA brightness <input id="level" type="range" min="1" max="255" value="255"> <span id="levelv">255</span></label>
+      <label>profile <select id="profile"></select></label>
+      <label>view <select id="mode"><option value="canvas" selected>canvas</option><option value="real">realistic</option><option value="leds">LEDs</option></select></label>
+      <label class="realopt">halo <input id="blur" type="range" min="0" max="100" value="25"></label>
+      <label>gamma <input id="gam" type="range" min="1.4" max="3" step="0.1" value="2.2"> <span id="gamv">2.2</span></label>
+      <label>saturation <input id="sat" type="range" min="70" max="160" step="5" value="100"> <span id="satv">100</span> %</label>
+      <label class="realopt">inter-reflections <input id="amb" type="range" min="0" max="5" step="0.5" value="1.5"> <span id="ambv">1.5</span> %</label>
+    </div>
+    <div id="drop">Drop <code>.led</code> files here or <label style="cursor:pointer;color:var(--acc)">choose them<input id="pick" type="file" accept=".led" multiple hidden></label></div>
+    <div id="files" class="row"></div>
+    <div id="err"></div>
+  </section>
+  <aside class="panel">
+    <div><b id="name">—</b> <span id="time" style="color:var(--dim)"></span></div>
+    <div class="lbl">Layer visibility</div>
+    <div id="vis" class="row"></div>
+    <div class="lbl" id="valslbl">Values <span style="color:var(--dim);text-transform:none">- only the keys of this animation; "—" = not set</span></div>
+    <div id="vals" style="display:grid;grid-template-columns:auto 1fr;gap:4px 8px;align-items:center"></div>
+    <div class="lbl">Base</div>
+    <div id="base"></div>
+    <table id="segs"></table>
+    <div class="lbl">Overlays</div>
+    <table id="ovs"></table>
+    <div class="lbl">Log</div>
+    <div id="log" style="font-size:12px;color:var(--dim);max-height:180px;overflow:auto"></div>
+  </aside>
+</main>
+<script src="profiles.js"></script>
+<script>
+"use strict";
+let W = 13, H = 11, N = 143;   // the grid of the loaded file (@size, default 13x11)
+const MAX_ACTIVE = 4, MAX_NEXT = 16, MAX_VAR = 4, MAX_CNT = 8;
+// frames only mix (fade N, 0 = at once); cut / dip / wipe / slide / dissolve dropped 2026-11-21 (= led.py)
+const EASE = {"linear":0,"smooth":2};
+const PLAY = ["loop","once","pingpong","loop-from"];
+
+// ------------------------------------------------------------ parser (= led-picture/led.py)
+// values (= player.h, LD11): "season=winter|autumn+!time=night,wind>8" -> [[true lits], [false lits]]
+const LIT_RE = /^[A-Za-z_][\w-]*(?:=[\w.-]+(?:\|[\w.-]+)*|(?:<=|>=|<|>)-?\d+(?:\.\d+)?)?$/;
+function parseWhen(expr, no) {
+  return expr.split(",").map(term => { const st = [], cl = [];
+    term.split("+").forEach(lit => { lit = lit.trim(); const nm = lit.replace(/^!/, "");
+      if (!LIT_RE.test(nm) || nm.length > 31) throw new Error(`line ${no}: when - '${lit}'`);
+      (lit[0] === "!" ? cl : st).push(nm); }); return [st, cl]; });
+}
+function litTrue(l) {           // key | key=a|b | key<n key>n key<=n key>=n
+  const m = /^([A-Za-z_][\w-]*)(?:(<=|>=|<|>|=)(.*))?$/.exec(l);
+  const v = VALS.get(m[1]);
+  if (!m[2]) return v === "true";
+  if (v === undefined) return false;
+  if (m[2] === "=") return m[3].split("|").includes(v);
+  const x = Number(v), r = Number(m[3]); if (v === "" || isNaN(x)) return false;
+  return m[2] === "<" ? x < r : m[2] === ">" ? x > r : m[2] === "<=" ? x <= r : x >= r;
+}
+function takeOpt(args, key) { const k = args.indexOf(key); if (k < 0) return null; const v = args[k + 1]; args.splice(k, 2); return v; }
+let VALS = new Map();           // key -> value, set in the emulator (the "values" controls)
+const condOk = alts => !alts || !alts.length || alts.some(([st, cl]) => st.every(litTrue) && !cl.some(litTrue));
+function parseMs(tok) {
+  const m = /^(\d+)(?:±(\d+)|\+-(\d+))?$/.exec(tok);
+  if (!m) throw new Error("not a time: " + tok);
+  return [+m[1], +(m[2] || m[3] || 0)];
+}
+function parseProps(tokens, props, where) {
+  for (let i = 0; i < tokens.length; i++) {
+    const t = tokens[i];
+    if ((t === "hold" || t === "fade" || t === "bri") && i + 1 < tokens.length) {
+      const v = tokens[++i];
+      if (t === "hold") [props.hold, props.jitter] = parseMs(v);
+      else if (t === "fade") props.fade = parseMs(v)[0];
+      else { props.bri = parseInt(v); if (props.bri < -8 || props.bri > 8) throw new Error(where + ": bri outside ±8"); }
+      continue;
+    }
+    throw new Error(`${where}: unclear '${t}'` + (t === "cut" ? " - write 'fade 0'" : ""));
+  }
+}
+function placesOf(spec, n, no) {
+  const out = [];
+  spec.split(",").forEach(part => {
+    const r = /^(\d+)(?:-(\d+))?$/.exec(part), a = r ? +r[1] : 0, b = r ? +(r[2] || r[1]) : -1;
+    if (!r || a > b || b >= n) throw new Error(`line ${no}: places '${spec}'`);
+    for (let i = a; i <= b; i++) out.push(i);
+  });
+  return out;
+}
+function msOf(tok, no) {
+  const m = /^(\d+(?:\.\d+)?)(ms|s)?$/.exec(tok);
+  if (!m) throw new Error(`line ${no}: time '${tok}'`);
+  return Math.round(+m[1] * (m[2] === "s" ? 1000 : 1));
+}
+function parseLed(text) {
+  const d = {hold:0, jitter:0, fade:400, bri:0};
+  const meta = {ease:"linear", play:"loop", loop_from:0, events:[], segments:[], start:null, overlays:[], alpha:[], layers:["base"], starts:{},
+                sprites:{}, clips:{}};
+  const frames = [], propsList = [];
+  const lines = text.split(/\r?\n/);
+  setSize(13, 11);
+  // a frame line: "[props] : N:RRGGBB N:RRGGBBAA ..." - before the colon how to show it
+  // (empty = the @defaults), after it pixels by number (0 = top-left, row-major); unlisted = transparent
+  // "[props] : PIXELS" = the whole frame (unlisted pixels: no colour); "[props] +: PIXELS" =
+  // changes from the line above, "...:-" takes the colour away; PIXELS: "1-12,20,24:RRGGBB[AA]"
+  const addFrame = (propsTxt, spec, no) => {
+    let diff = false;
+    propsTxt = propsTxt.trimEnd();
+    if (propsTxt.endsWith("+")) { diff = true; propsTxt = propsTxt.slice(0, -1); }
+    if (diff && !frames.length) throw new Error(`line ${no}: '+:' in the first frame`);
+    const pr = {};
+    parseProps(propsTxt.trim().split(/\s+/).filter(Boolean), pr, `line ${no}`);
+    const rgb = diff ? frames[frames.length - 1].slice() : new Array(N).fill(0);
+    const prevA = diff ? meta.alpha[meta.alpha.length - 1] : null;
+    const al = diff ? (prevA ? prevA.slice() : new Array(N).fill(255)) : new Array(N).fill(0);
+    spec.trim().split(/\s+/).filter(Boolean).forEach(tok => {
+      const m = /^([\d,-]+):(?:([0-9a-fA-F]{6})([0-9a-fA-F]{2})?|(-))$/.exec(tok);
+      if (!m) throw new Error(`line ${no}: '${tok}' - expected 1-12,20:RRGGBB[AA] or ...:-`);
+      m[1].split(",").forEach(part => {
+        const r = /^(\d+)(?:-(\d+))?$/.exec(part), a = r ? +r[1] : 0, b = r ? +(r[2] || r[1]) : -1;
+        if (!r || a > b || b >= N) throw new Error(`line ${no}: '${tok}' - numbers 0-${N - 1}`);
+        for (let i = a; i <= b; i++) {
+          if (m[4]) { rgb[i] = 0; al[i] = 0; } else { rgb[i] = parseInt(m[2], 16); al[i] = m[3] ? parseInt(m[3], 16) : 255; }
+        }
+      });
+    });
+    frames.push(rgb); meta.alpha.push(al.every(a => a === 255) ? null : al); propsList.push(Object.keys(pr).length ? pr : null);
+  };
+  lines.forEach((raw, i) => {
+    const no = i + 1, line = raw.trim();
+    if (!line || line.startsWith("#")) return;
+    if (line.startsWith("@")) {
+      const parts = line.slice(1).split(/\s+/), key = parts[0], args = parts.slice(1), rest = args.join(" ");
+      if (key === "size") {   // LD16: the grid the file is drawn for
+        const m = /^(\d+)x(\d+)$/.exec(args[0] || "");
+        if (!m || +m[1] < 1 || +m[1] > 255 || +m[2] < 1 || +m[2] > 255) throw new Error(`line ${no}: @size WxH, e.g. @size 16x16`);
+        if (frames.length) throw new Error(`line ${no}: @size must come before the first frame`);
+        setSize(+m[1], +m[2]);
+      }
+      else if (key === "ms") { d.hold = 0; d.fade = parseInt(args[0]); }
+      else if (key === "hold") [d.hold, d.jitter] = parseMs(args[0]);
+      else if (key === "fade") d.fade = args[0] === "off" ? 0 : parseMs(args[0])[0];
+      else if (key === "transition") throw new Error(`line ${no}: @transition was removed - fade N (0 = cut)`);
+      else if (key === "ease") { const e = args[0] === "spline" ? "smooth" : args[0];
+        if (!(e in EASE)) throw new Error(`line ${no}: ease (linear | smooth)`); meta.ease = e; }
+      else if (key === "play") { if (!PLAY.includes(args[0])) throw new Error(`line ${no}: play`); meta.play = args[0]; if (args[0] === "loop-from") meta.loop_from = parseInt(args[1]) - 1; }
+      else if (key === "bri") d.bri = parseInt(args[0]);
+      else if (key === "event") {
+        const m = /^(\d+)-(\d+)\s+every\s+(\d+)-(\d+)s?$/.exec(rest);
+        if (!m) throw new Error(`line ${no}: @event A-B every MIN-MAX`);
+        meta.events.push([+m[1] - 1, +m[2] - 1, +m[3], +m[4]]);
+      } else if (key === "counter") {
+        const a_ = args.slice(), w_ = takeOpt(a_, "when");
+        const c = {min:0, max:255, when: w_ ? parseWhen(w_, no) : []};
+        for (let k = 1; k + 1 < a_.length; k += 2) c[a_[k]] = +a_[k + 1];
+        ((meta.counters = meta.counters || {})[a_[0]] = meta.counters[a_[0]] || []).push(c);   // first that holds wins
+      } else if (key === "segment") {
+        let cnt = [], r_ = rest, when = [];
+        const cm_ = /\s+count\s+([\w,-]+)/.exec(r_);
+        if (cm_) { cnt = cm_[1].split(","); r_ = r_.replace(cm_[0], ""); }
+        const wm_ = /\s+when\s+(\S+)/.exec(r_);
+        if (wm_) { when = parseWhen(wm_[1], no); r_ = r_.replace(wm_[0], ""); }
+        const m = /^([\w-]+)\s+(?:(\d+)-(\d+)|clip\s+([\w-]+))(?:\s+next\s+(.+))?$/.exec(r_);
+        if (!m) throw new Error(`line ${no}: @segment NAME A-B|clip CLIP [count C,C] [next ...]`);
+        let next = null;
+        if (m[5]) next = m[5].trim() === "-" ? [] : m[5].trim().split(/\s+/).map(t => { const [n, w] = t.split(":"); return [n, w ? +w : 1]; });
+        meta.segments.push(m[4] ? {name:m[1], clip:m[4], next, layer:meta.layers.length - 1, count:cnt, when}
+                                : {name:m[1], a:+m[2] - 1, b:+m[3] - 1, next, layer:meta.layers.length - 1, count:cnt, when});
+      } else if (key === "sprite") {
+        const m = /^([\w-]+)\s+(\d+)x(\d+)\s*:(.*)$/.exec(rest);
+        if (!m) throw new Error(`line ${no}: @sprite NAME WxH : places:colour ... | ...`);
+        const w = +m[2], h = +m[3];
+        const phases = m[4].split("|").map(ph => {
+          const px = Array.from({length:w * h}, () => [0, 0, 0, 0]);
+          ph.trim().split(/\s+/).filter(Boolean).forEach(tok => {
+            const t = /^([\d,-]+):([0-9a-fA-F]{6})([0-9a-fA-F]{2})?$/.exec(tok);
+            if (!t) throw new Error(`line ${no}: '${tok}'`);
+            const v = parseInt(t[2], 16), a = t[3] ? parseInt(t[3], 16) : 255;
+            placesOf(t[1], w * h, no).forEach(i => px[i] = [(v >> 16) & 255, (v >> 8) & 255, v & 255, a]);
+          });
+          return px;
+        });
+        meta.sprites[m[1]] = {w, h, phases};
+      } else if (key === "mask") {
+        throw new Error(`line ${no}: @mask was removed - depth is the order of layers, foreground is @layer NAME sync N`);
+      } else if (key === "clip") {
+        if (args.length < 4 || args[2] !== "path") throw new Error(`line ${no}: @clip NAME SPRITE path T:X,Y ...`);
+        const c = {name:args[0], sprite:args[1], pts:[], inout:false, wob:[], phaseMs:0, snap:false, flip:false, trail:false};
+        let i = 3;
+        while (i < args.length && args[i].includes(":") && args[i].includes(",")) {
+          const [t, xy] = args[i].split(":"), [x, y] = xy.split(",");
+          c.pts.push([msOf(t, no), +x, +y]); i++;
+        }
+        while (i < args.length) {
+          const k = args[i];
+          if (k === "ease") { c.inout = args[i + 1] === "inout"; i += 2; }
+          else if (k === "wobble") {
+            const w = [args[i + 1] === "y" ? 1 : 0, +args[i + 2], msOf(args[i + 3], no), 0]; i += 4;
+            if (i < args.length && /^(\d*\.\d+|0|1)$/.test(args[i])) { w[3] = +args[i]; i++; }
+            c.wob.push(w);
+          } else if (k === "phases") { c.phaseMs = msOf(args[i + 1], no); i += 2; }
+          else if (k === "snap" || k === "flip" || k === "trail") { c[k] = true; i++; }
+          else if (k === "fade") { c.fade = [msOf(args[i + 1]), msOf(args[i + 2])]; i += 3; }
+          else if (k === "mask") throw new Error(`line ${no}: @clip: masks no longer exist`);
+          else throw new Error(`line ${no}: @clip: unclear '${k}'`);
+        }
+        meta.clips[c.name] = c;
+      } else if (key === "layer") {
+        const a_ = args.slice(); meta.layers.push(a_.shift() || "layer" + meta.layers.length);
+        const li = meta.layers.length - 1, sy = takeOpt(a_, "sync"), z = takeOpt(a_, "z"), w_ = takeOpt(a_, "when");
+        if (a_.length) throw new Error(`line ${no}: @layer NAME [sync N] [z Z] [when CONDITION]`);
+        if (sy) (meta.layerSync = meta.layerSync || {})[li] = +sy;
+        if (z !== null) (meta.layerZ = meta.layerZ || {})[li] = +z;
+        if (w_) (meta.layerWhen = meta.layerWhen || {})[li] = parseWhen(w_, no);
+      } else if (key === "begin") {      // @begin A-B% | A-B (frames of the start segment, 1 = its first)
+        const m = /^(\d+)(?:-(\d+))?(%?)$/.exec(args.join(""));
+        if (!m) throw new Error(`line ${no}: @begin A-B% or A-B`);
+        (meta.layerBegin = meta.layerBegin || {})[meta.layers.length - 1] = [m[3] ? 1 : 2, +m[1], +(m[2] || m[1])];
+      } else if (key === "variant") {     // @variant NAME [frames +N] [clips +M] [when C] (this layer; 0 = base)
+        const a_ = args.slice(), vn = a_.shift(), fo = takeOpt(a_, "frames"), co = takeOpt(a_, "clips"), w_ = takeOpt(a_, "when");
+        (meta.variants = meta.variants || []).push({name: vn, layer: meta.layers.length - 1, foff: +(fo || 0), coff: +(co || 0),
+          when: w_ ? parseWhen(w_, no) : []});
+      } else if (key === "level") {      // LD15: @level ±N when COND (whole-scene brightness shift, scale steps)
+        const a_ = args.slice(), w_ = takeOpt(a_, "when");
+        (meta.levels = meta.levels || []).push([Math.max(-8, Math.min(8, parseInt(a_[0]))), w_ ? parseWhen(w_, no) : []]);
+      } else if (key === "speed") {
+        const a_ = args.slice(), w_ = takeOpt(a_, "when"), li = meta.layers.length - 1;
+        ((meta.layerSpeed = meta.layerSpeed || {})[li] = meta.layerSpeed[li] || []).push([+a_[0], w_ ? parseWhen(w_, no) : []]);
+      }
+      else if (key === "start") { meta.starts[meta.layers.length - 1] = args[0]; if (meta.layers.length === 1) meta.start = args[0]; }
+      else if (key === "overlay") {
+        const m = /^([\w-]+)\s+(\S+)\s+every\s+(\d+)-(\d+)s?((?:\s+(?:group|only|count|when)\s+\S+)*)$/.exec(rest);
+        if (!m) throw new Error(`line ${no}: @overlay NAME A-B[:W][,..] every MIN-MAX [group G] [only S,S]`);
+        const v = m[2].split(",").map(x => {
+          const vm = /^(\d+)-(\d+)(?::(\d+))?$/.exec(x), cm = /^([A-Za-z_][\w-]*)(?::(\d+))?$/.exec(x);
+          if (vm) return [+vm[1] - 1, +vm[2] - 1, +(vm[3] || 1)];
+          if (cm) return [cm[1], null, +(cm[2] || 1)];
+          throw new Error(`line ${no}: variant ${x}`);
+        });
+        const o = {name:m[1], var:v, lo:+m[3], hi:+m[4], group:null, only:[]};
+        const opts = m[5].trim().split(/\s+/).filter(Boolean);
+        for (let k = 0; k < opts.length; k += 2) { if (opts[k] === "group") o.group = opts[k + 1]; else if (opts[k] === "count") o.count = opts[k + 1].split(","); else if (opts[k] === "when") o.when = parseWhen(opts[k + 1], no); else o.only = opts[k + 1].split(","); }
+        meta.overlays.push(o);
+      } else throw new Error(`line ${no}: unknown @${key}`);
+      return;
+    }
+    const ci = line.indexOf(":");
+    if (ci >= 0) { addFrame(line.slice(0, ci), line.slice(ci + 1), no); return; }
+    throw new Error(`line ${no}: expected a frame '[properties] : N:RRGGBB ...' or an @directive`);
+  });
+  if (!frames.length) throw new Error("no frames at all");
+  const recs = propsList.map(p => Object.assign({}, d, p || {}));
+  return {frames, recs, meta};
+}
+function buildModel({frames, recs, meta}) {
+  frames = frames.slice(); recs = recs.slice();
+  let alphas = meta.alpha.slice();
+  const ovs = [];
+  for (let k = 0; k < meta.events.length; k += MAX_VAR) {
+    const chunk = meta.events.slice(k, k + MAX_VAR);
+    ovs.push({name:"event" + (k + 1), var:chunk.map(e => [e[0], e[1], 1]), lo:Math.min(...chunk.map(e => e[2])), hi:Math.max(...chunk.map(e => e[3])), group:"_events", only:[]});
+  }
+  ovs.push(...meta.overlays);
+  let segs, start, names;
+  if (meta.segments.length) {
+    names = meta.segments.map(s => s.name);
+    if (meta.layers.length > 12) throw new Error("no more than 12 layers");
+    const starts = {};
+    meta.layers.forEach((ln, li) => {
+      const own = meta.segments.filter(s => s.layer === li).map(s => s.name);
+      if ((meta.layerSync || {})[li] !== undefined) { if (own.length) throw new Error(`layer ${ln}: sync - without its own @segment`); return; }
+      if (!own.length) throw new Error(`layer ${ln}: no @segment at all`);
+      const st = meta.starts[li] || own[0];
+      if (!own.includes(st)) throw new Error(`@start ${st}: not a segment of layer ${ln}`);
+      starts[li] = st;
+    });
+    var clipNames = Object.keys(meta.clips);
+    segs = meta.segments.map(s => {
+      const nxt = s.next === null ? [[s.name, 1]] : s.next;
+      nxt.forEach(([n]) => {
+        if (!names.includes(n)) throw new Error(`@segment ${s.name}: no segment '${n}'`);
+        if (meta.segments[names.indexOf(n)].layer !== s.layer) throw new Error(`@segment ${s.name}: '${n}' is from another layer`);
+      });
+      if (s.clip) {
+        if (!clipNames.includes(s.clip)) throw new Error(`@segment ${s.name}: no clip '${s.clip}'`);
+        if (s.layer === 0) throw new Error(`@segment ${s.name}: a clip only in layers`);
+        return {clip:clipNames.indexOf(s.clip), a:0, b:0, next:nxt.map(([n, w]) => [names.indexOf(n), w]), name:s.name, layer:s.layer, start:starts[s.layer] === s.name};
+      }
+      return {a:s.a, b:s.b, next:nxt.map(([n, w]) => [names.indexOf(n), w]), name:s.name, layer:s.layer, start:starts[s.layer] === s.name};
+    });
+    start = names.indexOf(starts[0]);
+  } else {
+    names = [];
+    const ev = new Set(); meta.events.forEach(([a, b]) => { for (let i = a; i <= b; i++) ev.add(i); });
+    let order = frames.map((_, i) => i).filter(i => !ev.has(i)); if (!order.length) order = [0];
+    if (meta.play === "pingpong" && order.length > 2) {
+      const back = order.slice(1, -1).reverse(), base = frames.length;
+      back.forEach(i => { frames.push(frames[i]); recs.push(recs[i]); alphas.push(alphas[i]); });
+      order = order.concat(back.map((_, k) => base + k));
+    }
+    const runs = [];
+    order.forEach(i => {
+      const r = runs[runs.length - 1];
+      if (r && r[1] === i - 1 && !(meta.play === "loop-from" && i === meta.loop_from)) r[1] = i; else runs.push([i, i]);
+    });
+    segs = runs.map(([a, b], k) => {
+      let next;
+      if (k + 1 < runs.length) next = [[k + 1, 1]];
+      else if (meta.play === "once") next = [];
+      else if (meta.play === "loop-from") { const j = runs.findIndex(r => r[0] <= meta.loop_from && meta.loop_from <= r[1]); next = [[Math.max(0, j), 1]]; }
+      else next = [[0, 1]];
+      return {a, b, next, name: runs.length > 1 ? "part " + (k + 1) : "loop", layer:0, start:k === 0};
+    });
+    start = 0;
+  }
+  const groups = [...new Set(ovs.filter(o => o.group).map(o => o.group))].sort();
+  const outOvs = ovs.map(o => {
+    let mask = 0;
+    o.only.forEach(n => { if (!names.includes(n)) throw new Error(`@overlay ${o.name}: no segment '${n}'`); mask |= 1 << names.indexOf(n); });
+    const cn = Object.keys(meta.clips);
+    const vars = o.var.map(([a, b, w]) => {
+      if (b === null) { if (!cn.includes(a)) throw new Error(`@overlay ${o.name}: no clip '${a}'`); return [-2 - cn.indexOf(a), -2 - cn.indexOf(a), w]; }
+      return [a, b, w];
+    });
+    return {name:o.name, var:vars, lo:o.lo, hi:Math.max(o.lo, o.hi), group:o.group ? groups.indexOf(o.group) + 1 : 0, mask};
+  });
+  // frames as Float32 RGB + alpha
+  const rgb = frames.map(f => { const a = new Float32Array(N * 3); f.forEach((c, i) => { a[i*3] = (c >> 16) & 255; a[i*3+1] = (c >> 8) & 255; a[i*3+2] = c & 255; }); return a; });
+  const alpha = alphas.map(al => { const a = new Float32Array(N); for (let i = 0; i < N; i++) a[i] = al ? al[i] / 255 : 1; return a; });
+  const clipsArr = Object.values(meta.clips).map(c => {
+    if (!meta.sprites[c.sprite]) throw new Error(`@clip ${c.name}: no sprite '${c.sprite}'`);
+    return Object.assign({}, c, {spr:meta.sprites[c.sprite]});
+  });
+  const cn = Object.keys(meta.counters || {});
+  const cmask = (l, where) => (l || []).reduce((m, c) => { if (!cn.includes(c)) throw new Error(`${where}: no counter '${c}'`); return m | 1 << cn.indexOf(c); }, 0);
+  if (meta.segments.length === segs.length) segs.forEach((s, i) => { s.cnt = cmask(meta.segments[i].count, "@segment " + s.name); s.when = meta.segments[i].when || []; });
+  outOvs.forEach((o, i) => { o.cnt = cmask(ovs[i].count, "@overlay " + o.name); o.when = ovs[i].when || []; });
+  const counters = cn.map(n => ({name:n, recs:meta.counters[n]}));
+  const flagNames = [...new Set([...meta.segments.flatMap(s => s.when || []), ...ovs.flatMap(o => o.when || []),
+    ...Object.values(meta.layerWhen || {}).flat(), ...Object.values(meta.layerSpeed || {}).flatMap(v => v.flatMap(x => x[1])),
+    ...cn.flatMap(n => meta.counters[n].flatMap(r => r.when)), ...(meta.variants || []).flatMap(v => v.when)].flatMap(([st, cl]) => [...st, ...cl]))];
+  return {layerBegin: meta.layerBegin || {}, variants: meta.variants || [], counters, flagNames, layerZ: meta.layerZ || {}, layerWhen: meta.layerWhen || {}, layerSpeed: meta.layerSpeed || {}, levels: meta.levels || [], rgb, alpha, recs, segs, ovs:outOvs, start, ease:EASE[meta.ease], clips:clipsArr, layerNames: meta.segments.length ? meta.layers : ["base"], layerSync: meta.layerSync || {}};
+}
+
+// ------------------------------------------------------------ player (= player.h)
+let M = null, now = 0;
+let VIS = {base: true, ov: true, layers: {}};   // what to draw (emulator only)
+let P;   // player state
+const rnd = (lo, hi) => hi <= lo ? lo : lo + Math.floor(Math.random() * (hi - lo + 1));
+// a clip on a layer / overlay is the frame index -2 - clip (-1 = transparent)
+const clipOf = f => f <= -2 ? -2 - f : -1;
+const clipDur = c => { const p = M.clips[c].pts; return p.length ? p[p.length - 1][0] : 0; };
+const holdOf = f => { if (f <= -2) return clipDur(clipOf(f)); if (f < 0) return 0; const r = M.recs[f]; return Math.max(0, r.hold + (r.jitter ? rnd(0, 2 * r.jitter) - r.jitter : 0)); };
+const fadeOf = f => f < 0 ? 0 : M.recs[f].fade;
+const briOf = f => f >= 0 ? M.recs[f].bri : 0;
+const segFirst = sg => M.segs[sg].clip !== undefined ? -2 - M.segs[sg].clip : M.segs[sg].a;
+function clipPosAt(c, t) {
+  let k = 0; while (k + 1 < c.pts.length && t >= c.pts[k + 1][0]) k++;
+  let [, x, y] = c.pts[k];
+  if (k + 1 < c.pts.length) {
+    const [ta, xa, ya] = c.pts[k], [tb, xb, yb] = c.pts[k + 1];
+    let u = tb > ta ? (t - ta) / (tb - ta) : 1; u = Math.max(0, Math.min(1, u)); if (c.inout) u = u * u * (3 - 2 * u);
+    x = xa + (xb - xa) * u; y = ya + (yb - ya) * u;
+  }
+  c.wob.forEach(([ax, amp, per, ph]) => { const v = amp * Math.sin(2 * Math.PI * ((t % per) / per + ph)); if (ax) y += v; else x += v; });
+  return [x, y];
+}
+function clipRender(ci, t) {   // -> {rgb:Float32Array(N*3), a:Float32Array(N)}
+  const c = M.clips[ci], sp = c.spr, rgb = new Float32Array(N * 3), al = new Float32Array(N);
+  let [x, y] = clipPosAt(c, t);
+  const phase = c.phaseMs && sp.phases.length > 1 ? Math.floor(t / c.phaseMs) % sp.phases.length : 0, pp = sp.phases[phase];
+  if (c.snap) { x = Math.round(x); y = Math.round(y); }
+  const x0 = Math.floor(x), y0 = Math.floor(y), fx = x - x0, fy = y - y0;
+  const dur = c.pts[c.pts.length - 1][0], [fi, fo] = c.fade || [0, 0];   // fade in / out
+  let fa = 1; if (fi && t < fi) fa = t / fi; if (fo && t + fo > dur) fa = Math.min(fa, t >= dur ? 0 : (dur - t) / fo);
+  for (let sy = 0; sy < sp.h; sy++) for (let sx = 0; sx < sp.w; sx++) {
+    const q = pp[sy * sp.w + (c.flip ? sp.w - 1 - sx : sx)]; if (!q[3]) continue;
+    const a = q[3] / 255 * fa;
+    for (let dy = 0; dy < 2; dy++) for (let dx = 0; dx < 2; dx++) {
+      const w = (dx ? fx : 1 - fx) * (dy ? fy : 1 - fy) * a; if (w <= 0) continue;
+      const X = x0 + sx + dx, Y = y0 + sy + dy; if (X < 0 || X >= W || Y < 0 || Y >= H) continue;
+      const p = Y * W + X;
+      for (let j = 0; j < 3; j++) rgb[p * 3 + j] += q[j] * w; al[p] += w;
+    }
+  }
+  for (let p = 0; p < N; p++) if (al[p] > 0) { for (let j = 0; j < 3; j++) rgb[p * 3 + j] /= al[p]; al[p] = Math.min(1, al[p]); }
+  if (c.snap && c.trail) {        // a fading 1/3 trace where it stood before its last step (= player.h)
+    const cur = clipPosAt(c, t).map(Math.round); let first = 0, prev = null, interval = 600;
+    for (let d = 20; d <= 600 && d <= t; d += 20) {
+      const q = clipPosAt(c, t - d).map(Math.round);
+      if (!first) { if (q[0] !== cur[0] || q[1] !== cur[1]) { first = d; prev = q; } }
+      else if (q[0] !== prev[0] || q[1] !== prev[1]) { interval = d - first; break; }
+    }
+    const life = Math.min(200, .6 * interval);
+    if (first && first < life) {
+      const ta = (1 / 3) * (1 - first / life) * fa;
+      const tph = c.phaseMs && sp.phases.length > 1 ? Math.floor((t - first) / c.phaseMs) % sp.phases.length : 0, tp = sp.phases[tph];
+      for (let sy = 0; sy < sp.h; sy++) for (let sx = 0; sx < sp.w; sx++) {
+        const q = tp[sy * sp.w + (c.flip ? sp.w - 1 - sx : sx)], X = prev[0] + sx, Y = prev[1] + sy;
+        if (!q[3] || X < 0 || X >= W || Y < 0 || Y >= H) continue;
+        const p = Y * W + X; if (al[p] > 0) continue;
+        for (let j = 0; j < 3; j++) rgb[p * 3 + j] = q[j]; al[p] = q[3] / 255 * ta;
+      }
+    }
+  }
+  return {rgb, a:al};
+}
+function pick(n, weight, skip) {
+  let total = 0;
+  for (let i = 0; i < n; i++) if (i !== skip || n === 1) total += weight(i);
+  if (total === 0) return 0;
+  let r = Math.floor(Math.random() * total);
+  for (let i = 0; i < n; i++) { if (i === skip && n > 1) continue; if (r < weight(i)) return i; r -= weight(i); }
+  return n - 1;
+}
+// counters (= player.h): how many marked objects are on screen; nudge the random choices
+function countsNow(skip) {
+  const c = M.counters.map(() => 0);
+  P.layers.forEach(l => { if (l !== skip && condOk(M.layerWhen[l.layer])) M.counters.forEach((_, k) => { c[k] += (M.segs[l.curSeg].cnt || 0) >> k & 1; }); });
+  P.act.forEach(a => { if (a.on) M.counters.forEach((_, k) => { c[k] += (M.ovs[a.ov].cnt || 0) >> k & 1; }); });
+  return c;
+}
+const cntLim = x => x.recs.find(r => condOk(r.when)) || {min:0, max:255};
+const needMask = c => M.counters.reduce((m, x, k) => c[k] < cntLim(x).min ? m | 1 << k : m, 0);
+const fitsC = (c, add) => M.counters.every((x, k) => !(add >> k & 1) || c[k] < cntLim(x).max);
+function chooseNext(s, l) {
+  let ok = s.next.map(([sg]) => condOk(M.segs[sg].when));     // flags first; none holds -> ignore them
+  if (!ok.some(Boolean)) ok = ok.map(() => true);
+  if (!M.counters.length || !l) return s.next[pick(s.next.length, i => ok[i] ? s.next[i][1] : 0, -1)][0];
+  const c = countsNow(l), need = needMask(c);
+  const cls = s.next.map(([sg]) => { const a = M.segs[sg].cnt || 0; let v = !a ? 1 : !fitsC(c, a) ? 0 : (a & need) ? 3 : 2; if (!need && v >= 1) v = 3; return v; });
+  let best = Math.max(...cls.filter((_, i) => ok[i])); if (best === 2) best = 1;
+  return s.next[pick(s.next.length, i => ok[i] && (best === 0 || cls[i] >= best) ? s.next[i][1] : 0, -1)][0];
+}
+function layerSpeed(li) { const v = (M.layerSpeed[li] || []).find(([, w]) => condOk(w)); return v ? Math.max(5, v[0]) / 100 : 1; }
+function startSegFrame(l) { l.speed = layerSpeed(l.layer); l.hold = l.cur <= -2 ? clipDur(clipOf(l.cur)) / l.speed : holdOf(l.cur); }
+function stepSequence(q, l) {   // q: object with seqSeg, seqF; l: the layer (null = base)
+  const s = M.segs[q.seqSeg];
+  if (s.clip === undefined && q.seqF < s.b) q.seqF++;
+  else {
+    if (!s.next.length) return null;
+    q.seqSeg = chooseNext(s, l); q.seqF = segFirst(q.seqSeg);
+    log(`→ segment '${M.segs[q.seqSeg].name}'`);
+  }
+  return {f:q.seqF, seg:q.seqSeg};
+}
+function layerNext(l) {
+  const st = l.end ? null : stepSequence(l, l);
+  if (st) l.nxt = st.f; else { l.end = true; l.nxt = l.cur; }
+  l.fade = l.nxt === l.cur ? 0 : fadeOf(l.nxt);
+}
+function advanceLayer(l) {
+  if (M.counters.length) {
+    const s = M.segs[l.curSeg], el = now - l.t0;
+    if (!s.cnt && el >= 1500 && el < l.hold) {          // long pause while something is missing
+      const need = needMask(countsNow(null));
+      if (need && s.next.some(([sg]) => (M.segs[sg].cnt || 0) & need)) l.hold = el;
+    }
+  }
+  for (let g = 0; g < 64; g++) {
+    if (now - l.t0 < l.hold + l.fade) return;
+    const cs = M.segs[l.curSeg];
+    if ((M.counters.length || M.flagNames.length) && !l.end && cs.next.length && (cs.clip !== undefined || l.cur === cs.b)) {
+      l.seqSeg = chooseNext(cs, l); l.seqF = segFirst(l.seqSeg); l.nxt = l.seqF;   // decide at the switch
+      l.fade = l.nxt === l.cur ? 0 : fadeOf(l.nxt);
+    }
+    if ((l.end || l.hold + l.fade === 0) && l.nxt === l.cur) { l.t0 = now; return; }
+    l.t0 += l.hold + l.fade; l.cur = l.nxt; l.curSeg = l.seqSeg; startSegFrame(l); layerNext(l);
+  }
+}
+// variants (= player.h, LD12): per layer (0 = base) the first variant that holds; crossfade 1.5 s
+const varPick = li => M.variants.findIndex(v => v.layer === li && condOk(v.when));
+const vfo = v => v < 0 ? 0 : M.variants[v].foff, vco = v => v < 0 ? 0 : M.variants[v].coff;
+function varsUpdate(instant) {
+  P.vs = P.vs || Array.from({length: 12}, () => ({cur: -1, prev: -1, w: 1}));
+  for (let li = 0; li < 12; li++) { const v = varPick(li), s = P.vs[li];
+    if (instant) { s.cur = s.prev = v; s.w = 1; } else if (v !== s.cur) { s.prev = s.w >= .5 ? s.cur : s.prev; s.cur = v; s.w = 0; } }
+}
+// values changed: a segment whose condition no longer holds leaves now, with its fade (= player.h)
+function applyValuesNow() {
+  const cs = M.segs[P.curSeg];
+  if (!condOk(cs.when) && cs.next.length) {
+    P.seqSeg = P.curSeg; P.seqF = cs.b; P.seqEnd = false; P.ahead = []; fill();
+    P.hold = Math.min(P.hold, Math.max(0, now - P.t0));
+  }
+  P.layers.forEach(l => {
+    const s = M.segs[l.curSeg];
+    if (l.sync !== undefined || condOk(s.when) || !s.next.length) return;
+    l.seqSeg = chooseNext(s, l); l.seqF = segFirst(l.seqSeg); l.nxt = l.seqF;
+    l.fade = l.nxt === l.cur ? 0 : fadeOf(l.nxt); l.end = false; l.hold = Math.min(l.hold, Math.max(0, now - l.t0));
+  });
+}
+const bit = s => s < 32 ? (1 << s) >>> 0 : 0;
+const playingMask = () => P.layers.reduce((m, l) => (m | bit(l.curSeg)) >>> 0, bit(P.curSeg));
+function fill() {
+  while (P.ahead.length < 2) {
+    const st = P.seqEnd ? null : stepSequence(P);
+    if (st) P.ahead.push(st);
+    else { P.seqEnd = true; P.ahead.push(P.ahead.length ? P.ahead[P.ahead.length - 1] : {f:P.curF, seg:P.curSeg}); }
+  }
+}
+const schedule = (o) => { P.nextFire[o] = now + rnd(M.ovs[o].lo, M.ovs[o].hi) * 1000; };
+function startOverlay(o, force) {
+  const ov = M.ovs[o];
+  if (!force && ov.mask && !(ov.mask & playingMask())) { P.nextFire[o] = now + rnd(1000, 3000); return; }
+  if (!force && !condOk(ov.when)) { P.nextFire[o] = now + rnd(1000, 3000); return; }
+  if (!force && ov.cnt && !fitsC(countsNow(null), ov.cnt)) { P.nextFire[o] = now + rnd(1000, 3000); return; }
+  let slot = -1;
+  for (let i = 0; i < MAX_ACTIVE; i++) {
+    const a = P.act[i];
+    if (a.on && (a.ov === o || (ov.group && M.ovs[a.ov].group === ov.group))) { P.nextFire[o] = now + rnd(1000, 3000); return; }
+    if (!a.on && slot < 0) slot = i;
+  }
+  if (slot < 0) { P.nextFire[o] = now + rnd(1000, 3000); return; }
+  const v = pick(ov.var.length, i => ov.var[i][2], P.lastVar[o]);
+  P.lastVar[o] = v;
+  P.act[slot] = {on:true, ov:o, var:v, cur:-1, nxt:ov.var[v][0], last:ov.var[v][1], hold:0, fade:fadeOf(ov.var[v][0]), t0:now};   // a clip variant: [-2-c, -2-c]
+  schedule(o);
+  log(`✦ '${ov.name}' variant ${v + 1}`);
+}
+function advanceOverlay(a) {
+  for (let g = 0; g < 64 && a.on; g++) {
+    if (now - a.t0 < a.hold + a.fade) return;
+    a.t0 += a.hold + a.fade; a.cur = a.nxt;
+    if (a.cur < 0) { a.on = false; return; }
+    a.hold = holdOf(a.cur);
+    a.nxt = a.cur >= 0 && a.cur < a.last ? a.cur + 1 : -1;
+    a.fade = a.nxt >= 0 ? fadeOf(a.nxt) : fadeOf(M.ovs[a.ov].var[a.var][0]);
+  }
+}
+// @begin (= player.h begin_pick): a frame offset in the start segment, or a fraction of a clip
+function beginPick(li, sg, mid) {
+  const [k, blo, bhi] = M.layerBegin[li] || [0, 0, 0], s = M.segs[sg], clip = s.clip !== undefined, n = clip ? 0 : s.b - s.a;
+  let lo = mid ? 10 : 0, hi = mid ? 60 : 100;
+  if (k === 1 || (k === 2 && clip)) { lo = Math.min(100, blo); hi = Math.min(100, Math.max(blo, bhi)); }
+  else if (k === 2) { const a = Math.min(n, Math.max(0, blo - 1)), b = Math.min(n, Math.max(a, bhi - 1)); return rnd(a, b); }
+  const u = rnd(lo, hi) / 100;
+  return clip ? u : Math.round(u * n);
+}
+// where a layer starts: its start segment or, when its condition does not hold, the first of the
+// layer's segments whose condition does (= player.h start_seg)
+function startSeg(li, dflt) {
+  if (condOk(M.segs[dflt].when)) return dflt;
+  const k = M.segs.findIndex(s => s.layer === li && condOk(s.when));
+  return k >= 0 ? k : dflt;
+}
+function play() {
+  LVL = {cur: levelTarget(), t: now};             // a scene starts at its shift at once (= player.h)
+  const st0 = startSeg(0, M.start);
+  // not from frame 0 every time (= player.h): a random frame of the first segment
+  P = {ahead:[], seqEnd:false, seqSeg:st0, curSeg:st0, seqF:0, prevF:0, curF:0, t0:now, hold:0,
+       act:Array.from({length:MAX_ACTIVE}, () => ({on:false})), nextFire:[], lastVar:[]};
+  P.seqF = M.segs[st0].a + beginPick(0, st0, false);
+  P.prevF = P.curF = P.seqF; P.hold = holdOf(P.curF);
+  fill();
+  P.layers = [];
+  M.segs.forEach((s0, i0) => { if (s0.layer > 0 && s0.start) {
+    let i = startSeg(s0.layer, i0), mid = false;
+    const ss = M.segs[i];
+    // a layer that would start on a pause (one still frame repeating itself) starts in the middle
+    // of a crossing instead (= player.h); counters and values apply
+    if (ss.clip === undefined && ss.a === ss.b && ss.next.length > 1 && ss.next.some(([n]) => n === i)) {
+      const tmp = {layer: s0.layer};
+      for (let k = 0; k < 8; k++) { const c = chooseNext(ss, tmp); if (c !== i) { i = c; mid = true; break; } }
+    }
+    const s = M.segs[i];
+    const bp = beginPick(s.layer, i, mid);
+    const f0 = s.clip === undefined ? s.a + bp : segFirst(i);
+    const l = {layer:s.layer, seqSeg:i, curSeg:i, seqF:f0, cur:f0, end:false, t0:now, hold:0, nxt:f0, fade:0, mid, bp};
+    l.hold = holdOf(l.cur); layerNext(l); P.layers.push(l); } });
+  Object.entries(M.layerSync).forEach(([li, n]) => {   // front planes: follow the base
+    P.layers.push({layer:+li, sync:n - 1, curSeg:P.curSeg, seqSeg:P.curSeg, cur:P.curF + n - 1, nxt:P.curF + n - 1, end:true, t0:now, hold:0, fade:0}); });
+  P.layers.forEach(l => { l.vis = condOk(M.layerWhen[l.layer]) ? 1 : 0; if (l.sync === undefined) startSegFrame(l); else l.speed = 1;
+    if (l.sync === undefined && l.cur <= -2) l.t0 = now - l.hold * Math.min(.95, l.bp); });
+  P.layers.sort((a, b) => ((M.layerZ[a.layer] ?? a.layer) - (M.layerZ[b.layer] ?? b.layer)) || a.layer - b.layer);   // z order
+  P.visT = now;
+  M.ovs.forEach((_, o) => { P.lastVar[o] = -1; schedule(o); });
+  if (SW.have) {                                // switching (= player.h)
+    SW.snap = SW.last.slice(); SW.lev = SW.lastLev; SW.t0 = now; SW.on = true;
+    SW.kind = SW_KINDS[Math.floor(Math.random() * SW_KINDS.length)]; SW.ms = SW.kind === "fade" ? SWITCH_MS : SWITCH_MOVE_MS;
+    SW.rank = Array.from({length: N}, (_, i) => i);
+    for (let q = N - 1; q > 0; q--) { const j = Math.floor(Math.random() * (q + 1)); [SW.rank[q], SW.rank[j]] = [SW.rank[j], SW.rank[q]]; }
+  }
+  P.vs = null; varsUpdate(true);
+  buildTables();
+}
+const ease = t => t * t * (3 - 2 * t);
+const catmull = (p0, p1, p2, p3, t) => { const t2 = t*t, t3 = t2*t; return 0.5 * ((2*p1) + (-p0+p2)*t + (2*p0-5*p1+4*p2-p3)*t2 + (-p0+3*p1-3*p2+p3)*t3); };
+const px = (f, x, y, c) => (x < 0 || x >= W || y < 0 || y >= H) ? 0 : M.rgb[f][(y * W + x) * 3 + c];
+// switching animations (= player.h switch_*): the old one's last frame fades out over the new one
+// kinds (= player.h SwKind), one at random per switch; never through black
+const SWITCH_MS = 1500, SWITCH_MOVE_MS = 2000, SW_KINDS = ["fade", "wipe-l", "wipe-r", "wipe-u", "wipe-d", "diag-1", "diag-2", "open", "close", "dissolve"];
+const SW = {have:false, on:false, t0:0, snap:null, lev:0, last:null, lastLev:0, kind:"fade", ms:SWITCH_MS, rank:[]};
+function swMix(x, y, p, t) {                   // how much of the new animation at (x, y), t = 0..1
+  const band = (pos, s, soft) => Math.max(0, Math.min(1, (pos * (1 + soft) - s) / soft));
+  const e = t * t * (3 - 2 * t);
+  switch (SW.kind) {
+    case "wipe-l": return band(e, (W - 1 - x) / (W - 1), .3);
+    case "wipe-r": return band(e, x / (W - 1), .3);
+    case "wipe-u": return band(e, (H - 1 - y) / (H - 1), .35);
+    case "wipe-d": return band(e, y / (H - 1), .35);
+    case "diag-1": return band(e, (x + y) / (W + H - 2), .3);
+    case "diag-2": return band(e, (W - 1 - x + y) / (W + H - 2), .3);
+    case "open": case "close": {
+      const dx = (x - (W - 1) / 2) / ((W - 1) / 2), dy = (y - (H - 1) / 2) / ((W - 1) / 2);
+      const d = Math.min(1, Math.hypot(dx, dy) / 1.25);
+      return band(e, SW.kind === "open" ? d : 1 - d, .35);
+    }
+    case "dissolve": return Math.max(0, Math.min(1, (t * 1.25 - SW.rank[p] / N) / .25));
+    default: return e;
+  }
+}
+// returns Float32Array N*3 of LED values 0..255 (before the hardware level) and the level
+// the brightness scale (= hd107s_led_strip.h, owner 2026-11-23): the slider's 255 positions ->
+// B in units of level 1 (1..51: 1/32..1, 52..255: 1..29, even ratio steps); shifts x1.238 a step;
+// split: B < 1 level 1 x B, B <= 4 (position 135) the colours fill between levels, above
+// it the nearest plain level
+// (= firmware/components/lp_common/scale.h; params from the chosen profile, default: ours)
+let SC = {virtual_positions: 51, modifier_only_levels: 2, mod_ratio: 1.238, fill_to_level: 4, global_levels: 32};
+const B_MIN = 1 / 40;
+const sliderB = pos => { const vp = SC.virtual_positions, top = 31 - SC.modifier_only_levels;
+  if (vp <= 1) return Math.pow(top, (pos - 1) / 254);
+  return pos <= vp ? Math.pow(32, (pos - vp) / (vp - 1)) : Math.pow(top, (pos - vp) / (255 - vp)); };
+const splitB = b => { b = Math.max(B_MIN, Math.min(31, b));
+  if (b < 1) return [1, b];
+  if (b <= SC.fill_to_level) { const l = Math.ceil(b - 1e-4); return [l, b / l]; }
+  return [Math.min(31, Math.round(b)), 1]; };
+let LVL = {cur: 0, t: 0};
+const levelTarget = () => (M.levels || []).reduce((s, [n, c]) => s + (condOk(c) ? n : 0), 0);
+function renderFrame(pos) {
+  for (let g = 0; g < 64; g++) {
+    const nx = P.ahead[0], fade = nx.f === P.curF ? 0 : fadeOf(nx.f);
+    if (now - P.t0 < P.hold + fade) break;
+    if ((P.seqEnd || P.hold + fade === 0) && nx.f === P.curF) { P.t0 = now; break; }
+    P.t0 += P.hold + fade; P.prevF = P.curF; P.curF = nx.f; P.curSeg = nx.seg; P.ahead.shift(); P.hold = holdOf(P.curF); fill();
+  }
+  const vstep = Math.min(1, (now - P.visT) / 1000); P.visT = now;     // "when" fades over 1 s
+  P.vs.forEach(s => { s.w = Math.min(1, s.w + vstep / 1.5); });        // variants over 1.5 s
+  P.layers.forEach(l => { const t_ = condOk(M.layerWhen[l.layer]) ? 1 : 0; l.vis = l.vis < t_ ? Math.min(t_, l.vis + vstep) : Math.max(t_, l.vis - vstep); });
+  const lt = P.layers.map(l => { if (l.sync !== undefined) return 0; advanceLayer(l); const e = now - l.t0, tt = (l.fade > 0 && e > l.hold) ? Math.min(1, (e - l.hold) / l.fade) : 0; return M.ease === 0 ? tt : ease(tt); });
+  if (M.counters.length) { const need = needMask(countsNow(null));
+    M.ovs.forEach((ov, o) => { if (need && (ov.cnt & need) && P.nextFire[o] - now > 2000) P.nextFire[o] = now + rnd(1000, 2000); }); }
+  M.ovs.forEach((_, o) => { if (now - P.nextFire[o] >= 0) startOverlay(o, false); });
+  const ot = [];
+  for (let i = 0; i < MAX_ACTIVE; i++) {
+    const a = P.act[i]; ot[i] = 0;
+    if (!a.on) continue;
+    advanceOverlay(a);
+    const el = now - a.t0, t = (a.fade > 0 && el > a.hold) ? Math.min(1, (el - a.hold) / a.fade) : 0;
+    ot[i] = M.ease === 0 ? t : ease(t);
+  }
+  const nf = P.ahead[0].f, rn = M.recs[nf], fade = nf === P.curF ? 0 : fadeOf(nf), el = now - P.t0;
+  let t = 0, tr = false;
+  if (fade > 0 && el > P.hold) { t = Math.min(1, (el - P.hold) / fade); tr = true; }
+  P.layers.forEach((l, i) => { if (l.sync === undefined) return;     // front plane = the base's frames and fade
+    l.cur = P.curF + l.sync; l.nxt = nf + l.sync; l.curSeg = l.seqSeg = P.curSeg; lt[i] = tr ? (M.ease === 0 ? t : ease(t)) : 0; });
+  { const tg = levelTarget(); if (tg !== LVL.cur && now - LVL.t >= 300) { LVL.cur += tg > LVL.cur ? 1 : -1; LVL.t = now; } }
+  let flash = 0;                                 // an overlay's bri lifts the whole picture (lightning)
+  for (let i = 0; i < MAX_ACTIVE; i++) { const a = P.act[i]; if (!a.on || (a.cur < 0 && a.nxt < 0)) continue;
+    const fa = a.cur >= 0 ? M.recs[a.cur].bri : 0, fb = a.nxt >= 0 ? M.recs[a.nxt].bri : 0; flash = Math.max(flash, fa + (fb - fa) * ot[i]); }
+  const b = sliderB(pos) * Math.pow(SC.mod_ratio, LVL.cur + flash);
+  let [baseLevel, sfac] = splitB(b);
+  if (b >= 1) { baseLevel *= sfac; sfac = 1; }      // >= 1: the level with the fill as a fraction
+  const lvl = b => Math.max(1, Math.min(31, baseLevel + b));
+  const la = lvl(M.recs[P.curF].bri), lb = lvl(rn.bri);
+  let lhw = Math.ceil((tr ? Math.max(la, lb) : la) - 1e-4);
+  const lbase = tr ? la + (lb - la) * t : la, levA = [], levB = [];
+  const llA = P.layers.map(l => lvl(briOf(l.cur))), llB = P.layers.map(l => lvl(briOf(l.nxt)));
+  const clipAt = (l, v) => { const ci = clipOf(l.cur) + vco(v), d = clipDur(ci), t_ = Math.max(0, now - l.t0) * (l.speed || 1);
+    return clipRender(ci, (P.vs[l.layer].cur >= 0 || P.vs[l.layer].prev >= 0) && d && t_ > d ? t_ % d : t_); };
+  const lclip = P.layers.map(l => l.cur <= -2 ? clipAt(l, P.vs[l.layer].cur) : null);
+  const lclip0 = P.layers.map(l => l.cur <= -2 && P.vs[l.layer].w < 1 ? clipAt(l, P.vs[l.layer].prev) : null);
+  const oclip = P.act.map(a => a.on && a.cur <= -2 ? clipRender(clipOf(a.cur), Math.max(0, now - a.t0)) : null);
+  P.layers.forEach((l, i) => { lhw = Math.max(lhw, Math.ceil(Math.max(llA[i], lt[i] > 0 ? llB[i] : 0))); });
+  for (let i = 0; i < MAX_ACTIVE; i++) {
+    const a = P.act[i]; if (!a.on) continue;
+    levA[i] = lbase; levB[i] = lbase;           // an overlay's bri is the whole picture's flash (above)
+    if (ot[i] > 0 || a.cur >= 0) lhw = Math.max(lhw, Math.ceil(Math.max(a.cur >= 0 ? levA[i] : 0, ot[i] > 0 ? levB[i] : 0)));
+  }
+  let swt = 1;
+  if (SW.on) { const e = now - SW.t0; if (e >= SW.ms) SW.on = false; else { swt = e / SW.ms; lhw = Math.max(lhw, SW.lev); } }
+  const sa = la / lhw, sb = lb / lhw;
+  const n2 = P.ahead.length > 1 ? P.ahead[1].f : nf;
+  const out = new Float32Array(N * 3);
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const p = y * W + x, vc = [0, 0, 0];
+    const baseVal = (fo, c) => {                 // the base at this pixel, frames shifted by fo (a variant)
+      const curF = P.curF + fo, nf_ = nf + fo, prevF = P.prevF + fo, n2_ = n2 + fo;
+      const a = px(curF, x, y, c) * sa; let v = a;
+      if (tr) {
+        const b = px(nf_, x, y, c) * sb;
+        v = M.ease === 2 ? catmull(px(prevF, x, y, c) * sa, a, b, px(n2_, x, y, c) * sb, t) : a + (b - a) * (M.ease === 1 ? ease(t) : t);
+      }
+      return v;
+    };
+    const s0 = P.vs[0];
+    for (let c = 0; c < 3; c++) {
+      if (!VIS.base) { vc[c] = 0; continue; }
+      const vb = baseVal(vfo(s0.cur), c);
+      vc[c] = s0.w >= 1 ? vb : baseVal(vfo(s0.prev), c) + (vb - baseVal(vfo(s0.prev), c)) * s0.w;
+    }
+    P.layers.forEach((l, i) => {
+      if (VIS.layers[l.layer] === false || !(l.vis > 0)) return;
+      const vs = P.vs[l.layer];
+      const over = (fo, cb) => {               // the layer over vc with one variant's frames / clip
+        const fa = l.cur <= -2 ? l.cur : l.cur + fo, fb = l.nxt >= 0 ? l.nxt + fo : -1;
+        const aa = (cb ? cb.a[p] : M.alpha[fa][p]) * l.vis, ab = (fb >= 0 ? M.alpha[fb][p] : 0) * l.vis;
+        if (aa === 0 && (ab === 0 || lt[i] === 0)) return vc.slice();
+        return vc.map((v, c) => { const A = v + ((cb ? cb.rgb[p * 3 + c] : px(fa, x, y, c)) * llA[i] / lhw - v) * aa;
+          const B = fb >= 0 ? v + (px(fb, x, y, c) * llB[i] / lhw - v) * ab : v; return A + (B - A) * lt[i]; });
+      };
+      const o1 = over(vfo(vs.cur), lclip[i]);
+      if (vs.w < 1) { const o0 = over(vfo(vs.prev), lclip0[i] || lclip[i]); for (let c = 0; c < 3; c++) vc[c] = o0[c] + (o1[c] - o0[c]) * vs.w; }
+      else for (let c = 0; c < 3; c++) vc[c] = o1[c];
+    });
+    for (let i = 0; i < MAX_ACTIVE; i++) {
+      const o = P.act[i]; if (!o.on || !VIS.ov) continue;
+      const cb = oclip[i];
+      const aa = cb ? cb.a[p] : (o.cur >= 0 ? M.alpha[o.cur][p] : 0), ab = o.nxt >= 0 ? M.alpha[o.nxt][p] : 0;
+      if (aa === 0 && (ab === 0 || ot[i] === 0)) continue;
+      for (let c = 0; c < 3; c++) {
+        const A = aa > 0 ? vc[c] + ((cb ? cb.rgb[p * 3 + c] : px(o.cur, x, y, c)) * levA[i] / lhw - vc[c]) * aa : vc[c];
+        const B = ab > 0 ? vc[c] + (px(o.nxt, x, y, c) * levB[i] / lhw - vc[c]) * ab : vc[c];
+        vc[c] = A + (B - A) * ot[i];
+      }
+    }
+    if (SW.on && lhw) { const swk = swMix(x, y, p, swt); for (let c = 0; c < 3; c++) vc[c] = SW.snap[p * 3 + c] * SW.lev / lhw * (1 - swk) + vc[c] * swk; }
+    out[p*3] = vc[0]; out[p*3+1] = vc[1]; out[p*3+2] = vc[2];
+  }
+  SW.last = out.slice(); SW.lastLev = lhw; SW.have = true;
+  if (sfac < 1) for (let p = 0; p < N * 3; p++) out[p] *= sfac;    // the steps below level 1: colours scaled
+  return {out, lhw};
+}
+
+// ------------------------------------------------------------ UI
+const $ = id => document.getElementById(id);
+const leds = $("leds").getContext("2d"), glow = $("glow").getContext("2d");
+let files = {}, curName = null, paused = false, last = performance.now(), speed = 1, t0play = 0;
+// LED values -> screen: sRGB-like gamma 2.2, saturation 100 % by default (gamma 1.6 +
+// saturation 140 % looked awful, owner); both adjustable to match the real picture
+let G = 1 / 2.2, SAT = 1.0;
+const disp = v => 255 * Math.pow(Math.max(0, Math.min(255, v)) / 255, G);
+function toScreen(r, g, b) {
+  r = disp(r); g = disp(g); b = disp(b);
+  const l = .299 * r + .587 * g + .114 * b;
+  return [l + (r - l) * SAT, l + (g - l) * SAT, l + (b - l) * SAT].map(v => Math.max(0, Math.min(255, Math.round(v))));
+}
+// realistic view: every LED = a bright spot in the centre of its cell plus a soft halo
+// reaching the neighbours, plus a little of the average colour everywhere (light bounced
+// inside the frame); summed in linear light, then gamma for the screen
+const RS = 16, RAD = 2;
+let RW = W * RS, RH = H * RS;
+let kern = null, kernBlur = -1;
+function buildKernel(halo) {
+  const s1 = 0.38, s2 = 0.55, k = [];   // core: a bit brighter in the cell centre; halo: just over the edge
+  let peak = 0;
+  for (let sy = 0; sy < RS; sy++) for (let sx = 0; sx < RS; sx++) {
+    const w = new Float32Array((2 * RAD + 1) ** 2);
+    let i = 0, sum = 0;
+    for (let oy = -RAD; oy <= RAD; oy++) for (let ox = -RAD; ox <= RAD; ox++) {
+      const dx = (sx + .5) / RS - .5 - ox, dy = (sy + .5) / RS - .5 - oy, d2 = dx * dx + dy * dy;
+      w[i] = Math.exp(-d2 / (2 * s1 * s1)) + halo * Math.exp(-d2 / (2 * s2 * s2));
+      sum += w[i++];
+    }
+    peak = Math.max(peak, sum);
+    k.push(w);
+  }
+  k.forEach(w => { for (let i = 0; i < w.length; i++) w[i] /= peak; });   // uniform field peaks at 1
+  return k;
+}
+const realCtx = $("real").getContext("2d");
+let realImg = realCtx.createImageData(RW, RH);
+// a new grid: canvases and the stage follow it (cells stay square)
+function setSize(w, h) {
+  W = w; H = h; N = w * h; RW = W * RS; RH = H * RS;
+  $("real").width = RW; $("real").height = RH; realImg = realCtx.createImageData(RW, RH);
+  $("glow").width = W * 10; $("glow").height = H * 10;
+  $("leds").width = W * 50; $("leds").height = H * 50;
+  $("stage").style.aspectRatio = `${W} / ${H}`;
+  $("grid").textContent = `${W} × ${H}`;
+}
+function drawReal(out, k) {
+  const halo = +$("blur").value / 100 * .8, amb = +$("amb").value / 100;
+  if (halo !== kernBlur) { kern = buildKernel(halo); kernBlur = halo; }
+  let ar = 0, ag = 0, ab = 0;
+  for (let p = 0; p < N; p++) { ar += out[p * 3]; ag += out[p * 3 + 1]; ab += out[p * 3 + 2]; }
+  ar = ar / N * amb; ag = ag / N * amb; ab = ab / N * amb;
+  const d = realImg.data, keep = 1 - amb;
+  for (let y = 0; y < H; y++) for (let sy = 0; sy < RS; sy++) for (let x = 0; x < W; x++) for (let sx = 0; sx < RS; sx++) {
+    const w = kern[sy * RS + sx];
+    let r = 0, g = 0, b = 0, i = 0;
+    for (let oy = -RAD; oy <= RAD; oy++) {
+      const yy = y + oy;
+      for (let ox = -RAD; ox <= RAD; ox++, i++) {
+        const xx = x + ox;
+        if (xx < 0 || xx >= W || yy < 0 || yy >= H) continue;
+        const p = (yy * W + xx) * 3, ww = w[i];
+        r += out[p] * ww; g += out[p + 1] * ww; b += out[p + 2] * ww;
+      }
+    }
+    const o = ((y * RS + sy) * RW + x * RS + sx) * 4;
+    const sc = toScreen((r * keep + ar) * k, (g * keep + ag) * k, (b * keep + ab) * k);
+    d[o] = sc[0]; d[o + 1] = sc[1]; d[o + 2] = sc[2]; d[o + 3] = 255;
+  }
+  realCtx.putImageData(realImg, 0, 0);
+}
+function draw({out, lhw}) {
+  const k = lhw / 31, cw = 50, ch = 50, mode = $("mode").value;
+  $("real").style.display = mode === "real" ? "" : "none";
+  $("leds").style.display = mode === "real" ? "none" : "";
+  $("glow").style.display = mode === "canvas" ? "" : "none";
+  document.querySelectorAll(".realopt").forEach(e => e.style.display = mode === "real" ? "" : "none");
+  if (mode === "real") { drawReal(out, k); return; }
+  leds.fillStyle = "#000"; leds.fillRect(0, 0, W * 50, H * 50);
+  glow.fillStyle = "#000"; glow.fillRect(0, 0, W * 10, H * 10);
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const p = y * W + x, c = toScreen(out[p*3] * k, out[p*3+1] * k, out[p*3+2] * k);
+    const col = `rgb(${c[0]},${c[1]},${c[2]})`;
+    glow.fillStyle = col; glow.fillRect(x * 10, y * 10, 10, 10);
+    leds.fillStyle = col;
+    if (mode === "canvas") { leds.globalAlpha = .55; leds.fillRect(x * cw, y * ch, cw, ch); leds.globalAlpha = 1; }
+    else { leds.beginPath(); leds.arc((x + .5) * cw, (y + .5) * ch, Math.min(cw, ch) * .36, 0, 7); leds.fill(); }
+  }
+}
+function log(s) {
+  const el = $("log"), d = document.createElement("div");
+  d.textContent = `${((now - t0play) / 1000).toFixed(1)} s  ${s}`;
+  el.prepend(d); while (el.children.length > 60) el.lastChild.remove();
+}
+function buildTables() {
+  $("segs").innerHTML = M.segs.map((s, i) => `<tr><td id="seg${i}">${s.layer ? "<span style='color:var(--dim)'>L" + s.layer + "</span> " : ""}${s.name}</td><td class="n">${s.a + 1}–${s.b + 1}</td><td class="n">→ ${s.next.length ? s.next.map(([n, w]) => M.segs[n].name + (s.next.length > 1 ? ":" + w : "")).join(" ") : "stop"}</td><td><button data-seg="${i}">▶</button></td></tr>`).join("");
+  $("ovs").innerHTML = M.ovs.length ? M.ovs.map((o, i) => `<tr><td>${o.name}${o.group ? ` <span style="color:var(--dim)">g${o.group}</span>` : ""}</td><td class="n">${o.var.map(v => `${v[0] + 1}–${v[1] + 1}` + (o.var.length > 1 ? ":" + v[2] : "")).join(", ")}</td><td class="n">${o.lo}–${o.hi} s</td><td class="n" id="ovt${i}"></td><td><button data-ov="${i}">✦</button></td></tr>`).join("") : `<tr><td style="color:var(--dim)">none</td></tr>`;
+  $("log").innerHTML = "";
+  VIS = {base: true, ov: true, layers: {}};
+  const boxes = [`<label><input type="checkbox" data-vis="base" checked> ${M.layerNames[0]} (base)</label>`];
+  M.layerNames.slice(1).forEach((n, i) => boxes.push(`<label><input type="checkbox" data-vis="L${i + 1}" checked> ${n}</label>`));
+  if (M.ovs.length) boxes.push(`<label><input type="checkbox" data-vis="ov" checked> overlays</label>`);
+  let vals = "";
+  if (M.flagNames.length) {      // one control per key: a list of the values the file names, or a number
+    const keys = new Map();
+    M.flagNames.forEach(l => { const m = /^([A-Za-z_][\w-]*)(?:(<=|>=|<|>|=)(.*))?$/.exec(l);
+      const k = keys.get(m[1]) || {vals: new Set(), num: false}; keys.set(m[1], k);
+      if (!m[2]) { k.vals.add("true"); k.vals.add("false"); } else if (m[2] === "=") m[3].split("|").forEach(v => k.vals.add(v)); else k.num = true; });
+    vals = [...keys].map(([k, d]) => `<span>${k}</span>` + (d.num
+      ? `<span><input type="number" step="0.5" style="width:5em" data-key="${k}" value="${VALS.get(k) ?? ""}"> <span style="color:var(--dim)">number</span></span>`
+      : `<span><select data-key="${k}"><option value="">—</option>${[...d.vals].map(v => `<option${VALS.get(k) === v ? " selected" : ""}>${v}</option>`).join("")}</select></span>`)).join("");
+  }
+  $("vals").innerHTML = vals;
+  $("vals").style.display = $("valslbl").style.display = vals ? "" : "none";
+  $("vis").innerHTML = boxes.join(" ");
+  [...$("vis").querySelectorAll("input"), ...$("vals").querySelectorAll("input, select")].forEach(cb => cb.onchange = () => {
+    if (cb.dataset.key) { if (cb.value === "") VALS.delete(cb.dataset.key); else VALS.set(cb.dataset.key, cb.value); applyValuesNow(); varsUpdate(false);
+      log(`⚑ ${[...VALS].map(([k, v]) => k + "=" + v).join(",") || "-"}`); return; }
+    const k = cb.dataset.vis;
+    if (k === "base") VIS.base = cb.checked; else if (k === "ov") VIS.ov = cb.checked; else VIS.layers[+k.slice(1)] = cb.checked;
+  });
+}
+document.addEventListener("click", e => {
+  const b = e.target.closest("button"); if (!b || !M) return;
+  if (b.dataset.seg !== undefined) {   // jump: the next base frame is the segment start
+    const s = +b.dataset.seg, sg = M.segs[s];
+    if (sg.layer === 0) { P.seqSeg = s; P.seqF = sg.a; P.seqEnd = false; P.ahead = [{f:P.seqF, seg:s}]; fill(); }
+    else { const l = P.layers.find(q => q.layer === sg.layer); l.seqSeg = s; l.seqF = sg.a; l.end = false; l.nxt = sg.a; l.fade = fadeOf(sg.a); }
+    log(`⇢ manual '${sg.name}'`);
+  }
+  if (b.dataset.ov !== undefined) startOverlay(+b.dataset.ov, true);
+});
+function load(name) {
+  const keep = [W, H];
+  try {
+    M = buildModel(parseLed(files[name])); curName = name; $("err").textContent = "";
+    $("name").textContent = name; t0play = now; play();
+    [...$("files").children].forEach(c => c.classList.toggle("on", c.textContent === name));
+  } catch (err) { setSize(...keep); $("err").textContent = `${name}: ${err.message}`; }
+}
+async function addFiles(list) {
+  for (const f of list) if (f.name.endsWith(".led")) files[f.name.replace(/\.led$/, "")] = await f.text();
+  $("files").innerHTML = Object.keys(files).sort().map(n => `<button>${n}</button>`).join("");
+  [...$("files").children].forEach(b => b.onclick = () => load(b.textContent));
+  if (!curName && Object.keys(files).length) load(Object.keys(files).sort()[0]);
+}
+$("pick").onchange = e => addFiles(e.target.files);
+// profiles: emulator/profiles.js from `tools/build.py --emulator-index` (the scale; the grid comes from the file)
+const PROFILES = [{name: "default (13x11 HD107S)", scale: SC}].concat(window.LED_PROFILES || []);
+$("profile").innerHTML = PROFILES.map((p, i) => `<option value="${i}">${p.name}</option>`).join("");
+$("profile").onchange = e => { SC = PROFILES[+e.target.value].scale; };
+const drop = $("drop");
+["dragenter", "dragover"].forEach(ev => document.addEventListener(ev, e => { e.preventDefault(); drop.classList.add("over"); }));
+["dragleave", "drop"].forEach(ev => document.addEventListener(ev, e => { e.preventDefault(); drop.classList.remove("over"); }));
+document.addEventListener("drop", e => addFiles(e.dataTransfer.files));
+$("pause").onclick = () => { paused = !paused; $("pause").textContent = paused ? "▶ resume" : "⏸ pause"; };
+$("restart").onclick = () => { if (curName) load(curName); };
+$("speed").onchange = e => speed = +e.target.value;
+$("level").oninput = e => $("levelv").textContent = e.target.value;
+$("amb").oninput = e => $("ambv").textContent = e.target.value;
+$("gam").oninput = e => { $("gamv").textContent = e.target.value; G = 1 / +e.target.value; };
+$("sat").oninput = e => { $("satv").textContent = e.target.value; SAT = +e.target.value / 100; };
+function tick(ts) {
+  const dt = ts - last; last = ts;
+  if (M && !paused) {
+    // step the player in 40 ms ticks like the board (25 fps), scaled by speed
+    let left = dt * speed;
+    while (left > 0) { const s = Math.min(40, left); now += s; left -= s; if (left > 0) renderFrame(+$("level").value); }
+    draw(renderFrame(+$("level").value));
+    $("time").textContent = `${((now - t0play) / 1000).toFixed(1)} s`;
+    $("base").textContent = `frame ${P.curF + 1}, segment '${M.segs[P.curSeg].name}'${P.seqEnd ? " (stop)" : ""}`;
+    const pm = playingMask();
+    M.segs.forEach((_, i) => { const el = $("seg" + i); if (el) el.className = (i === P.curSeg || P.layers.some(l => l.curSeg === i)) ? "on-seg" : ""; });
+    M.ovs.forEach((_, i) => {
+      const el = $("ovt" + i); if (!el) return;
+      const a = P.act.find(x => x.on && x.ov === i);
+      el.textContent = a ? "▶ playing" : `in ${Math.max(0, (P.nextFire[i] - now) / 1000).toFixed(0)} s`;
+    });
+  }
+  requestAnimationFrame(tick);
+}
+requestAnimationFrame(tick);
+</script>
+</body>
+</html>

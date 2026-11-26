@@ -1,0 +1,17 @@
+{
+  "name": "matrix-16x16",
+  "friendly_name": "LED Matrix 16x16",
+  "board": "esp32-s3-devkitc-1",
+  "flash_size": "8MB",
+  "psram": {"mode": "octal", "speed": "80MHz"},
+  "grid": {"width": 16, "height": 16},
+  "layout": {"start_corner": "top-left", "direction": "rows", "serpentine": true},
+  "strip": "ws2812b",
+  "pins": {"data": "GPIO5"},
+  "power": {"supply_ma": 10000, "limit_ma": 8000, "board_ma": 300},
+  "brightness": {"virtual_positions": 0, "modifier_only_levels": 0},
+  "features": {"e131": true},
+  "time_source": "sntp",
+  "timezone": "UTC",
+  "animations_dir": "16x16"
+}

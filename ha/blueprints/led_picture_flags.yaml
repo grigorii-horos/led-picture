@@ -1,0 +1,114 @@
+blueprint:
+  name: LED picture - values (time of day, season, moon, weather)
+  description: >
+    Sends the animations' values to an LED picture (ESPHome action <node>_flags) as key=value:
+    time (morning / day / evening / night by the sun), season, moon phase and weather 0..5
+    (0 calm, 1 windy > 6 m/s, 2 rain or snow >= 0.3 mm/h, 3 rain with wind, 4 pouring / hail /
+    >= 4 mm/h, 5 thunderstorm). Optional: away (nobody of the chosen people at home), vacuum
+    (the vacuum is cleaning), heating (a binary sensor is on). Every 10 minutes, when the sun or
+    the weather changes, when the picture restarts (its Boot sensor) and on HA start. The same
+    keys as tools/flags.py.
+  domain: automation
+  source_url: https://github.com/grigorii-horos/led-picture/blob/main/ha/blueprints/led_picture_flags.yaml
+  input:
+    node:
+      name: ESPHome node
+      description: the picture's node name with "_" (led-picture -> led_picture); the action is esphome.<node>_flags
+      default: led_picture
+      selector:
+        text:
+    weather:
+      name: Weather entity
+      selector:
+        entity:
+          domain: weather
+    boot:
+      name: The picture's Boot sensor
+      description: sensor.<node>_boot - its change means the picture restarted and forgot the values
+      selector:
+        entity:
+          domain: sensor
+    southern:
+      name: Southern hemisphere
+      default: false
+      selector:
+        boolean:
+    persons:
+      name: People (for "away")
+      description: away=true when none of them is home; leave empty to not send "away"
+      default: []
+      selector:
+        entity:
+          domain: person
+          multiple: true
+    vacuum:
+      name: Vacuum (for "vacuum")
+      default: ""
+      selector:
+        entity:
+          domain: vacuum
+    heating:
+      name: Heating sensor (for "heating")
+      default: ""
+      selector:
+        entity:
+          domain: binary_sensor
+    extra_triggers:
+      name: Re-send when these change
+      description: e.g. the people, the vacuum and the heating sensor above, for an immediate update
+      default: [sun.sun]
+      selector:
+        entity:
+          multiple: true
+
+mode: queued
+max: 3
+
+variables:
+  node: !input node
+  weather_entity: !input weather
+  southern: !input southern
+  persons: !input persons
+  vacuum_entity: !input vacuum
+  heating_entity: !input heating
+
+triggers:
+  - trigger: time_pattern
+    minutes: /10
+  - trigger: state
+    entity_id: sun.sun
+  - trigger: state
+    entity_id: !input weather
+  - trigger: state
+    entity_id: !input boot
+  - trigger: state
+    entity_id: !input extra_triggers
+  - trigger: homeassistant
+    event: start
+
+actions:
+  - action: weather.get_forecasts
+    target:
+      entity_id: !input weather
+    data:
+      type: hourly
+    response_variable: fc
+    continue_on_error: true
+  - variables:
+      e: "{{ state_attr('sun.sun', 'elevation') | float(0) }}"
+      w: "{{ states(weather_entity) }}"
+      ph: "{{ ((as_timestamp(now()) - as_timestamp('2000-01-06T18:14:00+00:00')) / 86400 / 29.530588853) % 1 }}"
+      m: "{{ ((now().month + 5) % 12 + 1) if southern else now().month }}"
+      mm: >-
+        {{ (fc[weather_entity].forecast[0].precipitation | float(0))
+           if fc is defined and fc.get(weather_entity) and fc[weather_entity].forecast else 0 }}
+      lvl: >-
+        {% set rain = w in ['rainy', 'snowy', 'snowy-rainy'] or (mm | float(0)) >= 0.3 %}
+        {% set windy = w in ['windy', 'windy-variant'] or (state_attr(weather_entity, 'wind_speed') | float(0)) > 6 %}
+        {% if w in ['lightning', 'lightning-rainy'] %}5{% elif w in ['pouring', 'hail'] or (mm | float(0)) >= 4 %}4{% elif rain %}{{ 3 if windy else 2 }}{% else %}{{ 1 if windy else 0 }}{% endif %}
+      values: >-
+        time={% if e < -6 %}night{% elif e >= 10 %}day{% elif state_attr('sun.sun', 'rising') %}morning{% else %}evening{% endif %},season={{ 'winter' if m in [12, 1, 2] else 'spring' if m in [3, 4, 5] else 'summer' if m in [6, 7, 8] else 'autumn' }},moon={{ 'new' if ph < 0.125 or ph >= 0.875 else 'first' if ph < 0.375 else 'full' if ph < 0.625 else 'last' }},weather={{ lvl | trim }}{% if persons %},away={{ (persons | select('is_state', 'home') | list | count == 0) | lower }}{% endif %}{% if vacuum_entity %},vacuum={{ is_state(vacuum_entity, 'cleaning') | lower }}{% endif %}{% if heating_entity %},heating={{ is_state(heating_entity, 'on') | lower }}{% endif %}
+  - action: "esphome.{{ node }}_flags"
+    data:
+      set: "{{ values }}"
+      clear: ""

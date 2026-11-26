@@ -1,0 +1,9 @@
+profiles/devices/local/
+animations/local/
+secrets.yaml
+.build/
+.esphome/
+__pycache__/
+.superpowers/
+.pytest_cache/
+emulator/profiles.js

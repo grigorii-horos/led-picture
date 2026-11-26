@@ -1,0 +1,304 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "LED picture device profile",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "name",
+    "board",
+    "grid",
+    "layout",
+    "strip",
+    "pins",
+    "power"
+  ],
+  "properties": {
+    "extends": {
+      "type": "string",
+      "description": "another profile to start from (path relative to this file); its fields are merged under these"
+    },
+    "name": {
+      "type": "string",
+      "pattern": "^[a-z0-9-]+$",
+      "description": "ESPHome node name"
+    },
+    "friendly_name": {
+      "type": "string"
+    },
+    "board": {
+      "type": "string",
+      "description": "ESPHome board id, e.g. seeed_xiao_esp32s3"
+    },
+    "flash_size": {
+      "enum": [
+        "4MB",
+        "8MB",
+        "16MB"
+      ],
+      "default": "8MB"
+    },
+    "psram": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "mode": {
+          "enum": [
+            "octal",
+            "quad"
+          ]
+        },
+        "speed": {
+          "enum": [
+            "40MHz",
+            "80MHz",
+            "120MHz"
+          ]
+        }
+      },
+      "default": {
+        "mode": "octal",
+        "speed": "80MHz"
+      }
+    },
+    "grid": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "width",
+        "height"
+      ],
+      "properties": {
+        "width": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 255
+        },
+        "height": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 255
+        }
+      }
+    },
+    "layout": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "start_corner",
+        "direction",
+        "serpentine"
+      ],
+      "properties": {
+        "start_corner": {
+          "enum": [
+            "bottom-left",
+            "bottom-right",
+            "top-left",
+            "top-right"
+          ],
+          "description": "where the first LED of the strip is"
+        },
+        "direction": {
+          "enum": [
+            "columns",
+            "rows"
+          ],
+          "description": "the strip runs along columns (vertical pieces) or rows"
+        },
+        "serpentine": {
+          "type": "boolean",
+          "description": "every other piece runs back"
+        }
+      }
+    },
+    "strip": {
+      "type": "string",
+      "description": "id of a profile in profiles/strips/",
+      "pattern": "^[a-z0-9-]+$"
+    },
+    "pins": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "data"
+      ],
+      "properties": {
+        "data": {
+          "type": "string"
+        },
+        "clock": {
+          "type": "string"
+        }
+      }
+    },
+    "data_rate_hz": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "SPI strips only; default = the strip's recommended rate"
+    },
+    "power": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "limit_ma"
+      ],
+      "properties": {
+        "supply_ma": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "limit_ma": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "current limiter for the LEDs, 0 = off"
+        },
+        "board_ma": {
+          "type": "number",
+          "minimum": 0,
+          "default": 350,
+          "description": "added to the LEDs' estimate in the power sensor: the board and the chips' idle draw"
+        },
+        "usb_guard": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "level",
+            "ma"
+          ],
+          "properties": {
+            "level": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 31
+            },
+            "ma": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        }
+      }
+    },
+    "brightness": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "virtual_positions": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 254,
+          "description": "how many of the slider's 255 positions lie below hardware level 1 (made through the colours); 0 = off (default 51; 0 for strips without the 5-bit field)"
+        },
+        "modifier_only_levels": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 8,
+          "description": "top levels the slider never reaches, kept for the scene's shifts (day +1, a lightning flash) (default 2; 0 for strips without the 5-bit field)"
+        },
+        "mod_ratio": {
+          "type": "number",
+          "exclusiveMinimum": 1,
+          "default": 1.238,
+          "description": "brightness factor of one shift step"
+        },
+        "fill_to_level": {
+          "type": "number",
+          "minimum": 1,
+          "default": 4,
+          "description": "up to this level the colours fill in between hardware levels"
+        },
+        "gamma": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "default": 1.0
+        }
+      },
+      "default": {}
+    },
+    "buffer": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "pix_cap_mb": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 30,
+          "default": 6
+        }
+      },
+      "default": {}
+    },
+    "network": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "static_ip": {
+          "type": "string"
+        },
+        "gateway": {
+          "type": "string"
+        },
+        "subnet": {
+          "type": "string"
+        },
+        "dns": {
+          "type": "string"
+        }
+      }
+    },
+    "http_token_secret": {
+      "type": "string",
+      "description": "name of a key in secrets.yaml; when set, the board's HTTP API asks for it (X-Token)"
+    },
+    "features": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "crosstalk": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "near": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 10
+            },
+            "refl": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 15
+            },
+            "on": {
+              "type": "boolean"
+            }
+          },
+          "description": "compensate the light a diffuser spreads to the neighbours (near %) and the glow of the whole frame (refl %); switch and numbers in HA"
+        },
+        "e131": {
+          "type": "boolean",
+          "description": "an E1.31 (sACN) effect for realtime input from LedFx, xLights, Jinx!"
+        }
+      },
+      "default": {}
+    },
+    "time_source": {
+      "enum": [
+        "homeassistant",
+        "sntp"
+      ],
+      "default": "homeassistant"
+    },
+    "timezone": {
+      "type": "string",
+      "description": "IANA time zone for time_source sntp, e.g. Europe/London"
+    },
+    "animations_dir": {
+      "type": "string",
+      "description": "folder under animations/, e.g. 13x11"
+    },
+    "extra_yaml": {
+      "type": "string",
+      "description": "a yaml file (relative to the profile) appended to the build: personal additions only"
+    }
+  }
+}
