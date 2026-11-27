@@ -1,5 +1,7 @@
 #include "lp_particles.h"
 
+#include <cstdlib>
+
 #include <algorithm>
 
 namespace lp {

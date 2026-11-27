@@ -1,5 +1,7 @@
 #include "lp_objects.h"
 
+#include <cstdlib>
+
 #include <algorithm>
 
 namespace lp {
