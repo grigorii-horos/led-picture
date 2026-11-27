@@ -6,6 +6,7 @@ import sys
 import pytest
 
 from conftest import ROOT, load_tool
+from core.lpshelper import make_lps, solid
 from fakeboard import FakeBoard
 
 board_mod = load_tool("board")
@@ -18,10 +19,14 @@ def fake():
     f.close()
 
 
-def blob_for(led, tmp_path, size="13x11", n=143):
-    p = tmp_path / "a.led"
-    p.write_text(f"@size {size}\n@hold 100\n: 0-{n - 1}:ff0000\n")
-    return led.compile_blob(*led.parse_led(p))
+def blob_for(led, tmp_path, w=13, h=11):
+    return make_lps(w, h, [(0, solid(w, h, (255, 0, 0, 255)))])
+
+
+def lps_file(tmp_path, name="small", w=13, h=11):
+    p = tmp_path / f"{name}.lps"
+    p.write_bytes(make_lps(w, h, [(0, solid(w, h, (255, 0, 0, 255)))]))
+    return p
 
 
 def test_upload_list_play_delete(fake, led, tmp_path):
@@ -79,8 +84,7 @@ def test_upload_interrupted_then_retry(fake, led, tmp_path):
 def test_led_py_refuses_wrong_size(tmp_path):
     f = FakeBoard(w=16, h=16)
     try:
-        p = tmp_path / "small.led"
-        p.write_text("@hold 100\n: 0-142:ff0000\n")
+        p = lps_file(tmp_path)
         r = subprocess.run([sys.executable, str(ROOT / "tools" / "led.py"), str(p), "--host", f.host],
                            capture_output=True, text=True)
         assert r.returncode != 0
@@ -91,8 +95,7 @@ def test_led_py_refuses_wrong_size(tmp_path):
 
 
 def test_led_py_uploads_over_http(fake, tmp_path):
-    p = tmp_path / "small.led"
-    p.write_text("@hold 100\n: 0-142:ff0000\n")
+    p = lps_file(tmp_path)
     r = subprocess.run([sys.executable, str(ROOT / "tools" / "led.py"), str(p), "--host", fake.host],
                        capture_output=True, text=True)
     assert r.returncode == 0, r.stderr
@@ -105,3 +108,21 @@ def test_led_py_list_ha_down_fails(tmp_path):
     r = subprocess.run([sys.executable, str(ROOT / "tools" / "led.py"), "--list", "--ha"],
                        capture_output=True, text=True, env=env)
     assert r.returncode != 0 and "127.0.0.1:9" in (r.stderr + r.stdout)
+
+
+def test_led_py_refuses_led_upload(fake, tmp_path):
+    p = tmp_path / "old.led"
+    p.write_text("@hold 100\n: 0-142:ff0000\n")
+    r = subprocess.run([sys.executable, str(ROOT / "tools" / "led.py"), str(p), "--host", fake.host],
+                       capture_output=True, text=True)
+    assert r.returncode != 0 and ".lps" in (r.stderr + r.stdout)
+    assert not fake.lib
+
+
+def test_led_py_refuses_not_lps(fake, tmp_path):
+    p = tmp_path / "junk.lps"
+    p.write_bytes(b"LD16" + bytes(40))
+    r = subprocess.run([sys.executable, str(ROOT / "tools" / "led.py"), str(p), "--host", fake.host],
+                       capture_output=True, text=True)
+    assert r.returncode != 0 and "not an LPS2 scene" in (r.stderr + r.stdout)
+    assert not [q for q in fake.requests if q[1] == "/api/upload"]

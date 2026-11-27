@@ -216,6 +216,7 @@
       "default": {}
     },
     "buffer": {
+      "description": "Unused since scene format v2 (the player has no frame buffer any more); accepted so older profiles still load.",
       "type": "object",
       "additionalProperties": false,
       "properties": {

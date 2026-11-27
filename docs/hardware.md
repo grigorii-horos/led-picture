@@ -50,8 +50,8 @@ is for.
 
 ## Board
 
-ESP32-S3 with PSRAM (8 MB recommended: the frame buffer is `buffer.pix_cap_mb`, 6 MB by
-default). Flash 8 MB: 2 x 3 MB firmware (OTA) + ~1.9 MB animation library
+ESP32-S3 with PSRAM (2 MB is enough: the scene that plays, its clip buffer and an upload's body
+live there; `buffer.pix_cap_mb` is unused since scene format v2). Flash 8 MB: 2 x 3 MB firmware (OTA) + ~1.9 MB animation library
 (`firmware/partitions/8mb.csv`; 4 MB and 16 MB tables exist too). Other ESP32 boards with PSRAM
 may work; without PSRAM - no.
 
@@ -60,7 +60,7 @@ may work; without PSRAM - no.
 | Seeed XIAO ESP32-S3 (Sense) | `seeed_xiao_esp32s3` | 8MB | octal |
 | ESP32-S3-DevKitC-1 N8R8 | `esp32-s3-devkitc-1` | 8MB | octal |
 | ESP32-S3-DevKitC-1 N16R8 | `esp32-s3-devkitc-1` | 16MB | octal |
-| ESP32-S3-DevKitC-1 N8R2 | `esp32-s3-devkitc-1` | 8MB | quad (2 MB PSRAM: set `buffer.pix_cap_mb` to 1) |
+| ESP32-S3-DevKitC-1 N8R2 | `esp32-s3-devkitc-1` | 8MB | quad (2 MB PSRAM) |
 | Lolin S3 (16 MB / 8 MB) | `lolin_s3` | 16MB | octal |
 
 "N8R8" = 8 MB flash, 8 MB PSRAM.

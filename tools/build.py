@@ -69,7 +69,6 @@ def config_h(d):
 #define LP_W {w}
 #define LP_H {h}
 #define LP_N {n}
-#define LP_PIX_CAP ({d['buffer']['pix_cap_mb']}u * 1024 * 1024)
 // brightness scale (firmware/scale.h)
 #define LP_GLOBAL_LEVELS {s['global_brightness_levels']}
 #define LP_VIRTUAL_POSITIONS {b['virtual_positions']}

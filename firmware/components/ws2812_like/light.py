@@ -4,7 +4,7 @@ from esphome.components import light
 import esphome.config_validation as cv
 from esphome.const import CONF_NUM_LEDS, CONF_OUTPUT_ID, CONF_PIN
 
-AUTO_LOAD = ["lp_common"]
+AUTO_LOAD = ["lp_common", "lp_core"]
 
 CONF_CHIPSET = "chipset"
 CONF_RGB_ORDER = "rgb_order"

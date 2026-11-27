@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""led.py - compiles .led animations for an LED picture, previews them (terminal, GIF) and
-uploads them to the board's library over its HTTP API (or over Home Assistant), then plays them.
+"""led.py - uploads scenes (.lps, LPS2: docs/format.md, built by tools/scenes.py) to an LED picture's
+library over its HTTP API (or over Home Assistant), then plays them; also plays, deletes, lists.
+Old .led animations: terminal / GIF preview only (the board plays .lps since scene format v2).
 The board: --host HOST, or --profile PROFILE.json (its address and token)."""
 
 import argparse
@@ -21,6 +22,16 @@ W, H, N = 13, 11, 143     # the grid of the file being parsed (@size, default 13
 def set_size(w, h):
     global W, H, N
     W, H, N = w, h, w * h
+
+
+def lps_size(data):
+    """(w, h) from a scene file's LPS2 header (docs/format.md); ValueError if it is not one"""
+    if len(data) < 20 or data[:4] != b"LPS2":
+        raise ValueError("not an LPS2 scene (build it with tools/scenes.py)")
+    version = struct.unpack_from("<H", data, 4)[0]
+    if version != 2:
+        raise ValueError(f"LPS2 version {version}, the board reads 2")
+    return data[6], data[7]
 
 
 def blob_size(blob):
@@ -73,7 +84,8 @@ TRANS = {"fade": 0}
 EASE = {"linear": 0, "smooth": 2}     # smooth = Catmull-Rom across 4 frames (was "spline")
 PLAY = {"loop": 0, "once": 1, "pingpong": 2, "loop-from": 3}
 
-SHORT_HELP = """Usage: led.py [OPTIONS] FILE
+SHORT_HELP = """Usage: led.py [OPTIONS] FILE.lps        upload a scene and play it
+       led.py -n|--gif OUT.gif FILE.led          preview an old .led animation
        led.py --play NAME | --delete NAME | --list   (with --host / --profile)
 
 Options:
@@ -81,7 +93,7 @@ Options:
       --profile FILE    Device profile: the address (network.static_ip, else NAME.local) and token
       --ha [NODE]       Through Home Assistant instead (HOME_ASSISTANT_URL / _KEY; node: led_picture)
   -b, --brightness PCT  Also set the brightness, 1-100 % (--ha only)
-  -n, --dry-run         Only the preview in the terminal
+  -n, --dry-run         Only check (.lps) / preview in the terminal (.led), send nothing
       --gif OUT.gif     Save a GIF preview
       --name NAME       Name in the library (default: the file name)
       --play NAME       Play an animation from the library
@@ -91,9 +103,11 @@ Options:
   -h, --help            This help
 """
 FULL_HELP = """
-FILE is a .led animation (our own format only). It is uploaded to the library on the board
-(name = file name without the extension) and switched on at once. The library lives on
-the board; no computer is needed to show it.
+FILE.lps is a scene (LPS2, docs/format.md, built by tools/scenes.py). It is uploaded to the
+library on the board (name = file name without the extension) and switched on at once. The
+library lives on the board; no computer is needed to show it.
+
+FILE.led is an old animation: only previewed here (-n, --gif); the format below.
 
 The .led format (plain text):
   # comment
@@ -964,7 +978,7 @@ def main():
         return
     if a.brightness is not None and not (a.ha and 1 <= a.brightness <= 100):
         die("--brightness: 1-100, with --ha only", 2)
-    remote = a.play or a.delete or a.list or (a.file and not a.dry_run)
+    remote = a.play or a.delete or a.list or (a.file and not a.dry_run and not a.file.endswith(".led"))
     if remote and not (a.host or a.profile or a.ha):
         die("which picture? --host HOST, --profile FILE or --ha", 2)
     if a.ha:
@@ -987,26 +1001,34 @@ def main():
             p = Path(a.file)
             if not p.is_file():
                 die(f"no such file: {p}")
+            if p.suffix == ".led":        # the old format: preview only, the board plays .lps
+                try:
+                    frames, recs, meta = parse_led(p)
+                except ValueError as e:
+                    die(f"{p.name}: {e}")
+                preview(frames, recs, meta)
+                if a.gif:
+                    save_gif(a.gif, frames, recs, meta)
+                if not (a.dry_run or a.gif):
+                    die(f"{p.name}: the board plays scenes (.lps) only: build one with tools/scenes.py")
+                return
+            if p.suffix != ".lps":
+                die(f"{p.name}: a .lps scene expected")
+            blob = p.read_bytes()
             try:
-                if p.suffix != ".led":
-                    raise ValueError("only .led files")
-                frames, recs, meta = parse_led(p)
-                blob = compile_blob(frames, recs, meta)
+                w, h = lps_size(blob)
             except ValueError as e:
                 die(f"{p.name}: {e}")
-            preview(frames, recs, meta)
-            if a.gif:
-                save_gif(a.gif, frames, recs, meta)
             if a.dry_run:
-                print("🔍 dry-run: nothing sent")
+                print(f"🔍 {p.name}: LPS2 {w}x{h}, {len(blob)} bytes; dry-run: nothing sent")
                 return
             name = a.name or p.stem
             if len(name.encode()) > 31:
                 die("the name is longer than 31 bytes")
             if bd:
                 st = bd.status()
-                if (st.get("w"), st.get("h")) != blob_size(blob):
-                    die(f"{p.name} is made for {meta['w']}x{meta['h']}, the picture is {st.get('w')}x{st.get('h')}")
+                if (st.get("w"), st.get("h")) != (w, h):
+                    die(f"{p.name} is made for {w}x{h}, the picture is {st.get('w')}x{st.get('h')}")
                 free = f"{bd.upload(name, blob)} KB free"
             else:
                 free = upload_ha(name, blob)

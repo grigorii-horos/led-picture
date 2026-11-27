@@ -30,8 +30,9 @@ ESP32-S3 + ESPHome). Users clone this repo and ask you to set up *their* hardwar
 - A profile problem is fixed in the profile, not by editing the generated yaml.
 - WS2812/SK6812/WS2815, APA102, SK9822 are untested on hardware: say so when the user picks one,
   and ask them to report what they see.
-- Changing the blob format (`ANIM_MAGIC` in `tools/led.py` and `firmware/player.h`, header
-  layout) changes both sides at once, the emulator too, and requires re-uploading animations.
+- Changing the scene format (LPS2, docs/format.md: the writer tools/lib/scene.py, the core
+  firmware/components/lp_core used by the firmware, tools/lpsim and the emulator) changes all
+  sides at once and requires re-uploading scenes.
 - Run `pytest -q` after changes; firmware changes: compile the three demos
   (`tools/build.py profiles/devices/<demo>.json --compile --dummy-secrets`).
 - The user's shell may alias `cp`/`mv`/`rm` to interactive versions and set `noclobber`:

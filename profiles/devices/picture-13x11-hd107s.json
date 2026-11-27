@@ -11,7 +11,6 @@
   "data_rate_hz": 200000,
   "power": {"supply_ma": 6000, "limit_ma": 5600, "board_ma": 350, "usb_guard": {"level": 2, "ma": 300}},
   "brightness": {"virtual_positions": 51, "modifier_only_levels": 2, "mod_ratio": 1.238, "fill_to_level": 4, "gamma": 1.0},
-  "buffer": {"pix_cap_mb": 6},
   "features": {"crosstalk": {"on": true, "near": 5, "refl": 3}, "e131": true},
   "time_source": "homeassistant",
   "animations_dir": "13x11"

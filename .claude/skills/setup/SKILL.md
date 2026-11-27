@@ -59,5 +59,5 @@ Goal: from "I have a strip and an ESP32-S3" to "the picture plays animations". R
    scale; the grid comes from the file, so the user's own grid shows only with animations
    made for it.
 
-Check at the end: `curl http://<ip>/api/status` shows the grid and `version: LD16`; with
+Check at the end: `curl http://<ip>/api/status` shows the grid and `version: LPS2`; with
 animations uploaded, `tools/led.py --list --profile ...` lists them and one plays.

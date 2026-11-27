@@ -34,7 +34,7 @@ def test_device_config_h(tmp_path):
     build.render(profiles.load_device(DEMO), tmp_path)
     h = (tmp_path / "device_config.h").read_text()
     assert "#define LP_W 13" in h and "#define LP_H 11" in h and "#define LP_N 143" in h
-    assert "#define LP_PIX_CAP (6u * 1024 * 1024)" in h
+    assert "LP_PIX_CAP" not in h   # no frame buffer since scene format v2
     assert "LP_LED_XY[LP_N] = {130, 117," in h
 
 
@@ -85,6 +85,10 @@ def test_render_ours_matches_reference(tmp_path):
     boot["lambda"] = (lam[:i] + lam[j:]).replace("\n\n", "\n")
     scale = {k: got["light"][0].pop(k) for k in ("virtual_positions", "modifier_only_levels", "mod_ratio", "fill_to_level")}
     assert scale == {"virtual_positions": 51, "modifier_only_levels": 2, "mod_ratio": 1.238, "fill_to_level": 4}
+    # what the player on the core added (Task 10): the render time sensor
+    rt = [x for x in got["sensor"] if x.get("name") == "Render time"]
+    assert len(rt) == 1 and rt[0]["lambda"] == "return led_player::render_us_minute;"
+    got["sensor"].remove(rt[0])
     want = strip(yaml.load((ROOT / "tests" / "fixtures" / "reference-led-picture.yaml").read_text(), Loader))
     assert got == want
 

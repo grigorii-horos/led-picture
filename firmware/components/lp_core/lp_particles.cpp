@@ -94,7 +94,7 @@ void land(const Scene &s, const PSrc &S, size_t si, SrcRT &R, SurfRT &sf, const 
     old->state = LY_MELT;
     n--;
   }
-  sf.peak = std::max(sf.peak, std::min<unsigned>(n, def.max_lying));
+  sf.peak = std::max<uint32_t>(sf.peak, std::min<uint32_t>(n, def.max_lying));
 }
 
 void kill(SrcRT &R, Part &p) {
@@ -106,7 +106,7 @@ void kill(SrcRT &R, Part &p) {
 int16_t pick_target(const Scene &s, const Plane &P, Rng &rng, int32_t x) {
   if (!P.scatter || P.surface == NO_IDX) return 0;
   const Surface &def = s.surfs[P.surface];
-  const int cw = s.cw(), ch = s.ch(), col = std::max(0, std::min(cw - 1, x >> 8));
+  const int cw = s.cw(), ch = s.ch(), col = std::max(0, std::min<int>(cw - 1, x >> 8));
   int n = 0;
   for (int y = 0; y < ch; y++) n += def.at(col, y, cw, ch);
   if (!n) return 0;
@@ -143,7 +143,7 @@ void spawn(const Scene &s, const PSrc &S, SrcRT &R, const Values &v, int64_t px,
     q.y = (int32_t) (R.rng.range(0, 255) + (vel >= 0 ? 0 : (s.ch() - 1) * 256));
   }
   q.tgt = pick_target(s, P, R.rng, q.x);
-  int col = std::max(0, std::min(s.cw() - 1, q.x >> 8));
+  int col = std::max(0, std::min<int>(s.cw() - 1, q.x >> 8));
   R.hist[col]++;
   R.pspawn[pl]++;
   R.spawned++;

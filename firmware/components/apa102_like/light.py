@@ -3,7 +3,7 @@ from esphome.components import light, spi
 import esphome.config_validation as cv
 from esphome.const import CONF_NUM_LEDS, CONF_OUTPUT_ID
 
-AUTO_LOAD = ["lp_common"]
+AUTO_LOAD = ["lp_common", "lp_core"]
 
 CONF_MAX_BRIGHTNESS = "max_brightness"
 CONF_BRIGHTNESS_GAMMA = "brightness_gamma"

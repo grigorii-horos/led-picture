@@ -4,7 +4,8 @@
 esphome:
   name: {{ d.name }}
   friendly_name: {{ d.friendly_name }}
-  # device constants first (grid, layout table, brightness scale), then the player
+  # device constants first (grid, layout table, brightness scale), then the player (glue around
+  # the core, components/lp_core, loaded by the strip driver)
   includes:
     - {{ config_h }}
     - {{ fw }}/player.h
@@ -48,7 +49,7 @@ api:
     key: !secret {{ sid }}_api_key
   actions:
     # Home Assistant actions esphome.{{ sid }}_*; the same over HTTP (docs/http-api.md).
-    # upload a compiled animation in parts, one HA -> ESPHome message is limited to ~64 KB:
+    # upload a scene (.lps) in parts, one HA -> ESPHome message is limited to ~64 KB:
     # upload_begin -> upload_data ... -> upload_end (saves to the library and plays).
     # data = ints of 3 bytes each.
     - action: upload_begin
@@ -149,7 +150,7 @@ globals:
     restore_value: true
 
 sensor:
-  # PSRAM left after the frame buffer: the margin for Wi-Fi and the inflater
+  # PSRAM left: the scene that plays (its maps, clip buffer), Wi-Fi, the inflater
   - platform: template
     name: "PSRAM free"
     unit_of_measurement: KB
@@ -166,6 +167,16 @@ sensor:
     accuracy_decimals: 0
     update_interval: 60s
     lambda: return heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) / 1024.f;
+  # one frame of the player (core step + render + brightness / switch glue): the max over the
+  # last whole minute; the log says the same at DEBUG ("render us")
+  - platform: template
+    name: "Render time"
+    unit_of_measurement: us
+    icon: mdi:timer-outline
+    entity_category: diagnostic
+    accuracy_decimals: 0
+    update_interval: 60s
+    lambda: return led_player::render_us_minute;
   # consumption: an estimate, there is no current sensor. LEDs: from the colours (and level)
   # of every frame sent, after the limiter, averaged over 10 s; + the board and the chips'
   # idle draw (power.board_ma). {{ s.voltage }} V supply.

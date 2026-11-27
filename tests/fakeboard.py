@@ -39,12 +39,14 @@ class FakeBoard:
                 body = self.rfile.read(n) if n else b""
                 if u.path == "/api/status":
                     return self.reply(200, {"playing": board.playing, "flags": ",".join(f"{k}={v}" for k, v in board.flags.items()) or "-",
-                                            "w": board.w, "h": board.h, "version": "LD16", "free_kb": 1000})
+                                            "w": board.w, "h": board.h, "version": "LPS2", "free_kb": 1000})
                 if u.path == "/api/list":
                     return self.reply(200, {"names": list(board.lib), "free_kb": 1000})
                 if u.path == "/api/upload" and method == "POST":
-                    if body[14:16] != bytes([board.w, board.h]):
-                        return self.reply(400, {"ok": False, "error": f"made for {body[14]}x{body[15]}"})
+                    if body[:4] != b"LPS2":
+                        return self.reply(400, {"ok": False, "error": "not an LPS2 scene (build it with tools/scenes.py)"})
+                    if body[6:8] != bytes([board.w, board.h]):
+                        return self.reply(400, {"ok": False, "error": f"made for {body[6]}x{body[7]}"})
                     board.lib[q["name"]] = body
                     board.playing = q["name"]
                     return self.reply(200, {"ok": True, "free_kb": 1000})
