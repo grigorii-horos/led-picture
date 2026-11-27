@@ -124,6 +124,8 @@ bool parse_cond(const uint8_t *p, size_t n, Scene &s, std::string &err) {
       for (int a = 0; a < c.n; a++) {
         c.set[a] = rd32(p + i + 1 + 8 * a);
         c.clr[a] = rd32(p + i + 5 + 8 * a);
+        // a bit at or above the literal count names a missing literal; with all 32 literals every bit is one
+        // (and a 32-bit shift by 32 is undefined), so the check is skipped then
         if (s.lits.size() < 32 && ((c.set[a] | c.clr[a]) >> s.lits.size()))
           return fail(err, "COND condition uses an unknown literal");
       }

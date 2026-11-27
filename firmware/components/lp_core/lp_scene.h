@@ -63,7 +63,7 @@ class Player {
   int32_t var_q8(int i) const { return vals_.var(i); }
   unsigned ignored_sets() const { return vals_.ignored(); }
   void set_cache_enabled(bool on) { cache_on_ = on; }
-  // Crosstalk compensation of the visible LEDs (off by default; ported from the old player). near / refl q8.
+  // Crosstalk compensation of the visible LEDs (off by default; docs/format.md). near / refl q8.
   void set_crosstalk(bool on, int near_q8, int refl_q8) {
     xt_on_ = on;
     xt_near_ = std::max(0, std::min(near_q8, 1024));

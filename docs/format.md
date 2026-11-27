@@ -460,7 +460,7 @@ bytes of the clip that plays (0 when nothing plays), `"clipcap"` = the buffer (e
 
 ## Crosstalk and scene brightness
 
-**Crosstalk compensation** (ported from the old `player.h`, "light bleeding"): the light a LED gets from its
+**Crosstalk compensation** ("light bleeding"): the light a LED gets from its
 neighbours is taken off its drive value so the panel shows closer to the intended colour. `Player::set_crosstalk(on, near_q8,
 refl_q8)`, off by default; lpsim `--crosstalk on,NEAR,REFL` (fractions, default 0.05, 0.03). `near`: the share the side
 neighbour gives (spread by a gauss curve over 2 px; diagonal ~0.6 of it, 2 px ~0.2), `refl`: a share of the mean of

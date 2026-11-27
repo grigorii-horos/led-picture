@@ -341,3 +341,41 @@ def test_unknown_target_and_anchor_kind_skip_their_record(tmp_path, lpsim):
     (tmp_path / "y.lps").write_bytes(_patch_first(data, 7, 4, bad_anchor))
     tr, _ = frames(lpsim, tmp_path / "y.lps")
     assert tr[0]["warnings"] == 1
+
+
+# --- a long run: the player's millisecond clock wraps (u32, 49.7 days) ----------------------------------------
+
+def test_past_2_32_ms_frames_stay_sane(tmp_path, lpsim):
+    from scene import Plane, Pass
+    sc = Scene(6, 4, seed=3)
+    bg = sc.layer("bg")
+    bg.state([(10, 20, 30, 255)] * 24)
+    bg.blink((0, 0), 300, 300)
+    a = sc.layer("a")
+    sc.obj(sc.sprite([[[W1]], [[(255, 0, 0, 255)]]], 250), a, Still((1, 1)))
+    sc.obj(sc.sprite(dot()), a, Pass([(-3, 2), (9, 2)], speed=4, pause=Range(100, 2000)), max_alive=3)
+    surf = sc.surface(Rect(0, 3, 6, 1), 4)
+    sc.particles([W1], [Plane(a, surface=surf)], rate=3, velocity=8, lie_ms=Range(500, 2000), max_alive=16)
+    sc.var("v", 0)
+    sc.event(every_ms=3000, var="v", to=1, rise_ms=100, hold=200, fall_ms=100)
+    sc.brightness(ByValue("x", {0: 0, 1: 1}, fade_ms=500))
+    fx = sc.layer("fx", z=9)
+    sc.clip([[(0, 255, 0, 255) if i == k else (0, 0, 0, 0) for i in range(24)] for k in range(2)], 100, fx,
+            loop=True)
+    sc.write(tmp_path / "long.lps")
+    total = (1 << 32) + (1 << 28)              # past the wrap of a u32 millisecond clock
+    every = 1 << 27
+    r = run(lpsim, tmp_path / "long.lps", "--ms", total, "--every", every, "--step", 10000, "--trace",
+            "--set-at", f"{(1 << 32) + 1000}:x=1", timeout=120)
+    assert r.returncode == 0, r.stderr
+    tr = [json.loads(l) for l in r.stdout.splitlines()]
+    assert len(tr) == total // every + 1 and tr[-1]["t"] == total   # the simulator's own clock does not wrap
+    for f in tr:
+        assert f["objs"][0] == 1 and f["objs"][1] <= 3
+        px = f["px"]
+        assert len(px) == 6 * 4 * 3 and max(px) > 0                   # the background is there
+    assert tr[-1]["level"] == 256                                      # a value set after the wrap still acts
+    r = run(lpsim, tmp_path / "long.lps", "--ms", total, "--every", every, "--step", 10000, "--pstats", timeout=120)
+    assert r.returncode == 0, r.stderr
+    for f in map(json.loads, r.stdout.splitlines()):
+        assert f["p"][0]["alive"] <= 16 and f["p"][0]["lying"] <= 4 + 8   # pools bounded (max_lying + slack)

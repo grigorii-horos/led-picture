@@ -1,5 +1,5 @@
 // Values, literals, conditions and parameters. No platform headers, no allocation after load.
-// Semantics ported from the old player (firmware/player.h lit_true/cond_ok): see docs/format.md.
+// Semantics: docs/format.md (Values and conditions).
 #pragma once
 #include <stddef.h>
 #include <stdint.h>

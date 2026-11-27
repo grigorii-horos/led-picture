@@ -5,9 +5,9 @@
 # Wiring: D10/GPIO9 -> DI, D8/GPIO7 -> CI (47 R in each), 5V/GND to the strip input.
 # Power: 5 V 6 A PSU; never USB and PSU at the same time (no D1 diode yet).
 # Grid: 13 columns x 11 LEDs = 143, vertical strips, serpentine, first LED bottom-left
-# going up. Animations come in as compiled .led files (led-picture/led.py, Claude only;
-# no pictures since 2026-11-17) over the actions upload_*, play, delete; colours are raw
-# LED values, row-major from the top-left corner. Switching: select "Animation" in HA.
+# going up. Scenes come in as LPS2 files (.lps, docs/format.md; uploaded by tools/led.py)
+# over the actions upload_*, play, delete; colours are raw LED values, row-major from the
+# top-left corner. Switching: select "Animation" in HA.
 # 2026-11-16: two ESP32-C3 SuperMini boards never joined the home router ('Auth
 # Expired'); ESP32-S3 boards do, hence the XIAO. WLED ran here too; owner preferred ESPHome.
 esphome:
@@ -53,7 +53,7 @@ api:
   actions:
     # HA services esphome.led_picture_*. Pixels are raw LED values 0xRRGGBB (no
     # gamma), row-major from the top-left corner, 143 per frame.
-    # upload a compiled animation (led-picture/led.py) in parts, one HA -> ESPHome
+    # upload a scene (.lps, tools/led.py) in parts, one HA -> ESPHome
     # message is limited to ~64 KB: upload_begin -> upload_data ... -> upload_end
     # (saves to the library and plays). data = ints of 3 bytes each.
     - action: upload_begin
@@ -323,7 +323,7 @@ light:
     usb_max_current: 300
     brightness_gamma: 1.0  # linear: 31 equal steps; 2.0 left the bottom of the slider at level 1
     # direct drive: a colour byte goes to the LED channel as is (0-255 = current),
-    # no gamma; animations are stored as linear values (.led matrices) (owner 2026-11-17)
+    # no gamma; scenes are stored as linear LED values (owner 2026-11-17)
     gamma_correct: 1.0
     default_transition_length: 500ms
     restore_mode: RESTORE_DEFAULT_OFF

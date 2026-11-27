@@ -58,9 +58,9 @@ static void usage(FILE *f) {
 // Particle diagnostics, one JSON line per output step: per source alive / lying counts, counters, the spawn
 // column histogram, per-plane spawn counts, flying particles [x, y, plane] and lying ones
 // [cell x, cell y, plane, state (1 lying, 2 melting), landing seq] in canvas cells.
-static void print_pstats(uint32_t t, const lp::Player &p) {
+static void print_pstats(uint64_t t, const lp::Player &p) {
   const lp::PartRT &rt = p.parts();
-  printf("{\"pt\":%u,\"objs\":[", t);
+  printf("{\"pt\":%llu,\"objs\":[", (unsigned long long) t);
   for (size_t i = 0; i < p.object_count(); i++) printf(i ? ",%u" : "%u", p.object_alive(i));
   printf("],\"p\":[");
   for (size_t i = 0; i < rt.src.size(); i++) {
@@ -96,7 +96,7 @@ static void print_pstats(uint32_t t, const lp::Player &p) {
   printf("]}\n");
 }
 
-struct SetAt { uint32_t t; std::string k, v; bool applied; };
+struct SetAt { uint64_t t; std::string k, v; bool applied; };
 
 int main(int argc, char **argv) {
   if (argc >= 6 && !strcmp(argv[1], "--rng")) {
@@ -107,7 +107,9 @@ int main(int argc, char **argv) {
   const char *path = nullptr, *outdir = nullptr;
   bool have_seed = false, trace = false, cache = true, pstats = false, xt_on = false, want_needed = false, no_load = false;
   int xt_near = 13, xt_refl = 8;
-  uint32_t seed = 0, total = 0, every = 40, step = 0;
+  // the simulated clock is 64-bit (a run may go past the 49.7 days of the player's u32 millisecond clock)
+  uint32_t seed = 0, step = 0;
+  uint64_t total = 0, every = 40;
   std::vector<std::pair<std::string, std::string>> sets;
   std::vector<SetAt> sets_at;
   for (int i = 1; i < argc; i++) {
@@ -118,8 +120,8 @@ int main(int argc, char **argv) {
     };
     if (a == "-h") { usage(stdout); return 0; }
     else if (a == "--seed") { seed = strtoul(need(), 0, 0); have_seed = true; }
-    else if (a == "--ms") total = strtoul(need(), 0, 0);
-    else if (a == "--every") every = std::max(1ul, strtoul(need(), 0, 0));
+    else if (a == "--ms") total = strtoull(need(), 0, 0);
+    else if (a == "--every") every = std::max(1ull, strtoull(need(), 0, 0));
     else if (a == "--out") outdir = need();
     else if (a == "--trace") trace = true;
     else if (a == "--pstats") pstats = true;
@@ -141,11 +143,11 @@ int main(int argc, char **argv) {
     }
     else if (a == "--set" || a == "--set-at") {
       std::string kv = need();
-      uint32_t t = 0;
+      uint64_t t = 0;
       if (a == "--set-at") {
         size_t c = kv.find(':');
         if (c == std::string::npos) { usage(stderr); return 2; }
-        t = strtoul(kv.substr(0, c).c_str(), 0, 0);
+        t = strtoull(kv.substr(0, c).c_str(), 0, 0);
         kv = kv.substr(c + 1);
       }
       size_t e = kv.find('=');
@@ -157,7 +159,7 @@ int main(int argc, char **argv) {
   }
   if (!path) { usage(stderr); return 2; }
   if (!outdir && !pstats) trace = true;
-  if (!step) step = every;
+  if (!step) step = (uint32_t) std::min<uint64_t>(every, 0xFFFFFFFFu);
 
   FILE *f = fopen(path, "rb");
   if (!f) { fprintf(stderr, "lpsim: cannot open %s\n", path); return 2; }
@@ -200,12 +202,12 @@ int main(int argc, char **argv) {
 
   lp::Frame fr;
   int idx = 0;
-  for (uint32_t t = 0; t <= total; t += every, idx++) {
+  for (uint64_t t = 0; t <= total; t += every, idx++) {
     for (auto &s : sets_at)
       if (!s.applied && s.t <= t) { p.set_value(s.k, s.v); s.applied = true; }
     p.render(fr);
     if (trace) {
-      printf("{\"t\":%u,\"rebuilds\":%u,\"clipmem\":%u,\"clipcap\":%u,\"level\":%d,\"ignored\":%u,\"warnings\":%u,\"objs\":[", t, p.cache_rebuilds(), p.clip_mem(), p.clip_capacity(), fr.level_shift_q8, p.ignored_sets(), p.warnings());
+      printf("{\"t\":%llu,\"rebuilds\":%u,\"clipmem\":%u,\"clipcap\":%u,\"level\":%d,\"ignored\":%u,\"warnings\":%u,\"objs\":[", (unsigned long long) t, p.cache_rebuilds(), p.clip_mem(), p.clip_capacity(), fr.level_shift_q8, p.ignored_sets(), p.warnings());
       for (size_t i = 0; i < p.object_count(); i++) printf(i ? ",%u" : "%u", p.object_alive(i));
       printf("],\"vars\":[");
       for (int i = 0; i < p.var_count(); i++) printf(i ? ",%d" : "%d", p.var_q8(i));
@@ -223,7 +225,7 @@ int main(int argc, char **argv) {
       fclose(o);
     }
     if (pstats) print_pstats(t, p);
-    for (uint32_t d = 0; d < every; d += step) p.step(std::min(step, every - d));
+    for (uint64_t d = 0; d < every; d += step) p.step((uint32_t) std::min<uint64_t>(step, every - d));
   }
   return 0;
 }

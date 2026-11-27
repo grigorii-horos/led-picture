@@ -110,8 +110,8 @@ def test_led_py_list_ha_down_fails(tmp_path):
     assert r.returncode != 0 and "127.0.0.1:9" in (r.stderr + r.stdout)
 
 
-def test_led_py_refuses_led_upload(fake, tmp_path):
-    p = tmp_path / "old.led"
+def test_led_py_refuses_non_lps2_file(fake, tmp_path):
+    p = tmp_path / "scene.txt"           # not a .lps file: refused before anything is sent
     p.write_text("@hold 100\n: 0-142:ff0000\n")
     r = subprocess.run([sys.executable, str(ROOT / "tools" / "led.py"), str(p), "--host", fake.host],
                        capture_output=True, text=True)
@@ -119,9 +119,9 @@ def test_led_py_refuses_led_upload(fake, tmp_path):
     assert not fake.lib
 
 
-def test_led_py_refuses_not_lps(fake, tmp_path):
-    p = tmp_path / "junk.lps"
-    p.write_bytes(b"LD16" + bytes(40))
+def test_led_py_refuses_non_lps2_content(fake, tmp_path):
+    p = tmp_path / "junk.lps"            # a .lps name, but not an LPS2 file inside
+    p.write_bytes(b"JUNK" + bytes(40))
     r = subprocess.run([sys.executable, str(ROOT / "tools" / "led.py"), str(p), "--host", fake.host],
                        capture_output=True, text=True)
     assert r.returncode != 0 and "not an LPS2 scene" in (r.stderr + r.stdout)
