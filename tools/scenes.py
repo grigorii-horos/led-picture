@@ -217,7 +217,8 @@ _OP_NAMES = {0: "", 1: "=", 2: "<", 3: ">", 4: "<=", 5: ">="}
 
 
 def scene_literals(path):
-    """[(key, op, rhs)] of the VALS/COND literals of a .lps file"""
+    """[(key, op, rhs)] of the VALS/COND literals of a .lps file (the ones on values; literals on variables are
+    left out)"""
     data = Path(path).read_bytes()
     if data[:4] != b"LPS2":
         raise ValueError(f"{path}: not an LPS2 scene")
@@ -232,7 +233,7 @@ def scene_literals(path):
             rec, j = sec[j + 3:j + 3 + ln], j + 3 + ln
             if tag == 1:
                 vals.append(rec.decode())
-            elif kind == 1:
+            elif kind == 1 and rec[1] < 0x80:      # 0x80 + n: a scene variable, not set from outside
                 lits.append((vals[rec[1]], _OP_NAMES[rec[0]], rec[2:].decode()))
     return lits
 

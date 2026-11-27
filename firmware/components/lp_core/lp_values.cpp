@@ -68,6 +68,13 @@ bool Values::get_q8(int vi, int64_t &out) const {
 
 // Same rules as the old player: a missing value, or a non-numeric one in a comparison, is false.
 bool Values::lit_true(const Lit &l) const {
+  if (l.vi >= 0x80) {  // a scene variable: always numeric (q8)
+    size_t k = l.vi - 0x80u;
+    if (k >= var_.size() || l.op == 1) return false;
+    int64_t v = var_[k], r = l.num;
+    if (l.op == 0) return v != 0;
+    return l.op == 2 ? v < r : l.op == 3 ? v > r : l.op == 4 ? v <= r : v >= r;
+  }
   if (l.vi >= n_) return false;
   const Slot &s = slot_[l.vi];
   if (l.op == 0) return s.set && !strcmp(s.str, "true");

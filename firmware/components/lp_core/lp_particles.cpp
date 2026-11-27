@@ -143,6 +143,7 @@ void spawn(const Scene &s, const PSrc &S, SrcRT &R, const Values &v, int64_t px,
     q.y = (int32_t) (R.rng.range(0, 255) + (vel >= 0 ? 0 : (s.ch() - 1) * 256));
   }
   q.tgt = pick_target(s, P, R.rng, q.x);
+  q.fin = ms_of(draw(S.fade_in, R.rng, v));  // last draw: a scene without fade-in keeps its stream
   int col = std::max(0, std::min<int>(s.cw() - 1, q.x >> 8));
   R.hist[col]++;
   R.pspawn[pl]++;
@@ -211,7 +212,7 @@ void step_src(const Scene &s, size_t si, PartRT &rt, const Values &v, uint32_t m
         q.col = l.col;
         q.x = l.x * 256;
         q.y = l.y * 256;
-        q.vy = (int32_t) (draw(S.velocity, R.rng, v) * S.planes[l.plane].speed >> 8);
+        q.vy = (int32_t) (draw(S.has_rvel ? S.rvel : S.velocity, R.rng, v) * S.planes[l.plane].speed >> 8);
         q.life = ms_of(draw(S.life, R.rng, v));
         q.grace = 500;
         q.tgt = pick_target(s, S.planes[l.plane], R.rng, q.x);
@@ -369,6 +370,7 @@ void parts_draw_layer(const Scene &s, const PartRT &rt, int layer, uint32_t lvis
         int64_t left = (int64_t) p.life - p.age_ms, q = p.life / 4;
         if (q > 0 && left < q) alpha = alpha * (uint64_t) std::max<int64_t>(left, 0) / (uint64_t) q;
       }
+      if (p.fin > 0 && (int64_t) p.age_ms < p.fin) alpha = alpha * p.age_ms / (uint64_t) p.fin;  // fade-in
       int64_t x = (int64_t) p.x + wobble(p, rt.src[i].wamp), y = p.y;
       if (S.motion == MOTION_SNAP) { x = (int64_t) cell(x) * 256; y = (int64_t) cell(y) * 256; }
       const uint8_t *col = S.col + 4 * p.col;

@@ -47,6 +47,9 @@ void Player::load_scene(Scene &&s) {
     vals_.init_fades(fp);
   }
   mask_ = 0;
+  lit_vars_ = 0;
+  for (const Lit &l : scene_.lits)
+    if (l.vi >= 0x80) lit_vars_ |= 1u << (l.vi - 0x80);
   vals_dirty_ = true;
   inited_ = false;
   rt_.assign(scene_.layers.size(), LayerRT());
@@ -192,6 +195,8 @@ void Player::step(uint32_t dt_ms) {
   vals_.clear_vars_moved();
   events_step(scene_, vals_, mask_, evs_, dt_ms);
   vals_.advance(dt_ms);
+  // conditions may read variables: what follows (and the next step's events) sees this step's values
+  if (vals_.vars_moved() & lit_vars_) mask_ = lit_mask(vals_, scene_.lits);
   if ((vals_.vars_moved() & cdep_vars_) || (vals_.fades_moved() & cdep_fades_)) dirty_ = true;
   clips_step(scene_, mask_, clips_, dt_ms);
   mods_eval(scene_, vals_, mrt_);

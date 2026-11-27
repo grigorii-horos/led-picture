@@ -103,7 +103,8 @@ bool parse_cond(const uint8_t *p, size_t n, Scene &s, std::string &err) {
       l.vi = p[i + 1];
       l.rhs.assign((const char *) p + i + 2, len - 2);
       if (l.op > 5) return fail(err, "COND literal: unknown operator");
-      if (l.vi >= s.vals.size()) return fail(err, "COND literal names an unknown value");
+      if (l.vi < 0x80 && l.vi >= s.vals.size()) return fail(err, "COND literal names an unknown value");
+      if (l.vi >= 0x80 && l.op == 1) return fail(err, "COND literal: '=' on a variable");  // vars are checked after EVNT
       if (l.op >= 2) {
         if (!parse_q8(l.rhs.c_str(), l.num)) return fail(err, "COND literal: bad number");
       }
@@ -320,6 +321,7 @@ bool parse_obj(const uint8_t *q, size_t len, Scene &s, std::string &err) {
     uint8_t fl = q[i++];
     o.dir_any = fl & 1;
     o.flip = fl & 2;
+    o.speed_spawn = fl & 4;
     if (!par(o.speed) || !par(o.pause) || !pts(2)) return false;
     o.behav = B_PASS;
   } else if (bk == B_HOVER) {
@@ -417,7 +419,7 @@ bool parse_psrc(const uint8_t *q, size_t len, Scene &s, std::string &err) {
   if (i >= len) return fail(err, tooshort);
   size_t np = q[i++];
   if (np < 1 || np > (size_t) MAX_PLANES) return fail(err, "PART source: 1..8 planes");
-  if (i + 17 * np != len) return fail(err, "PART source size mismatch");
+  if (i + 17 * np > len) return fail(err, "PART source size mismatch");
   for (size_t k = 0; k < np; k++, i += 17) {
     Plane pl;
     pl.layer = q[i];
@@ -433,6 +435,17 @@ bool parse_psrc(const uint8_t *q, size_t len, Scene &s, std::string &err) {
     o.share_total += pl.share;
     o.planes.push_back(pl);
   }
+  // optional tail: param fade_in [, param relaunch velocity]
+  if (i < len) {
+    if (!parse_param(q + i, len - i, used, o.fade_in, err)) return false;
+    i += used;
+  }
+  if (i < len) {
+    if (!parse_param(q + i, len - i, used, o.rvel, err)) return false;
+    i += used;
+    o.has_rvel = true;
+  }
+  if (i != len) return fail(err, "PART source size mismatch");
   s.psrcs.push_back(std::move(o));
   return true;
 }
@@ -603,13 +616,15 @@ bool check_refs(Scene &s, std::string &err) {
       return fail(err, "particle source: rect outside the canvas");
     if (o.relaunch_vi != NO_IDX && (o.relaunch_vi < 0x80 ? o.relaunch_vi >= s.vals.size() : o.relaunch_vi - 0x80u >= s.vars.size()))
       return fail(err, "particle source relaunch names an unknown value");
-    for (const Param *p : {&o.rate, &o.velocity, &o.drift, &o.wobble, &o.life, &o.lie_ms})
+    for (const Param *p : {&o.rate, &o.velocity, &o.drift, &o.wobble, &o.life, &o.lie_ms, &o.fade_in, &o.rvel})
       if (badp(*p)) return fail(err, "particle source param names an unknown value");
     for (const Plane &pl : o.planes) {
       if (pl.layer >= s.layers.size()) return fail(err, "particle plane names an unknown layer");
       if (pl.surface != NO_IDX && pl.surface >= s.surfs.size()) return fail(err, "particle plane names an unknown surface");
     }
   }
+  for (auto &l : s.lits)
+    if (l.vi >= 0x80 && l.vi - 0x80u >= s.vars.size()) return fail(err, "COND literal names an unknown variable");
   for (auto &e : s.events) {
     if (e.var >= s.vars.size()) return fail(err, "event names an unknown variable");
     if (bad(e.cond)) return fail(err, "event names an unknown condition");

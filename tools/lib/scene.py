@@ -165,10 +165,15 @@ class Pass:
     px) at `speed` px/s, leaves, waits `pause` ms and repeats. dir='any': each crossing runs the path forward
     or backward at random; 'fwd': always forward. flip: the sprite is mirrored when it moves left. The first
     and the last point must be off the visible picture (in the margin or beyond); a path that ends inside
-    the canvas goes on straight until the sprite has left it."""
+    the canvas goes on straight until the sprite has left it. speed_at: 'live' (default) reads a ByValue / ByVar
+    speed at every step; 'spawn' reads it once when the crossing starts and keeps it (a streak spawned during a gust
+    keeps the gust's speed and leaves); a Range is always drawn per crossing."""
 
-    def __init__(self, path, speed, dir="any", pause=Range(2000, 8000), flip=True):
+    def __init__(self, path, speed, dir="any", pause=Range(2000, 8000), flip=True, speed_at="live"):
+        if speed_at not in ("live", "spawn"):
+            raise ValueError("Pass: speed_at is 'live' or 'spawn'")
         self.path, self.speed, self.dir, self.pause, self.flip = list(path), speed, dir, pause, flip
+        self.speed_at = speed_at
 
 
 class Hover:
@@ -527,7 +532,8 @@ class Scene:
             for sp in sprites:
                 self._visible_off(sp, beh.path[0], "first")
                 self._visible_off(sp, beh.path[-1], "last")
-            bt = bytes([B_PASS, (1 if beh.dir == "any" else 0) | (2 if beh.flip else 0)]) \
+            bt = bytes([B_PASS, (1 if beh.dir == "any" else 0) | (2 if beh.flip else 0)
+                        | (4 if beh.speed_at == "spawn" else 0)]) \
                 + self._param(beh.speed) + self._param(beh.pause) + bytes([len(beh.path)]) \
                 + b"".join(struct.pack("<ii", _q8(x + m), _q8(y + m)) for x, y in beh.path)
         elif isinstance(beh, Hover):
@@ -626,7 +632,7 @@ class Scene:
 
     def particles(self, colours, planes, rate, velocity=20, drift=0, wobble=0, life=0, area="canvas", attach=None,
                   lie_ms=Range(5000, 10000), melt_ms=600, max_alive=32, relaunch=None,
-                  blend="normal", motion="smooth", when=None):
+                  blend="normal", motion="smooth", when=None, fade_in_ms=0, relaunch_velocity=None):
         """A particle source: one mechanism for snow, rain, petals, leaves, sparks, bubbles and smoke.
         rate: particles per second (number or ByValue, so the weather sets the density). velocity: px/s along y
         (positive = down; a Range is drawn per particle; a source with a negative velocity spawns on the bottom
@@ -641,7 +647,9 @@ class Scene:
         surface cell it reaches while moving down (a cell that is already taken absorbs it: it never passes through
         a surface); it lies lie_ms (Range, drawn per particle), then melts on its own over melt_ms. relaunch=(value or variable name, threshold): while the value is above the
         threshold each lying particle of this source takes off again with a chance per second of (value -
-        threshold) / 4, with a fresh velocity and the drift of the moment. max_alive: flying particles of this
+        threshold) / 4, with a fresh velocity (relaunch_velocity, px/s along y, Range allowed; default: `velocity`,
+        a negative one blows them up) and the drift of the moment. fade_in_ms: a new particle (not a relaunched one)
+        ramps from 0 to full over this long (Range: drawn per particle; 0 = at once). max_alive: flying particles of this
         source at once (1..64). blend: normal or light. motion: smooth (bilinear) or snap (whole cells). when:
         spawns only while it holds."""
         if len(self.psrcs) >= 255:
@@ -658,8 +666,10 @@ class Scene:
         melt_ms = _u16(melt_ms, "melt_ms")
         for p in (rate, drift, wobble):
             self._check_param(p)
-        for p in (velocity, life, lie_ms):
+        for p in (velocity, life, lie_ms, fade_in_ms) + (() if relaunch_velocity is None else (relaunch_velocity,)):
             self._check_param(p, True)
+        if isinstance(fade_in_ms, (int, float)) and fade_in_ms < 0 or isinstance(fade_in_ms, Range) and fade_in_ms.lo < 0:
+            raise ValueError("fade_in_ms: not negative")
         cond = self._cond(when)
         m = self.margin
         akind, follow, dx, dy, rect = 0, 0xFF, 0, 0, (0, 0, 0, 0)
@@ -697,7 +707,8 @@ class Scene:
         head = struct.pack("<BBBBBHiiHHHHHBiB", akind, BLENDS[blend], 0 if motion == "smooth" else 1, max_alive, follow, cond, dx, dy, *rect, melt_ms, rvi, rthr,
                            len(colours))
         self.psrcs.append(head + b"".join(_rgba(c) for c in colours) + b"".join(
-            self._param(p) for p in (rate, velocity, drift, wobble, life, lie_ms)) + bytes([len(planes)]) + recs)
+            self._param(p) for p in (rate, velocity, drift, wobble, life, lie_ms)) + bytes([len(planes)]) + recs
+            + self._param(fade_in_ms) + (b"" if relaunch_velocity is None else self._param(relaunch_velocity)))
 
     def clip(self, frames, frame_ms, layer, when=None, every=None, loop=False):
         """Frame clip, the fallback for what objects and particles cannot express: `frames` is a list of RGBA
@@ -807,7 +818,15 @@ class Scene:
             m = _LIT_PARTS.fullmatch(text)
             key, op, rhs = (m.group(1), "", "") if m.group(2) is None and m.group(4) is None else \
                 (m.group(1), m.group(2) or m.group(4), m.group(3) or m.group(5))
-            self._lit_recs.append(bytes([_OPS.get(op, 0), self._val(key)]) + rhs.encode())
+            vn = [n for n, _ in self._vars]
+            if key in vn:          # a declared variable: 0x80 + its index; numeric literals and the bare name only
+                if op == "=":
+                    raise ValueError(f"when - '{text}': {key!r} is a variable, compare it with < > <= >= "
+                                     f"(or the bare name: not 0)")
+                ref = 0x80 + vn.index(key)
+            else:
+                ref = self._val(key)
+            self._lit_recs.append(bytes([_OPS.get(op, 0), ref]) + rhs.encode())
             self._lits.append(text)
         return self._lits.index(text)
 

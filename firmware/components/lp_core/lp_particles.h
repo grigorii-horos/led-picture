@@ -27,6 +27,7 @@ struct Part {
   int16_t tgt = 0;              // scatter: the canvas row it lands at (or below)
   int32_t grace = 0;            // ms after a relaunch during which it does not land again
   uint32_t age_ms = 0;
+  int32_t fin = 0;              // fade-in ms (drawn at spawn; 0 = at once)
   uint16_t wper = 2000;         // wobble period ms
   uint8_t wph = 0;              // wobble phase, 256 = one turn
 };

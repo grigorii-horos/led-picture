@@ -419,3 +419,57 @@ def test_bad_particle_section_is_refused(tmp_path, lpsim):
     bad.write_bytes(head + zlib.compress(raw))
     r = lpsim(bad, check=False)
     assert r.returncode == 2 and "PART" in r.stderr
+
+
+# --- fade-in, relaunch velocity (Task 11b) ------------------------------------------------------------
+
+def lone_spark(**kw):
+    sc = Scene(5, 3, seed=4)
+    L = sc.layer("l")
+    L.state([(0, 0, 0, 255)] * (9 * 7))
+    args = dict(colours=[(255, 255, 255, 255)], planes=[Plane(L)], rate=.5, velocity=0, life=4000,
+                area=Rect(2, 1, 1, 1), max_alive=1, motion="snap")
+    args.update(kw)
+    sc.particles(**args)
+    return sc
+
+
+def total(f):
+    return sum(f["px"][0::3])
+
+
+@pytest.mark.parametrize("fade", [1000, Range(1000, 1000)])
+def test_particle_fades_in_over_fade_in_ms(tmp_path, lpsim, fade):
+    tr = lpsim.trace(write(tmp_path, lone_spark(fade_in_ms=fade)), "--ms", 4000, "--every", 20)
+    t0 = next(i for i, f in enumerate(tr) if total(f))
+    full = total(tr[t0 + 60])                                          # 1.2 s after the spawn
+    assert full == 255 * 256
+    assert total(tr[t0]) <= .05 * full                                 # starts from 0 ...
+    assert .4 * full <= total(tr[t0 + 25]) <= .6 * full                # ... half way after 500 ms ...
+    ramp = [total(f) for f in tr[t0:t0 + 52]]
+    assert all(b >= a for a, b in zip(ramp, ramp[1:]))                 # ... rising steadily to full at 1 s
+    no = lpsim.trace(write(tmp_path, lone_spark(), "n.lps"), "--ms", 4000, "--every", 20)
+    t1 = next(i for i, f in enumerate(no) if total(f))
+    assert total(no[t1]) == full                                       # without fade_in_ms it appears at once
+
+
+def relaunch_up_scene(**kw):
+    sc = Scene(W, H, seed=8)
+    layer = sky(sc)
+    sf = sc.surface(cells((0, 8, 17, 5)), 60)
+    snow(sc, [Plane(layer, surface=sf, land="scatter")], rate=ByValue("wind", {0: 3, 5: 0}),
+         lie_ms=Range(100000, 100000), relaunch=("wind", 4), max_alive=64, **kw)
+    return sc
+
+
+def high_flyers(st):
+    """flying particles above the surface (canvas row 8) once the falling ones are gone"""
+    return [q for f in st if f["pt"] >= 17000 for q in f["p"][0]["fl"] if q[1] < 7 * 256]
+
+
+def test_relaunch_velocity_blows_lying_particles_up(tmp_path, lpsim):
+    args = ("--ms", 25000, "--every", 100, "--step", 40, "--set-at", "15000:wind=12")
+    up = lpsim.pstats(write(tmp_path, relaunch_up_scene(relaunch_velocity=Range(-3, -2))), *args)
+    assert up[-1]["p"][0]["relaunched"] > 5 and len(high_flyers(up)) > 5
+    down = lpsim.pstats(write(tmp_path, relaunch_up_scene(), "d.lps"), *args)
+    assert down[-1]["p"][0]["relaunched"] > 5 and not high_flyers(down)   # default: the source's velocity (down)

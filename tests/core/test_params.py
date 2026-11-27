@@ -264,8 +264,9 @@ def test_writer_forbids_a_variable_named_like_a_value():
         b.var("wind")
     c = lone()
     c.var("wind")
+    c.layer("x", when="wind>2")                                        # a condition may read a variable (Task 11b)
     with pytest.raises(ValueError, match="variable"):
-        c.layer("x", when="wind>2")
+        c.layer("y", when="wind=2")                                    # but not compare it as a string
 
 
 def test_core_rejects_param_naming_an_unknown_variable(tmp_path, lpsim):

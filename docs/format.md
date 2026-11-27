@@ -69,14 +69,23 @@ Payload = the name (UTF-8). Index = order of the records; `COND` and params refe
 | `key<n`, `key>n`, `key<=n`, `key>=n` | value is a number and the comparison holds (`n` may be fractional, negative) |
 
 A missing value makes every literal false (so `!literal` is true); a non-numeric value makes a
-comparison false. Numbers are parsed locale-free as plain decimals `[-+]digits[.digits]` (at most 9 integer digits; anything else, e.g. `1e3`, is non-numeric) into q8 (value x 256, rounded half away from zero); comparisons and ByValue use only that integer, so resolution is 1/256. `scene.py` has `parse_when()` (checked against
+comparison false.
+
+**A literal may name a scene variable** (EVNT, declared with `scene.var` **before** the condition that names it;
+otherwise the name is taken for a value and declaring the variable later fails): `flash>0`, `gust>=4.5`, and the
+bare name `flash` (true while the variable is not 0). `=` is refused for a variable (`ValueError` in `scene.py`,
+a load error in the core). Every site that takes a `when` reads them: layers, map states, tints, objects, particle
+sources, clips, events. The core recomputes the literal mask whenever a variable that a literal reads has moved,
+right after the events of a step, so layers, objects, particles and clips see the new value in the same step; an
+event's own condition sees the variables of the step before. Numbers are parsed locale-free as plain decimals `[-+]digits[.digits]` (at most 9 integer digits; anything else, e.g. `1e3`, is non-numeric) into q8 (value x 256, rounded half away from zero); comparisons and ByValue use only that integer, so resolution is 1/256. `scene.py` has `parse_when()` (checked against
 `tests/core/fixtures/when_cases.json`, frozen from the old `led.py` output) and rejects bad text with a
 `ValueError`.
 
 ### COND kind 1: literal (index = order among kind 1 records)
 
 `u8 op, u8 value, rhs text`. `op`: 0 `key` (no rhs), 1 `=` (rhs = `a|b`), 2 `<`, 3 `>`, 4 `<=`, 5 `>=`
-(rhs = the number as text).
+(rhs = the number as text). `value`: 0..0x7F a VALS index; 0x80 + n the EVNT variable n (ops 0 and 2..5 only;
+op 0 = the variable is not 0; comparisons on its q8). An unknown value or variable index is a load error.
 
 ### COND kind 2: condition (id = order among kind 2 records)
 
@@ -227,7 +236,7 @@ coordinates (fractions allowed). An object's position is its sprite's **top-left
   u8 blend (0 normal, 1 light, 2 shade), u8 group (0xFF none), u8 max_alive (1..32), u8 follow (0xFF none),
   u8 follow_mode (0 none, 1 attach, 2 link), i32 dx, i32 dy, u8 nvariants, nvariants x (u8 kind, u8 sprite,
   rgba), u8 behaviour kind, behaviour fields`. Behaviours: `1 Still`: `i32 x, i32 y`; `2 Pass`:
-  `u8 flags (bit0 dir any, bit1 flip), param speed, param pause, u8 n, n x (i32 x, i32 y)`; `3 Hover`:
+  `u8 flags (bit0 dir any, bit1 flip, bit2 speed at spawn), param speed, param pause, u8 n, n x (i32 x, i32 y)`; `3 Hover`:
   `param speed, param dwell, param leave_chance, param away, u8 n, n x (i32 x, i32 y)`. An **unknown
   behaviour kind** keeps the object's index but it never spawns (counted warning).
 - **line (4)**: `u8 layer, anchor a, anchor b, rgba`; anchor = `u8 kind (0 fixed, 1 object), u8 object,
@@ -248,9 +257,10 @@ max_alive=1)`; `scene.line(a, b, rgba, layer)` (a, b: an object, `(object, dx, d
 - **variants**: each instance picks one at spawn: a sprite (replaces the object's) or an rgba tint
   (sprite colour x tint / 255, alpha x tint alpha / 255).
 - **when / fade_ms**: each instance fades in/out like a layer; a Pass does not spawn while `cond` is false.
-- **Still**: one instance at a point, alive from the start. **Pass**: `speed` px/s (number, `ByValue` or
-  `Range`: drawn per crossing; a speed of 0 or less spawns nothing, and a crossing already under way never
-  goes slower than 1 px/s, so it still leaves), `pause` ms (`Range` drawn per wait; the first crossing starts after one
+- **Still**: one instance at a point, alive from the start. **Pass**: `speed` px/s (number, `ByValue`, `ByVar` or
+  `Range`: a Range is drawn per crossing; a `ByValue` / `ByVar` is read every step, or once at the spawn with
+  `Pass(speed_at='spawn')` (flag bit 2), so a streak spawned during a gust keeps the gust's speed and leaves; a speed
+  of 0 or less spawns nothing, and a crossing already under way never goes slower than 1 px/s, so it still leaves), `pause` ms (`Range` drawn per wait; the first crossing starts after one
   pause). It spawns at the first point (`dir='any'`: at random the first or the last, the path reversed),
   follows the path in straight lines, and goes on straight past the last point if that is still inside the
   canvas. **It is dropped only when its last pixel (smooth spread and trail included) has left the canvas
@@ -270,7 +280,8 @@ max_alive=1)`; `scene.line(a, b, rgba, layer)` (a, b: an object, `(object, dx, d
   parent's, so it fades with the parent's `when` and is gone when the parent is dropped. **link=other**:
   the same lifetime and phase clock (age) as `other`'s instance k, its own layer, sprite, blend and fade,
   at its own `Still` point. Attach or link, one parent, defined earlier; the child's `max_alive` is the
-  parent's and it takes no group. Lightning: a bolt on the sky layer behind the trees (Still, `when='flash'`)
+  parent's and it takes no group. Lightning: a bolt on the sky layer behind the trees (Still, `when='flash>3'` on an
+  event-driven variable, see EVNT)
   plus a linked full-scene sprite on the top layer with `blend='light'`.
 
 Player API: `warnings()`, `object_count()`, `object_alive(i)` (lpsim trace: `"warnings"`, `"objs"` = live
@@ -292,17 +303,22 @@ time and relaunch draw comes from it. One mechanism serves snow, rain, petals, l
   u8 max_alive (1..64), u8 follow (object, attach only), u16 cond, i32 dx, i32 dy,
   u16 rx, ry, rw, rh (rect, canvas cells), u16 melt_ms, u8 relaunch source (0xFF none, 0..0x7F a value, 0x80 + n variable n), i32 relaunch threshold,
   u8 ncolours (1..8), ncolours x rgba, params rate, velocity, drift, wobble, life, lie_ms, u8 nplanes (1..8),
-  nplanes x (u8 layer, u16 share, u8 surface (0xFF none), u8 land (0 first, 1 scatter), i32 size, i32 speed, i32 bright)` (multipliers q8).
+  nplanes x (u8 layer, u16 share, u8 surface (0xFF none), u8 land (0 first, 1 scatter), i32 size, i32 speed, i32 bright)` (multipliers q8),
+  then an optional tail: `param fade_in_ms` (absent = 0) and, after it, `param relaunch_velocity` (absent = the
+  source's `velocity`).
   `scene.particles(colours, planes, rate, velocity=20, drift=0, wobble=0, life=0, area='canvas', attach=None,
   lie_ms=Range(5000, 10000), melt_ms=600, max_alive=32, relaunch=None, blend='normal',
-  motion='smooth', when=None)`, `Plane(layer, share=1, size=1, speed=1, bright=1, surface=None, land='first')`.
+  motion='smooth', when=None, fade_in_ms=0, relaunch_velocity=None)`, `Plane(layer, share=1, size=1, speed=1, bright=1, surface=None, land='first')`.
 
 **Particles.** `rate` particles per second (a number or `ByValue`: the weather sets the density; an accumulator
 turns it into whole spawns, so the count is exact, not random). `velocity` px/s along y, positive = down (a `Range`
 is drawn per particle; a negative one spawns on the bottom row: bubbles, smoke); `drift` px/s along x, read
 every step (`ByValue('wind', ...)` moves particles already in flight); `wobble` amplitude px of a sideways sway
 (each particle its own phase, period 1.5 .. 2.5 s); `life` ms (`Range` drawn per particle; 0 = until it lands or
-leaves the canvas; with a limited life the particle fades out over its last quarter). Planes: each spawn picks a
+leaves the canvas; with a limited life the particle fades out over its last quarter); `fade_in_ms` (number or `Range`
+drawn per particle, as the last draw of its spawn, so a source without it keeps its random stream): a new particle's
+alpha ramps linearly from 0 to full over its first `fade_in_ms` ms of age (integer, `alpha * age / fade_in`), so a
+particle born in the middle of the picture does not pop; a relaunched one starts at full. Planes: each spawn picks a
 plane by `share` (relative); the particle is drawn on the plane's **layer** (after the layer's own mix and objects, scaled
 by the layer fade), its square is `size` px on a side (1 = a single bilinear dot), its velocity and drift are
 multiplied by `speed`, its alpha by `bright` (at most opaque). Closer planes: larger, faster. Colour: each particle
@@ -332,7 +348,8 @@ velocity and drift) is dropped after 2 s, so it does not pin a pool slot for eve
 
 **Relaunch.** `relaunch=(name, threshold)`: while the value (a scene value or a variable, numeric, q8) is above the
 threshold every lying particle of the source takes off again with a chance of `(value - threshold) / 4` per second
-(per step: `excess * dt * 64 / 1000` in 1/65536), none at or below it; it flies on with a fresh velocity from the source and
+(per step: `excess * dt * 64 / 1000` in 1/65536), none at or below it; it flies on with a fresh velocity from the source (`relaunch_velocity`,
+drawn per particle, when given: a negative one blows the lying particles up; else `velocity`) and
 the drift of the moment, and cannot land again for 500 ms. No free flying slot: it stays. A name is a value or a variable (`scene.py`
 looks the name up in the declared variables first).
 
@@ -351,7 +368,7 @@ apart from the output interval `--every`).
 ## EVNT: variables and events
 
 Section tag 10. Internal scene variables (not set from outside) that events raise and lower; params read them with
-`ByVar`. Not a language: an event is "every N..M ms while the condition holds: variable X to V over rise, hold D, back
+`ByVar`, conditions with a literal on the variable (`when='flash>0'`, see COND). Not a language: an event is "every N..M ms while the condition holds: variable X to V over rise, hold D, back
 over fall".
 
 - **variable (1)**: `i32 rest_q8, name` (index = order among kind 1 records, at most 32). `scene.var(name, rest=0)`.

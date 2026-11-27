@@ -85,6 +85,7 @@ class Player {
   uint32_t time_ms_ = 0;
   Values vals_;
   uint32_t mask_ = 0;
+  uint32_t lit_vars_ = 0;  // the variables that literals read: a move of one recomputes the mask
   bool vals_dirty_ = true, inited_ = false;
   std::vector<LayerRT> rt_;
   std::vector<uint32_t> tvis_;

@@ -94,6 +94,7 @@ struct Obj {
   std::vector<Variant> variants;
   uint8_t behav = B_NONE;  // B_NONE: unknown behaviour kind (counted warning), never spawns
   bool dir_any = false, flip = false;
+  bool speed_spawn = false;  // Pass: the speed is read once at spawn (flag bit 2), not every step
   Param speed, pause, dwell, leave, away;
   std::vector<Pt2> pts;
 };
@@ -132,6 +133,9 @@ struct PSrc {
   int32_t dx = 0, dy = 0, relaunch_thr = 0;
   uint8_t col[MAX_PART_COLOURS * 4] = {0};
   Param rate, velocity, drift, wobble, life, lie_ms;
+  Param fade_in;           // ms a new particle takes to ramp from 0 to full (0 = at once)
+  Param rvel;              // relaunch velocity (px/s along y); used when has_rvel, else `velocity`
+  bool has_rvel = false;
   std::vector<Plane> planes;
   uint32_t share_total = 0;
 };
@@ -195,7 +199,7 @@ void for_each_param(S &s, F f) {
   for (auto &o : s.objs)
     for (auto *p : {&o.speed, &o.pause, &o.dwell, &o.leave, &o.away}) f(*p);
   for (auto &o : s.psrcs)
-    for (auto *p : {&o.rate, &o.velocity, &o.drift, &o.wobble, &o.life, &o.lie_ms}) f(*p);
+    for (auto *p : {&o.rate, &o.velocity, &o.drift, &o.wobble, &o.life, &o.lie_ms, &o.fade_in, &o.rvel}) f(*p);
 }
 
 // Parse a whole file. On failure returns false and fills `err`.

@@ -522,3 +522,36 @@ def test_hover_leave_chance_range(tmp_path, lpsim):
            Hover([(2, 0), (6, 0)], speed=30, dwell=Range(100, 100), leave_chance=Range(1, 1), away=Range(500, 500)))
     tr = lpsim.trace(write(tmp_path, sc), "--ms", 6000, "--every", 20)
     assert any(f["objs"][0] and not lit(f, 9, 1) for f in tr)
+
+
+# --- Pass speed sampled at spawn (Task 11b) -------------------------------------------------------------
+
+def gust_pass(tmp_path, speed_at):
+    from scene import ByVar
+    sc = Scene(28, 1, seed=2)
+    sc.var("gust", 0)
+    sc.event(every_ms=4000, var="gust", to=10, rise_ms=0, hold=1000, fall_ms=0)
+    sc.obj(sc.sprite(dot(), 100), sc.layer("a"),
+           Pass([(-3, 0), (31, 0)], speed=ByVar("gust"), dir="fwd", pause=Range(0, 0), speed_at=speed_at),
+           when="gust>0", fade_ms=0)
+    return write(tmp_path, sc, f"g_{speed_at}.lps")
+
+
+def alive_after(lpsim, p):
+    tr = lpsim.trace(p, "--ms", 12000, "--every", 100)
+    spawn = next(f["t"] for f in tr if f["objs"][0])
+    return spawn, {f["t"] - spawn: f["objs"][0] for f in tr if f["t"] >= spawn}
+
+
+def test_pass_speed_at_spawn_keeps_its_speed(tmp_path, lpsim):
+    spawn, a = alive_after(lpsim, gust_pass(tmp_path, "spawn"))
+    assert 4000 <= spawn <= 4100
+    assert a[3000] == 1 and a[3700] == 0                    # 34 px at 10 px/s: gone after ~3.4 s, the gust ended at 1 s
+    spawn, b = alive_after(lpsim, gust_pass(tmp_path, "live"))
+    assert b[3700] == 1 and b[6000] == 1                    # live: 1 px/s once the gust is over, still crawling
+
+
+def test_pass_speed_at_writer_check():
+    sc = Scene(8, 1)
+    with pytest.raises(ValueError, match="speed_at"):
+        sc.obj(sc.sprite(dot(), 100), sc.layer("a"), Pass([(-3, 0), (11, 0)], speed=2, speed_at="later"))

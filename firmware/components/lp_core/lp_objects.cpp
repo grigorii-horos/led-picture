@@ -192,7 +192,7 @@ void step_obj(const Scene &s, const Obj &o, std::vector<ObjRT> &rt, size_t oi, c
     approach(in.vis, cond ? ONE : 0, rate(dt, o.fade_ms));
     in.mvis = in.vis;
     if (o.behav == B_STILL) continue;
-    int64_t sp = o.speed.kind == 2 ? in.speed : eval_param(o.speed, v);
+    int64_t sp = o.speed.kind == 2 || o.speed_spawn ? in.speed : eval_param(o.speed, v);
     if (o.behav == B_PASS && sp < 256) sp = 256;  // a crossing never stalls: at least 1 px/s, it leaves
     int64_t tot = (sp > 0 ? sp * dt : 0) + in.carry, adv = tot / 1000;  // the remainder carries over
     in.carry = (int32_t) (tot % 1000);

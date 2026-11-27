@@ -13,6 +13,7 @@ enum : int { MAX_VALS = 64, VAL_LEN = 24, MAX_LITS = 32, COND_OR = 4, MAX_STATES
 enum : uint16_t { NO_COND_ID = 0xFFFF };
 
 // op: 0 truthy ("key": value == "true"), 1 "key=a|b", 2 <, 3 >, 4 <=, 5 >=
+// vi: 0..0x7F a value; 0x80 + n the scene variable n (ops 0, 2..5: op 0 = not 0, comparisons on its q8)
 struct Lit {
   uint8_t op = 0, vi = 0;
   std::string rhs;  // text after the operator
