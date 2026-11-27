@@ -274,13 +274,13 @@ time and relaunch draw comes from it. One mechanism serves snow, rain, petals, l
   reachable, an empty mask is a ValueError. A surface holds at most `max_lying` lying particles, all its planes
   and sources together; its pool has 8 more slots for the ones melting.
 - **source (2)**: `u8 area (0 canvas, 1 rect, 2 attach), u8 blend (0 normal, 1 light), u8 motion (0 smooth, 1 snap),
-  u8 melt (0 one-by-one, 1 each), u8 max_alive (1..64), u8 follow (object, attach only), u16 cond, i32 dx, i32 dy,
+  u8 max_alive (1..64), u8 follow (object, attach only), u16 cond, i32 dx, i32 dy,
   u16 rx, ry, rw, rh (rect, canvas cells), u16 melt_ms, u8 relaunch value (0xFF none), i32 relaunch threshold,
   u8 ncolours (1..8), ncolours x rgba, params rate, velocity, drift, wobble, life, lie_ms, u8 nplanes (1..8),
-  nplanes x (u8 layer, u16 share, u8 surface (0xFF none), i32 size, i32 speed, i32 bright)` (multipliers q8).
+  nplanes x (u8 layer, u16 share, u8 surface (0xFF none), u8 land (0 first, 1 scatter), i32 size, i32 speed, i32 bright)` (multipliers q8).
   `scene.particles(colours, planes, rate, velocity=20, drift=0, wobble=0, life=0, area='canvas', attach=None,
-  lie_ms=Range(5000, 10000), melt='one-by-one', melt_ms=600, max_alive=32, relaunch=None, blend='normal',
-  motion='smooth', when=None)`, `Plane(layer, share=1, size=1, speed=1, bright=1, surface=None)`.
+  lie_ms=Range(5000, 10000), melt_ms=600, max_alive=32, relaunch=None, blend='normal',
+  motion='smooth', when=None)`, `Plane(layer, share=1, size=1, speed=1, bright=1, surface=None, land='first')`.
 
 **Particles.** `rate` particles per second (a number or `ByValue`: the weather sets the density; an accumulator
 turns it into whole spawns, so the count is exact, not random). `velocity` px/s along y, positive = down (a `Range`
@@ -301,15 +301,19 @@ instance chosen at random per spawn; with no live instance there are no spawns, 
 dropped. `max_alive` bounds the flying particles of a source (a full pool drops the spawn, no burst after).
 `when` stops spawning while false.
 
-**Surfaces.** A particle of a plane with a surface, while it moves down (`vy > 0`), lands on the **first free
-mask cell it reaches** (the path of a step is walked cell by cell, so a fast particle cannot skip the mask; a cell that
-already holds a lying particle is passed over, so a column fills from the first mask row down). It lies in that cell,
-drawn on the plane's layer, for `lie_ms` (`Range`, drawn per particle). Then it melts (alpha falls to 0 over `melt_ms`):
-`melt='one-by-one'`: the oldest expired particle of the source starts only when none of its own is melting (a source
-melts at most one particle per `melt_ms`: keep arrivals slower, or raise `max_lying`); `melt='each'`: each melts when
-its own time is up. When more than `max_lying` lie, the **oldest** (by landing order, a wrap-safe signed
-difference of a 32-bit counter that starts near the wrap) starts to melt at once. A plane without a surface: its
-particles leave the canvas.
+**Surfaces.** A particle of a plane with a surface, while it moves down (`vy > 0`), lands on the **first mask
+cell it reaches** (the path of a step is walked cell by cell, so a fast particle cannot skip the mask). If that cell
+already holds a lying particle the newcomer is **absorbed**: it disappears there, merging into the pile (counter
+`absorbed`); a particle never passes through a mask cell, so a full thin roof lets nothing through. Landing mode
+per plane: `land='first'` (default) the rule above; `land='scatter'`: at spawn the particle picks a random mask
+cell of the column it spawns in (from the source's stream) and lands on the first mask cell it meets at or below that
+row (absorbed if taken), so a several-row field fills in all rows. It lies in its cell, drawn on the plane's layer, for `lie_ms`
+(`Range`, drawn per particle), then **melts on its own** (alpha falls to 0 over `melt_ms`, the cell is freed): every
+particle fades individually after its own lie time, there is no queue. When more than `max_lying` lie, the **oldest**
+(by landing order, a wrap-safe signed difference of a 32-bit counter that starts near the wrap) starts to melt at
+once. A cell's occupancy is a bitset over the canvas per surface, kept up to date on landing, melting and relaunch.
+A plane without a surface: its particles leave the canvas. A particle with no `life` limit that cannot move (zero
+velocity and drift) is dropped after 2 s, so it does not pin a pool slot for ever.
 
 **Relaunch.** `relaunch=(value, threshold)`: while the value (a scene value, numeric, q8) is above the
 threshold every lying particle of the source takes off again with a chance of `(value - threshold) / 4` per second

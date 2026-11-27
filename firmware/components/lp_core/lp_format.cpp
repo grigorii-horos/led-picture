@@ -382,27 +382,26 @@ bool parse_objs(const uint8_t *p, size_t n, Scene &s, std::string &err) {
 
 bool parse_psrc(const uint8_t *q, size_t len, Scene &s, std::string &err) {
   const char *tooshort = "PART source too short";
-  if (len < 32) return fail(err, tooshort);
+  if (len < 31) return fail(err, tooshort);
   PSrc o;
   o.area = q[0];
   o.blend = q[1];
   o.motion = q[2];
-  o.melt = q[3];
-  o.max_alive = q[4];
-  o.follow = q[5];
-  o.cond = (uint16_t) rd16(q + 6);
-  o.dx = (int32_t) rd32(q + 8);
-  o.dy = (int32_t) rd32(q + 12);
-  o.rx = (uint16_t) rd16(q + 16);
-  o.ry = (uint16_t) rd16(q + 18);
-  o.rw = (uint16_t) rd16(q + 20);
-  o.rh = (uint16_t) rd16(q + 22);
-  o.melt_ms = (uint16_t) rd16(q + 24);
-  o.relaunch_vi = q[26];
-  o.relaunch_thr = (int32_t) rd32(q + 27);
-  o.ncol = q[31];
+  o.max_alive = q[3];
+  o.follow = q[4];
+  o.cond = (uint16_t) rd16(q + 5);
+  o.dx = (int32_t) rd32(q + 7);
+  o.dy = (int32_t) rd32(q + 11);
+  o.rx = (uint16_t) rd16(q + 15);
+  o.ry = (uint16_t) rd16(q + 17);
+  o.rw = (uint16_t) rd16(q + 19);
+  o.rh = (uint16_t) rd16(q + 21);
+  o.melt_ms = (uint16_t) rd16(q + 23);
+  o.relaunch_vi = q[25];
+  o.relaunch_thr = (int32_t) rd32(q + 26);
+  o.ncol = q[30];
   if (o.ncol < 1 || o.ncol > MAX_PART_COLOURS) return fail(err, "PART source: 1..8 colours");
-  size_t i = 32;
+  size_t i = 31;
   if (i + 4u * o.ncol > len) return fail(err, tooshort);
   memcpy(o.col, q + i, 4u * o.ncol);
   i += 4u * o.ncol;
@@ -415,15 +414,17 @@ bool parse_psrc(const uint8_t *q, size_t len, Scene &s, std::string &err) {
   if (i >= len) return fail(err, tooshort);
   size_t np = q[i++];
   if (np < 1 || np > (size_t) MAX_PLANES) return fail(err, "PART source: 1..8 planes");
-  if (i + 16 * np != len) return fail(err, "PART source size mismatch");
-  for (size_t k = 0; k < np; k++, i += 16) {
+  if (i + 17 * np != len) return fail(err, "PART source size mismatch");
+  for (size_t k = 0; k < np; k++, i += 17) {
     Plane pl;
     pl.layer = q[i];
     pl.share = (uint16_t) rd16(q + i + 1);
     pl.surface = q[i + 3];
-    pl.size = (int32_t) rd32(q + i + 4);
-    pl.speed = (int32_t) rd32(q + i + 8);
-    pl.bright = (int32_t) rd32(q + i + 12);
+    pl.scatter = q[i + 4];
+    pl.size = (int32_t) rd32(q + i + 5);
+    pl.speed = (int32_t) rd32(q + i + 9);
+    pl.bright = (int32_t) rd32(q + i + 13);
+    if (pl.scatter > 1) return fail(err, "PART plane: unknown landing mode");
     if (!pl.share) return fail(err, "PART plane: share 0");
     if (pl.size < 0 || pl.speed < 0 || pl.bright < 0) return fail(err, "PART plane: negative multiplier");
     o.share_total += pl.share;
@@ -518,8 +519,8 @@ bool check_refs(const Scene &s, std::string &err) {
       if (a->kind == 1 && a->obj >= s.objs.size()) return fail(err, "line names an unknown object");
   }
   for (const PSrc &o : s.psrcs) {
-    if (o.area > AREA_ATTACH || o.blend > BLEND_LIGHT || o.motion > MOTION_SNAP || o.melt > 1)
-      return fail(err, "particle source: unknown area, blend, motion or melt");
+    if (o.area > AREA_ATTACH || o.blend > BLEND_LIGHT || o.motion > MOTION_SNAP)
+      return fail(err, "particle source: unknown area, blend or motion");
     if (o.max_alive < 1 || o.max_alive > MAX_PART_ALIVE) return fail(err, "particle source: max_alive 1..64");
     if (bad(o.cond)) return fail(err, "particle source names an unknown condition");
     if (o.area == AREA_ATTACH && o.follow >= s.objs.size()) return fail(err, "particle source attaches to an unknown object");

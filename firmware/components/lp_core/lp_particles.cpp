@@ -24,6 +24,8 @@ int64_t draw(const Param &p, Rng &r, const Values &v) {
 int32_t ms_of(int64_t q8) { return q8 <= 0 ? 0 : (int32_t) std::min<int64_t>(q8 >> 8, 1 << 30); }
 
 int cell(int64_t q8) { return (int) ((q8 + 128) >> 8); }
+// the cell for landing: a position inside the canvas never rounds up to the cell past its last row / column
+int in_cell(int64_t q8, int n) { return q8 >= 0 && q8 < (int64_t) n * 256 ? std::min(cell(q8), n - 1) : cell(q8); }
 
 int32_t wobble(const Part &p, int32_t amp) {
   if (!amp) return 0;
@@ -40,27 +42,34 @@ uint32_t rate(uint32_t dt, uint32_t ms) {
 bool older(uint32_t a, uint32_t b) { return (int32_t) (a - b) < 0; }
 
 // A lying particle takes a free slot of the surface; with none left the one that is nearly gone (or the oldest) is dropped.
-Lying *take_slot(SurfRT &sf) {
+void occ_set(SurfRT &sf, int cw, int x, int y, bool on) {
+  size_t i = (size_t) y * cw + x;
+  if (on) sf.occ[i >> 3] |= (uint8_t) (1u << (i & 7));
+  else sf.occ[i >> 3] &= (uint8_t) ~(1u << (i & 7));
+}
+
+bool occupied(const SurfRT &sf, int cw, int x, int y) {
+  size_t i = (size_t) y * cw + x;
+  return sf.occ[i >> 3] >> (i & 7) & 1;
+}
+
+// the slot is about to be reused: free its cell
+Lying *take_slot(SurfRT &sf, int cw) {
   Lying *best = nullptr;
   for (Lying &l : sf.pool)
     if (l.state == LY_FREE) return &l;
   for (Lying &l : sf.pool)
     if (l.state == LY_MELT && (!best || l.vis < best->vis)) best = &l;
-  if (best) return best;
-  for (Lying &l : sf.pool)
-    if (!best || older(l.seq, best->seq)) best = &l;
+  if (!best)
+    for (Lying &l : sf.pool)
+      if (!best || older(l.seq, best->seq)) best = &l;
+  occ_set(sf, cw, best->x, best->y, false);
   return best;
-}
-
-bool occupied(const SurfRT &sf, int x, int y) {
-  for (const Lying &l : sf.pool)
-    if (l.state != LY_FREE && l.x == x && l.y == y) return true;
-  return false;
 }
 
 void land(const Scene &s, const PSrc &S, size_t si, SrcRT &R, SurfRT &sf, const Surface &def, Part &p, int cx, int cy,
           const Values &v) {
-  Lying *l = take_slot(sf);
+  Lying *l = take_slot(sf, s.cw());
   *l = Lying();
   l->state = LY_LYING;
   l->src = (uint8_t) si;
@@ -71,6 +80,7 @@ void land(const Scene &s, const PSrc &S, size_t si, SrcRT &R, SurfRT &sf, const 
   l->timer = ms_of(draw(S.lie_ms, R.rng, v));
   l->seq = ++sf.seq;
   l->vis = ONE;
+  occ_set(sf, s.cw(), cx, cy, true);
   p.alive = false;
   R.landed++;
   unsigned n = 0;
@@ -83,12 +93,25 @@ void land(const Scene &s, const PSrc &S, size_t si, SrcRT &R, SurfRT &sf, const 
     n--;
   }
   sf.peak = std::max(sf.peak, std::min<unsigned>(n, def.max_lying));
-  (void) s;
 }
 
 void kill(SrcRT &R, Part &p) {
   p.alive = false;
   R.died++;
+}
+
+// scatter: a random mask cell of the particle's column (its row is the lowest the particle may land at)
+int16_t pick_target(const Scene &s, const Plane &P, Rng &rng, int32_t x) {
+  if (!P.scatter || P.surface == NO_IDX) return 0;
+  const Surface &def = s.surfs[P.surface];
+  const int cw = s.cw(), ch = s.ch(), col = std::max(0, std::min(cw - 1, x >> 8));
+  int n = 0;
+  for (int y = 0; y < ch; y++) n += def.at(col, y, cw, ch);
+  if (!n) return 0;
+  int k = (int) rng.range(0, (uint32_t) n - 1);
+  for (int y = 0; y < ch; y++)
+    if (def.at(col, y, cw, ch) && !k--) return (int16_t) y;
+  return 0;
 }
 
 void spawn(const Scene &s, const PSrc &S, SrcRT &R, const Values &v, int64_t px, int64_t py, bool at_parent) {
@@ -117,6 +140,7 @@ void spawn(const Scene &s, const PSrc &S, SrcRT &R, const Values &v, int64_t px,
     q.x = (int32_t) R.rng.range(0, s.cw() * 256u - 1);
     q.y = (int32_t) (R.rng.range(0, 255) + (vel >= 0 ? 0 : (s.ch() - 1) * 256));
   }
+  q.tgt = pick_target(s, P, R.rng, q.x);
   int col = std::max(0, std::min(s.cw() - 1, q.x >> 8));
   R.hist[col]++;
   R.pspawn[pl]++;
@@ -134,16 +158,23 @@ void step_src(const Scene &s, size_t si, PartRT &rt, const Values &v, uint32_t m
   for (Part &p : R.p) {
     if (!p.alive) continue;
     const Plane &P = S.planes[p.plane];
-    int X0 = cell((int64_t) p.x + wobble(p, wamp)), Y0 = cell(p.y);
+    int X0 = in_cell((int64_t) p.x + wobble(p, wamp), cw), Y0 = in_cell(p.y, ch);
     p.age_ms += dt;
+    int64_t vx = (int64_t) drift * P.speed >> 8;
+    if (!p.life && !p.vy && !vx) {  // no life limit and no way to move: it would pin its slot for ever
+      p.idle += (int32_t) dt;
+      if (p.idle >= 2000) { kill(R, p); continue; }
+    } else {
+      p.idle = 0;
+    }
     if (p.grace > 0) p.grace -= (int32_t) dt;
     if (p.life > 0 && (int64_t) p.age_ms >= p.life) { kill(R, p); continue; }
-    int64_t ty = (int64_t) p.vy * dt + p.carry_y, tx = ((int64_t) drift * P.speed >> 8) * dt + p.carry_x;
+    int64_t ty = (int64_t) p.vy * dt + p.carry_y, tx = vx * dt + p.carry_x;
     p.carry_y = (int32_t) (ty % 1000);
     p.carry_x = (int32_t) (tx % 1000);
     p.y += (int32_t) (ty / 1000);
     p.x += (int32_t) (tx / 1000);
-    int X1 = cell((int64_t) p.x + wobble(p, wamp)), Y1 = cell(p.y);
+    int X1 = in_cell((int64_t) p.x + wobble(p, wamp), cw), Y1 = in_cell(p.y, ch);
     if (P.surface != NO_IDX && p.vy > 0 && p.grace <= 0) {
       const Surface &def = s.surfs[P.surface];
       SurfRT &sf = rt.surf[P.surface];
@@ -151,10 +182,10 @@ void step_src(const Scene &s, size_t si, PartRT &rt, const Values &v, uint32_t m
       bool landed = false;
       for (int i = 1; i <= n && !landed; i++) {
         int cx = X0 + (X1 - X0) * i / n, cy = Y0 + (Y1 - Y0) * i / n;
-        if (def.at(cx, cy, cw, ch) && !occupied(sf, cx, cy)) {
-          land(s, S, si, R, sf, def, p, cx, cy, v);
-          landed = true;
-        }
+        if (!def.at(cx, cy, cw, ch) || (P.scatter && cy < p.tgt)) continue;
+        if (occupied(sf, cw, cx, cy)) { p.alive = false; R.absorbed++; }   // merges into the pile
+        else land(s, S, si, R, sf, def, p, cx, cy, v);
+        landed = true;
       }
       if (landed) continue;
     }
@@ -181,6 +212,8 @@ void step_src(const Scene &s, size_t si, PartRT &rt, const Values &v, uint32_t m
         q.vy = (int32_t) (draw(S.velocity, R.rng, v) * S.planes[l.plane].speed >> 8);
         q.life = ms_of(draw(S.life, R.rng, v));
         q.grace = 500;
+        q.tgt = pick_target(s, S.planes[l.plane], R.rng, q.x);
+        occ_set(sf, s.cw(), l.x, l.y, false);
         q.wph = (uint8_t) (R.rng.next() & 255);
         q.wper = (uint16_t) R.rng.range(1500, 2500);
         *slot = q;
@@ -244,7 +277,10 @@ void parts_alloc(const Scene &s, PartRT &rt) {
     rt.src[i].pspawn.assign(s.psrcs[i].planes.size(), 0);
   }
   rt.surf.assign(s.surfs.size(), SurfRT());
-  for (size_t i = 0; i < s.surfs.size(); i++) rt.surf[i].pool.assign(s.surfs[i].max_lying + LYING_SLACK, Lying());
+  for (size_t i = 0; i < s.surfs.size(); i++) {
+    rt.surf[i].pool.assign(s.surfs[i].max_lying + LYING_SLACK, Lying());
+    rt.surf[i].occ.assign(((size_t) s.cw() * s.ch() + 7) / 8, 0);
+  }
 }
 
 void parts_init(const Scene &s, uint32_t seed, PartRT &rt) {
@@ -253,12 +289,13 @@ void parts_init(const Scene &s, uint32_t seed, PartRT &rt) {
     r.rng = stream(seed, (uint32_t) i, 0x50415254u);
     for (Part &p : r.p) p = Part();
     r.acc = 0;
-    r.spawned = r.landed = r.died = r.relaunched = r.peak = 0;
+    r.spawned = r.landed = r.absorbed = r.died = r.relaunched = r.peak = 0;
     std::fill(r.hist.begin(), r.hist.end(), 0);
     std::fill(r.pspawn.begin(), r.pspawn.end(), 0);
   }
   for (SurfRT &sf : rt.surf) {
     for (Lying &l : sf.pool) l = Lying();
+    std::fill(sf.occ.begin(), sf.occ.end(), 0);
     sf.seq = SEQ0;
     sf.peak = 0;
   }
@@ -267,32 +304,18 @@ void parts_init(const Scene &s, uint32_t seed, PartRT &rt) {
 void parts_step(const Scene &s, const Values &v, uint32_t mask, const std::vector<ObjRT> &objs, PartRT &rt,
                 uint32_t dt) {
   for (size_t i = 0; i < s.psrcs.size(); i++) step_src(s, i, rt, v, mask, objs, dt);
+  // every lying particle melts on its own when its lie time is up; a melted one frees its cell
   for (SurfRT &sf : rt.surf)
     for (Lying &l : sf.pool) {
-      if (l.state == LY_LYING) l.timer -= (int32_t) std::min<uint32_t>(dt, 1u << 30);
-      else if (l.state == LY_MELT) {
+      if (l.state == LY_LYING) {
+        l.timer -= (int32_t) std::min<uint32_t>(dt, 1u << 30);
+        if (l.timer <= 0) l.state = LY_MELT;
+      } else if (l.state == LY_MELT) {
         uint32_t r = rate(dt, s.psrcs[l.src].melt_ms);
         if (l.vis > r) l.vis -= r;
-        else l = Lying();
+        else { occ_set(sf, s.cw(), l.x, l.y, false); l = Lying(); }
       }
     }
-  // melt: 'one-by-one' starts the oldest expired particle of a source only when none of its own is melting
-  for (size_t i = 0; i < s.psrcs.size(); i++) {
-    const PSrc &S = s.psrcs[i];
-    bool melting = false;
-    for (const SurfRT &sf : rt.surf)
-      for (const Lying &l : sf.pool) melting |= l.state == LY_MELT && l.src == i;
-    for (;;) {
-      if (S.melt == 0 && melting) break;
-      Lying *pick = nullptr;
-      for (SurfRT &sf : rt.surf)
-        for (Lying &l : sf.pool)
-          if (l.state == LY_LYING && l.src == i && l.timer <= 0 && (!pick || older(l.seq, pick->seq))) pick = &l;
-      if (!pick) break;
-      pick->state = LY_MELT;
-      melting = true;
-    }
-  }
 }
 
 namespace {

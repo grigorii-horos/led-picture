@@ -32,8 +32,8 @@ static void print_pstats(uint32_t t, const lp::Player &p) {
   printf("],\"p\":[");
   for (size_t i = 0; i < rt.src.size(); i++) {
     const lp::SrcRT &r = rt.src[i];
-    printf("%s{\"alive\":%u,\"lying\":%u,\"spawned\":%u,\"landed\":%u,\"died\":%u,\"relaunched\":%u,\"peak\":%u,\"hx\":[",
-           i ? "," : "", lp::parts_alive(r), lp::parts_lying(rt, i), r.spawned, r.landed, r.died, r.relaunched, r.peak);
+    printf("%s{\"alive\":%u,\"lying\":%u,\"spawned\":%u,\"landed\":%u,\"absorbed\":%u,\"died\":%u,\"relaunched\":%u,\"peak\":%u,\"hx\":[",
+           i ? "," : "", lp::parts_alive(r), lp::parts_lying(rt, i), r.spawned, r.landed, r.absorbed, r.died, r.relaunched, r.peak);
     for (size_t k = 0; k < r.hist.size(); k++) printf(k ? ",%u" : "%u", r.hist[k]);
     printf("],\"ps\":[");
     for (size_t k = 0; k < r.pspawn.size(); k++) printf(k ? ",%u" : "%u", r.pspawn[k]);

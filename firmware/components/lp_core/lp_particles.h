@@ -1,7 +1,6 @@
 // Particles: one mechanism for snow, rain, petals, leaves, sparks, bubbles and smoke. A source spawns
 // particles over an area (or at a parent object), they fall / drift through its depth planes (each plane:
-// a layer, a share, size / speed / brightness multipliers, an optional surface), land on the first free
-// cell of the plane's surface, lie, melt one by one, and relaunch while a value is above a threshold.
+// a layer, a share, size / speed / brightness multipliers, an optional surface), land on the first surface cell they reach (a taken one absorbs them), lie, melt each on its own, and relaunch while a value is above a threshold.
 // Integer math, one random stream per source, fixed pools (flying: max_alive per source; lying:
 // max_lying + a few melting slots per surface), no allocation after parts_alloc. Semantics: docs/format.md.
 #pragma once
@@ -24,6 +23,8 @@ struct Part {
   int32_t vy = 0;               // px/s q8, drawn at spawn and scaled by the plane
   int32_t carry_x = 0, carry_y = 0;  // movement remainders (px/s x ms mod 1000)
   int32_t life = 0;             // ms; 0 = until it leaves the canvas or lands
+  int32_t idle = 0;             // ms without moving (a particle with no life limit that cannot move is dropped)
+  int16_t tgt = 0;              // scatter: the canvas row it lands at (or below)
   int32_t grace = 0;            // ms after a relaunch during which it does not land again
   uint32_t age_ms = 0;
   uint16_t wper = 2000;         // wobble period ms
@@ -45,13 +46,14 @@ struct SrcRT {
   std::vector<Part> p;
   int32_t wamp = 0;             // wobble amplitude now (q8 px), kept for drawing
   int64_t acc = 0;              // rate x ms not yet turned into a particle
-  uint32_t spawned = 0, landed = 0, died = 0, relaunched = 0, peak = 0;  // diagnostics (wrap harmlessly)
+  uint32_t spawned = 0, landed = 0, absorbed = 0, died = 0, relaunched = 0, peak = 0;  // diagnostics (wrap harmlessly)
   std::vector<uint32_t> hist;   // spawn column histogram (canvas columns)
   std::vector<uint32_t> pspawn; // per plane
 };
 
 struct SurfRT {
   std::vector<Lying> pool;
+  std::vector<uint8_t> occ;     // bitset over the canvas: cells holding a lying or melting particle
   uint32_t seq = 0, peak = 0;
 };
 

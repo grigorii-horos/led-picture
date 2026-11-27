@@ -151,12 +151,16 @@ class Hover:
 class Plane:
     """One depth plane of a particle source: the layer its particles are drawn on, their `share` of the
     spawns (relative to the other planes), multipliers for `size` (edge in px), `speed` (velocity and drift) and
-    `bright` (alpha, at most 1 in effect), and the `surface` (Scene.surface) they lie on (None: they fall
-    out of the canvas)."""
+    `bright` (alpha, at most 1 in effect), the `surface` (Scene.surface) they lie on (None: they fall
+    out of the canvas) and `land`: 'first' (the first surface cell reached) or 'scatter' (a random cell of the
+    surface in the column of the spawn, so a several-row field fills evenly)."""
 
-    def __init__(self, layer, share=1, size=1, speed=1, bright=1, surface=None):
+    def __init__(self, layer, share=1, size=1, speed=1, bright=1, surface=None, land="first"):
         if share <= 0 or size < 0 or speed < 0 or bright < 0:
             raise ValueError("Plane: share > 0 and size, speed, bright >= 0")
+        if land not in ("first", "scatter"):
+            raise ValueError("Plane: land is 'first' or 'scatter'")
+        self.land = land
         self.layer, self.share, self.size, self.speed, self.bright, self.surface = layer, share, size, speed, bright, surface
 
 
@@ -586,7 +590,7 @@ class Scene:
         self.warmup_ms = ms
 
     def particles(self, colours, planes, rate, velocity=20, drift=0, wobble=0, life=0, area="canvas", attach=None,
-                  lie_ms=Range(5000, 10000), melt="one-by-one", melt_ms=600, max_alive=32, relaunch=None,
+                  lie_ms=Range(5000, 10000), melt_ms=600, max_alive=32, relaunch=None,
                   blend="normal", motion="smooth", when=None):
         """A particle source: one mechanism for snow, rain, petals, leaves, sparks, bubbles and smoke.
         rate: particles per second (number or ByValue, so the weather sets the density). velocity: px/s along y
@@ -599,9 +603,8 @@ class Scene:
         the margin, on the top row) or a Rect (visible coordinates); attach=(obj, dx, dy): particles start at the
         object's live instances (the offset is mirrored with a mirrored parent), none while it has none, and the
         ones already flying finish their life. A particle of a plane with a surface lands on the first free
-        surface cell it reaches while moving down; it lies lie_ms (Range, drawn per particle), then melts over
-        melt_ms: melt='one-by-one' lets one particle of the source melt at a time (the oldest expired first),
-        melt='each' melts every one at its own time. relaunch=(value, threshold): while the value is above the
+        surface cell it reaches while moving down (a cell that is already taken absorbs it: it never passes through
+        a surface); it lies lie_ms (Range, drawn per particle), then melts on its own over melt_ms. relaunch=(value, threshold): while the value is above the
         threshold each lying particle of this source takes off again with a chance per second of (value -
         threshold) / 4, with a fresh velocity and the drift of the moment. max_alive: flying particles of this
         source at once (1..64). blend: normal or light. motion: smooth (bilinear) or snap (whole cells). when:
@@ -615,8 +618,6 @@ class Scene:
             raise ValueError(f"colours: 1..{MAX_PART_COLOURS}")
         if not isinstance(max_alive, int) or not 1 <= max_alive <= MAX_PART_ALIVE:
             raise ValueError(f"max_alive 1..{MAX_PART_ALIVE}")
-        if melt not in ("one-by-one", "each"):
-            raise ValueError("melt: 'one-by-one' or 'each'")
         if blend not in ("normal", "light") or motion not in ("smooth", "snap"):
             raise ValueError("blend: normal or light; motion: smooth or snap")
         melt_ms = _u16(melt_ms, "melt_ms")
@@ -653,11 +654,10 @@ class Scene:
                 raise ValueError("Plane: a layer of this scene")
             if pl.surface is not None and not isinstance(pl.surface, Surface):
                 raise ValueError("Plane: surface made by Scene.surface()")
-            recs += struct.pack("<BHBiii", self.layers.index(pl.layer), max(1, round(pl.share / total * 65535)),
-                                0xFF if pl.surface is None else pl.surface.index,
+            recs += struct.pack("<BHBBiii", self.layers.index(pl.layer), max(1, round(pl.share / total * 65535)),
+                                0xFF if pl.surface is None else pl.surface.index, 1 if pl.land == "scatter" else 0,
                                 _q8(pl.size), _q8(pl.speed), _q8(pl.bright))
-        head = struct.pack("<BBBBBBHiiHHHHHBiB", akind, BLENDS[blend], 0 if motion == "smooth" else 1,
-                           0 if melt == "one-by-one" else 1, max_alive, follow, cond, dx, dy, *rect, melt_ms, rvi, rthr,
+        head = struct.pack("<BBBBBHiiHHHHHBiB", akind, BLENDS[blend], 0 if motion == "smooth" else 1, max_alive, follow, cond, dx, dy, *rect, melt_ms, rvi, rthr,
                            len(colours))
         self.psrcs.append(head + b"".join(_rgba(c) for c in colours) + b"".join(
             self._param(p) for p in (rate, velocity, drift, wobble, life, lie_ms)) + bytes([len(planes)]) + recs)

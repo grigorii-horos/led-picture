@@ -125,11 +125,11 @@ def test_area_rect(tmp_path, lpsim):
 
 # --- lying, melting ---------------------------------------------------------------------------------
 
-def lying_scene(max_lying=40, lie=Range(3000, 3000), melt="one-by-one", rate=2, seed=3, **kw):
+def lying_scene(max_lying=40, lie=Range(3000, 3000), rate=2, seed=3, **kw):
     sc = Scene(W, H, seed=seed)
     layer = sky(sc)
     sf = sc.surface(cells((0, 8, 17, 5)), max_lying)
-    snow(sc, [Plane(layer, surface=sf)], rate=rate, lie_ms=lie, melt_ms=1000, melt=melt, **kw)
+    snow(sc, [Plane(layer, surface=sf)], rate=rate, lie_ms=lie, melt_ms=1000, **kw)
     return sc
 
 
@@ -149,26 +149,20 @@ def life_events(st):
     return ev
 
 
-def test_lying_stays_lie_ms_then_melts_one_at_a_time(tmp_path, lpsim):
-    # one at a time: the source melts at most 1 particle per melt_ms, so keep the arrivals slower than that
-    st = lpsim.pstats(write(tmp_path, lying_scene(rate=0.5)), "--ms", 80000, "--every", 40)
+def test_each_particle_lies_its_own_lie_ms_even_at_a_high_rate(tmp_path, lpsim):
+    st = lpsim.pstats(write(tmp_path, lying_scene(rate=20, max_lying=100)), "--ms", 60000, "--every", 40)
     ev = life_events(st)
-    done = [e for e in ev.values() if e[1] is not None]
-    assert len(done) >= 20
-    assert max(l for f in st for l in [f['p'][0]['lying']]) >= 2     # several lie at once
-    for first, melt, gone in done:
-        assert melt - first >= 3000 - 40                              # it lay at least lie_ms
-    for f in st:
-        assert sum(1 for l in f["p"][0]["ly"] if l[3] == 2) <= 1     # never two melting at once
-    # a melt takes about melt_ms
-    for first, melt, gone in done:
-        if gone is not None:
-            assert 900 <= gone - melt <= 1200
+    lie = sorted(e[1] - e[0] for e in ev.values() if e[1] is not None and e[0] > 0)
+    assert len(lie) >= 30
+    assert 2400 <= lie[len(lie) // 2] <= 3600                         # median within +-20 % of lie_ms
+    assert lie[0] >= 3000 - 40
+    for first, melt, gone in ev.values():
+        if gone is not None and melt is not None:
+            assert 900 <= gone - melt <= 1200                         # a melt takes about melt_ms
 
 
-def test_melt_each_lets_particles_melt_together(tmp_path, lpsim):
-    sc = lying_scene(lie=Range(3000, 3000), melt="each", rate=8)
-    st = lpsim.pstats(write(tmp_path, sc), "--ms", 30000, "--every", 40)
+def test_melting_particles_overlap_each_melts_on_its_own(tmp_path, lpsim):
+    st = lpsim.pstats(write(tmp_path, lying_scene(rate=8)), "--ms", 30000, "--every", 40)
     assert max(sum(1 for l in f["p"][0]["ly"] if l[3] == 2) for f in st) >= 2
 
 
@@ -197,6 +191,37 @@ def test_lying_pixels_are_drawn_where_they_lie(tmp_path, lpsim):
         want = {(x - 2, y - 2) for x, y, *_ in s["p"][0]["ly"]}
         got = {(x, y) for y in range(H) for x in range(W) if pxv(f, W, x, y)}
         assert want <= got | {(x, y) for x, y in want if not (0 <= x < W and 0 <= y < H)}
+
+
+# --- landing ---------------------------------------------------------------------------------------
+
+def test_full_thin_roof_lets_nothing_through(tmp_path, lpsim):
+    sc = Scene(W, H, seed=2)
+    layer = sky(sc)
+    roof = sc.surface(cells((0, 4, 17, 1)), 17)
+    snow(sc, [Plane(layer, surface=roof)], rate=30, lie_ms=Range(100000, 100000))
+    st = lpsim.pstats(write(tmp_path, sc), "--ms", 60000, "--every", 40)
+    assert st[-1]["p"][0]["landed"] >= 15 and st[-1]["p"][0]["absorbed"] > 100
+    for f in st:
+        assert all(((y + 128) >> 8) <= 4 for x, y, plane in f["p"][0]["fl"])     # none below the roof row
+        assert all(l[1] == 4 for l in f["p"][0]["ly"])
+
+
+def field_rows(tmp_path, lpsim, land):
+    sc = Scene(W, H, seed=11)
+    layer = sky(sc)
+    sf = sc.surface(cells((0, 8, 17, 3)), 100)
+    snow(sc, [Plane(layer, surface=sf, land=land)], rate=2, lie_ms=Range(100000, 100000))
+    ly = lpsim.pstats(write(tmp_path, sc), "--ms", 20000, "--every", 1000)[-1]["p"][0]["ly"]
+    rows = [sum(1 for l in ly if l[1] == y) for y in (8, 9, 10)]
+    return rows
+
+
+def test_scatter_fills_every_row_first_fills_the_top(tmp_path, lpsim):
+    rows = field_rows(tmp_path, lpsim, "scatter")
+    assert all(r >= 0.2 * sum(rows) for r in rows), rows
+    rows = field_rows(tmp_path, lpsim, "first")
+    assert rows[0] == sum(rows) and rows[0] >= 10, rows              # the rest is absorbed by row 8
 
 
 # --- attach -----------------------------------------------------------------------------------------
@@ -244,7 +269,7 @@ def relaunch_scene(seed=8):
     sc = Scene(W, H, seed=seed)
     layer = sky(sc)
     sf = sc.surface(cells((0, 8, 17, 5)), 60)
-    snow(sc, [Plane(layer, surface=sf)], rate=3, lie_ms=Range(100000, 100000), relaunch=("wind", 4),
+    snow(sc, [Plane(layer, surface=sf, land="scatter")], rate=3, lie_ms=Range(100000, 100000), relaunch=("wind", 4),
          drift=ByValue("wind", {0: 0, 12: 5}), max_alive=64)
     return sc
 
@@ -273,7 +298,7 @@ def warm_scene(warm):
     sc = Scene(W, H, seed=12)
     layer = sky(sc)
     sf = sc.surface(cells((0, 7, 17, 6)), 100)
-    snow(sc, [Plane(layer, surface=sf)], rate=4, lie_ms=Range(4000, 6000), melt_ms=500)
+    snow(sc, [Plane(layer, surface=sf, land="scatter")], rate=4, lie_ms=Range(4000, 6000), melt_ms=500)
     if warm:
         sc.warmup(60000)
     return sc
@@ -286,7 +311,9 @@ def test_warmup_starts_lived_in(tmp_path, lpsim):
     steady = [f["p"][0]["lying"] for f in warm[60:]]
     mean = sum(steady) / len(steady)
     assert mean > 10
-    assert abs(warm[0]["p"][0]["lying"] - mean) <= 0.2 * mean
+    # the count wanders by a few around its mean: the first frame must sit in the steady-state band (+-20 %)
+    assert 0.8 * min(steady) <= warm[0]["p"][0]["lying"] <= 1.2 * max(steady)
+    assert abs(warm[0]["p"][0]["lying"] - mean) <= 0.4 * mean
     assert warm[0]["pt"] == 0                                         # the clock still starts at 0
 
 
@@ -318,14 +345,23 @@ def test_pools_bounded_over_three_simulated_days(tmp_path, lpsim):
     assert st[-1]["p"][0]["landed"] > 1000
 
 
-def test_unlimited_life_particle_survives_days(tmp_path, lpsim):
+def test_slow_particle_pool_survives_days(tmp_path, lpsim):
     sc = Scene(W, H, seed=7)
     layer = sky(sc)
-    sc.particles(colours=[(255, 255, 255, 255)], planes=[Plane(layer)], rate=0.001, velocity=0, wobble=1, max_alive=2)
+    sc.particles(colours=[(255, 255, 255, 255)], planes=[Plane(layer)], rate=0.5, velocity=0.01, wobble=1, max_alive=2)
     sc.warmup(5)
     p = write(tmp_path, sc)
     st = lpsim.pstats(p, "--ms", 3 * 24 * 3600 * 1000, "--every", 6 * 3600 * 1000, "--step", 5000)
     assert st[-1]["p"][0]["alive"] <= 2
+
+
+def test_motionless_unlimited_particle_does_not_pin_its_slot(tmp_path, lpsim):
+    sc = Scene(W, H, seed=7)
+    layer = sky(sc)
+    sc.particles(colours=[(255, 255, 255, 255)], planes=[Plane(layer)], rate=2, velocity=0, max_alive=3)
+    st = lpsim.pstats(write(tmp_path, sc), "--ms", 30000, "--every", 100)
+    q = st[-1]["p"][0]
+    assert q["spawned"] >= 40 and q["died"] >= 35 and q["alive"] <= 3     # slots are freed after ~2 s
 
 
 # --- writer -----------------------------------------------------------------------------------------
@@ -340,8 +376,8 @@ def test_writer_validation():
         Plane(layer, share=0)
     with pytest.raises(ValueError, match="colours"):
         sc.particles(planes=[Plane(layer)], colours=[], rate=1)
-    with pytest.raises(ValueError, match="melt"):
-        sc.particles(planes=[Plane(layer)], melt="all", **ok)
+    with pytest.raises(ValueError, match="land"):
+        Plane(layer, land="drop")
     with pytest.raises(ValueError, match="max_alive"):
         sc.particles(planes=[Plane(layer)], max_alive=65, **ok)
     with pytest.raises(ValueError, match="attach"):

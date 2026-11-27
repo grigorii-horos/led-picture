@@ -119,13 +119,13 @@ struct Surface {
 // One depth plane of a source: its layer, share of the particles, size / speed / brightness multipliers
 // (q8) and the surface its particles lie on (NO_IDX: none, they fall out of the canvas).
 struct Plane {
-  uint8_t layer = 0, surface = NO_IDX;
+  uint8_t layer = 0, surface = NO_IDX, scatter = 0;  // scatter: land on a random cell of the spawn column
   uint16_t share = 1;
   int32_t size = 256, speed = 256, bright = 256;
 };
 
 struct PSrc {
-  uint8_t area = AREA_CANVAS, blend = BLEND_NORMAL, motion = MOTION_SMOOTH, melt = 0, max_alive = 1;
+  uint8_t area = AREA_CANVAS, blend = BLEND_NORMAL, motion = MOTION_SMOOTH, max_alive = 1;
   uint8_t follow = NO_IDX, relaunch_vi = NO_IDX, ncol = 0;
   uint16_t cond = NO_COND, melt_ms = 600, rx = 0, ry = 0, rw = 0, rh = 0;
   int32_t dx = 0, dy = 0, relaunch_thr = 0;
