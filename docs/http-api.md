@@ -19,7 +19,9 @@ Every POST needs a `Content-Length` header, also without a body (`curl -d ''`).
 
 Errors: HTTP 4xx/5xx with `{"ok": false, "error": "..."}`. A scene made for another
 grid is refused (`made for 13x11, this picture is 16x16`), and so is one the player cannot load
-(the core's error, e.g. `zlib body is corrupt`): the old copy stays. A broken upload (connection lost)
+(the core's error, e.g. `zlib body is corrupt`), and one that needs more memory than the
+board has free (HTTP 413, `not enough memory: ...`): the old copy stays. A new copy must fit in
+the library next to the old one of the same name (`no space in the library: delete an animation first`). A broken upload (connection lost)
 leaves the library as it was.
 
 The body of an upload is buffered in PSRAM, so its size is limited by the free PSRAM

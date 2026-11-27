@@ -29,6 +29,11 @@ bool approach(uint32_t &v, uint32_t target, uint32_t r) {
 bool Player::load(const uint8_t *data, size_t len, std::string &err) {
   Scene s;
   if (!parse_scene(data, len, s, err)) return false;
+  load_scene(std::move(s));
+  return true;
+}
+
+void Player::load_scene(Scene &&s) {
   scene_ = std::move(s);
   seed_ = scene_.seed;
   time_ms_ = 0;
@@ -122,7 +127,6 @@ bool Player::load(const uint8_t *data, size_t len, std::string &err) {
   canvas_.assign((size_t) scene_.cw() * scene_.ch() * 3, 0);
   dirty_ = true;
   rebuilds_ = 0;
-  return true;
 }
 
 void Player::set_value(const char *k, const char *v) {

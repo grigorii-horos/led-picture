@@ -50,8 +50,11 @@ is for.
 
 ## Board
 
-ESP32-S3 with PSRAM (2 MB is enough: the scene that plays, its clip buffer and an upload's body
-live there; `buffer.pix_cap_mb` is unused since scene format v2). Flash 8 MB: 2 x 3 MB firmware (OTA) + ~1.9 MB animation library
+ESP32-S3 with PSRAM (8 MB recommended). The scene that plays, its clip buffer, an upload's body
+and a scene being checked all live there; each scene can take up to 1 MiB inflated plus 1 MiB of
+clip buffer. The board checks a scene's needs against the free PSRAM before loading it and
+refuses one that does not fit ("not enough memory"); with 2 MB only small scenes fit (not
+measured). `buffer.pix_cap_mb` is unused since scene format v2. Flash 8 MB: 2 x 3 MB firmware (OTA) + ~1.9 MB animation library
 (`firmware/partitions/8mb.csv`; 4 MB and 16 MB tables exist too). Other ESP32 boards with PSRAM
 may work; without PSRAM - no.
 

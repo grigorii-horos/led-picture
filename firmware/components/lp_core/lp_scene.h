@@ -29,6 +29,8 @@ struct Frame {
 class Player {
  public:
   bool load(const uint8_t *data, size_t len, std::string &err);
+  // load a scene parsed with parse_scene (the firmware parses first to check what it needs in memory)
+  void load_scene(Scene &&s);
   // Keys the scene does not name (VALS) are ignored and counted (ignored_sets()); no allocation.
   void set_value(const char *k, const char *v);
   void set_value(const std::string &k, const std::string &v) { set_value(k.c_str(), v.c_str()); }

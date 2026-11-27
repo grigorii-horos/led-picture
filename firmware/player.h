@@ -79,6 +79,7 @@ static size_t lib_cap = 0;
 static size_t stage_size = 0, stage_at = 0; // the upload being written: size, partition offset
 static bool stage_ok = false;
 static char stage_name[NAME_LEN] = {0};
+static const char *stage_err = "no upload started";          // why upload_begin did not start (upload_end reports it)
 // result of the last upload for led-picture/led.py: "<seq> <name>: ok, <free> KB free" or an error
 static std::string last_status;
 static uint32_t upload_seq = 0;
@@ -276,22 +277,25 @@ template<typename S> inline void fill_options(S *sel) {
 inline void upload_begin(const std::string &name, int size) {
   stage_ok = false;
   stage_size = 0;
+  stage_err = "no library (flash partition)";
   if (!init())
     return;
   memset(stage_name, 0, NAME_LEN);
   strncpy(stage_name, name.c_str(), NAME_LEN - 1);
-  if (size <= 0)
+  if (size <= 0) {
+    stage_err = "bad size";
     return;
-  int i = find(stage_name);
-  if (i >= 0 && used_size() + (size_t) size > lib_cap) {   // no room for both: drop the old one first
-    remove_entry(i);
-    save_dir();
   }
+  // the new copy goes next to the old one of the same name (if any): the old one is dropped only
+  // in upload_end, after the new one is checked (2026-11-27: never lose a good copy to a bad upload)
   stage_at = used_size();
-  if (stage_at + (size_t) size > lib_cap)
-    return;  // too big: upload_end reports it
+  if (stage_at + (size_t) size > lib_cap) {
+    stage_err = "no space in the library: delete an animation first";
+    return;
+  }
   if (!clear_from(stage_at, stage_at + size)) {
     ESP_LOGE(TAG, "upload: can't erase flash");
+    stage_err = "flash erase failed";
     return;
   }
   stage_size = size;
@@ -337,16 +341,22 @@ inline bool upload_end_(std::string &err);
 
 // ---------------------------------------------------------------- scene files (LPS2)
 
-// the core's inflate hook: the zlib inflater in the ESP32-S3 ROM (tinfl), as the old player used
+// the core's inflate hook: the zlib inflater in the ESP32-S3 ROM (tinfl), as the old player used.
+// One decompressor (~11 KB), allocated once before the first load: a clip that starts inflates
+// inside step() on the render path, which must not allocate.
+static tinfl_decompressor *inflater = nullptr;
+inline bool inflater_ready() {
+  if (inflater == nullptr)
+    inflater = (tinfl_decompressor *) heap_caps_malloc(sizeof(tinfl_decompressor), MALLOC_CAP_8BIT);
+  return inflater != nullptr;
+}
 inline bool rom_inflate(const uint8_t *src, size_t n, uint8_t *dst, size_t dst_len) {
-  tinfl_decompressor *d = (tinfl_decompressor *) heap_caps_malloc(sizeof(tinfl_decompressor), MALLOC_CAP_8BIT);
-  if (d == nullptr)
+  if (inflater == nullptr)
     return false;
-  tinfl_init(d);
+  tinfl_init(inflater);
   size_t in_len = n, out_len = dst_len;
-  const tinfl_status st = tinfl_decompress(d, src, &in_len, dst, dst, &out_len,
+  const tinfl_status st = tinfl_decompress(inflater, src, &in_len, dst, dst, &out_len,
                                            TINFL_FLAG_PARSE_ZLIB_HEADER | TINFL_FLAG_USING_NON_WRAPPING_OUTPUT_BUF);
-  heap_caps_free(d);
   return st == TINFL_STATUS_DONE && out_len == dst_len;
 }
 
@@ -371,13 +381,56 @@ inline bool check_header(const uint8_t *b, size_t len, std::string &err) {
 
 // the whole file: the header, then a full load on a scratch player (so a broken file never
 // replaces a good one)
-inline bool check_scene(const uint8_t *b, size_t len, std::string &err) {
+// Memory (2026-11-27): the core allocates with new / std::vector, and with no exceptions running
+// out of memory aborts (a reboot). So what a scene needs is checked before it is allocated, against
+// the PSRAM left (the scene that plays stays alive meanwhile): the header's raw size (the inflated
+// body, one block, plus about as much again for the parsed scene), then, once parsed, the clip
+// buffer (one block, the largest clip unpacked). A scene that does not fit is refused, oom = true.
+static const size_t MEM_MARGIN = 96 * 1024;   // left for Wi-Fi, the web server, the API
+inline bool mem_fits(size_t block, size_t total, std::string &err) {
+  const size_t big = heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM);
+  const size_t avail = heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
+  if (block + MEM_MARGIN <= big && total + MEM_MARGIN <= avail)
+    return true;
+  err = "not enough memory: the scene needs " + std::to_string((total + 1023) / 1024) + " KB (one block of " +
+        std::to_string((block + 1023) / 1024) + " KB), " + std::to_string(avail / 1024) + " KB free (largest block " +
+        std::to_string(big / 1024) + " KB)";
+  return false;
+}
+
+// header + memory checks + parse into `out` (nothing of the player is touched)
+inline bool prepare(const uint8_t *b, size_t len, lp::Scene &out, std::string &err, bool &oom) {
+  oom = false;
   if (!check_header(b, len, err))
     return false;
+  const size_t raw = b[12] | (b[13] << 8) | (b[14] << 16) | ((size_t) b[15] << 24);
+  if (raw > lp::MAX_RAW_SIZE) {
+    err = "raw size exceeds the 1 MiB limit";
+    return false;
+  }
+  if (!mem_fits(raw, 2 * raw, err) || !inflater_ready()) {
+    if (inflater == nullptr && err.empty())
+      err = "not enough memory for the inflater";
+    oom = true;
+    return false;
+  }
   lp::set_inflate(rom_inflate);
-  lp::Player *t = new lp::Player();
-  const bool ok = t->load(b, len, err);
-  delete t;
+  if (!lp::parse_scene(b, len, out, err))
+    return false;
+  if (!mem_fits(out.max_clip_bytes, out.max_clip_bytes, err)) {
+    oom = true;
+    return false;
+  }
+  return true;
+}
+
+// the whole file: the header, memory, a full parse (so a broken file never replaces a good one)
+inline bool check_scene(const uint8_t *b, size_t len, std::string &err, bool *oom = nullptr) {
+  lp::Scene s;
+  bool o = false;
+  const bool ok = prepare(b, len, s, err, o);
+  if (oom)
+    *oom = o;
   return ok;
 }
 
@@ -397,7 +450,7 @@ inline bool upload_end(std::string &err) {
 
 inline bool upload_end_(std::string &err) {
   if (!stage_ok) {
-    err = stage_size == 0 && stage_name[0] ? "no space left in the library (or bad size)" : "flash write failed";
+    err = stage_size == 0 ? stage_err : "flash write failed";
     return false;
   }
   // validated from flash before the directory changes (the HA path has had no whole body before)
@@ -550,12 +603,14 @@ inline bool play(const std::string &name) {
   const uint8_t *b = data_area() + entries()[i].offset;
   const size_t len = entries()[i].size;
   std::string err;
-  lp::set_inflate(rom_inflate);
-  // a failed load leaves the player as it was (the core parses into a scratch scene first)
-  if (!check_header(b, len, err) || !player.load(b, len, err)) {
+  bool oom;
+  // parsed (and its memory checked) aside: a failure leaves the player as it was
+  lp::Scene s;
+  if (!prepare(b, len, s, err, oom)) {
     ESP_LOGE(TAG, "'%s': %s", name.c_str(), err.c_str());
     return false;
   }
+  player.load_scene(std::move(s));
   loaded = true;
   {
     std::lock_guard<std::mutex> lk(flag_mx);
@@ -658,8 +713,9 @@ inline void api_run(ApiCmd &c) {
       return;
     }
     // the whole body is here: refuse a wrong one before upload_begin may drop the old copy
-    if (!check_scene(c.body, c.size, err)) {
-      c.reply = api_err(c, 400, err);
+    bool oom = false;
+    if (!check_scene(c.body, c.size, err, &oom)) {
+      c.reply = api_err(c, oom ? 413 : 400, err);
       return;
     }
     upload_begin(c.name, (int) c.size);
