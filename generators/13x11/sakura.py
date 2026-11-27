@@ -4,13 +4,15 @@ snow) as map states by season; the motion redone with the scene model.
 
 - spring: pink petals come off the crown, fall with a small sway and lie on the grass (particles on a surface),
   each melting on its own; with wind (weather >= 1) a gust event now and then blows the lying ones away
-  (relaunch by the `gust` variable), tears a few more off the crown, runs streaks over the sky and waves over
-  the grass and the crown;
+  (relaunch by the `gust` variable, up and to the right), tears a few more off the crown, runs thin light streaks
+  left to right over the sky and the grass (Pass objects that keep the speed they were born with) and waves over
+  the grass and the crown; petals fade in where they come off the crown;
 - summer: green crown; autumn: leaves fall straight down and lie in calm, are torn off sideways in a light wind
   (lying ones too), none fall in a strong wind; winter: bare branches with snow;
 - wind ripple over the crown by the weather level (wave + flicker), clouds and birds crossing (objects), the moon by
-  its phase at night, overcast, rain / snow at three depths over the whole width, storm dusk and lightning
-  (clips: bolt behind the tree, flash over everything), tints and brightness by the time of day;
+  its phase at night (behind the rain), overcast, rain / snow at three depths over the whole width, storm dusk and
+  lightning (events: the bolt behind the tree, a linked light over everything, the brightness jump), tints and
+  brightness by the time of day;
 - warmup: the scene starts already lived-in (petals lying, a cloud on its way).
 Inventory and the check against the old scene: sakura.inventory.md."""
 import math
@@ -18,7 +20,7 @@ import sys
 from pathlib import Path as _P
 sys.path.insert(0, str(_P(__file__).resolve().parents[2] / "tools" / "lib"))
 from ledlib import mix, render_overlay                                       # noqa: E402
-from scene import Scene, ByValue, ByVar, Range, Rect, Mask, Plane           # noqa: E402
+from scene import Scene, ByValue, ByVar, Range, Rect, Mask, Plane, Pass     # noqa: E402
 import outdoors as od                                                       # noqa: E402
 
 W, H = 13, 11
@@ -110,13 +112,15 @@ def scene():
     clouds = sc.layer("clouds", z=1)
     od.clouds(sc, clouds)
     od.overcast(sc, layer_z=2)
-    rain_far = sc.layer("rain-far", z=3)
+    moon = 3                                       # the moon layer (made below, once the light layer exists)
+    bolts = sc.layer("bolts", z=4)                 # lightning bolts: behind the tree, in front of the overcast
+    rain_far = sc.layer("rain-far", z=5)
 
     # --- the tree and the ground
-    ground = sc.layer("ground", z=4)
+    ground = sc.layer("ground", z=6)
     for sn in ORDER:
         ground.state(layer_px(lambda x, y, sn=sn: ground_px(sn, x, y)), when=COND[sn], fade_ms=3000)
-    crn = sc.layer("crown", z=5)
+    crn = sc.layer("crown", z=7)
     for sn in ("summer", "autumn", "spring"):
         crn.state(layer_px(lambda x, y, sn=sn: crown_px(sn, x, y)), when=COND[sn] or SPRING, fade_ms=3000)
     crown_mask = Mask([crown(x, y) and not is_trunk(x, y) for y in range(H) for x in range(W)])
@@ -131,39 +135,44 @@ def scene():
     crn.wave(crown_mask, "right", speed=6, width=3, strength=ByVar("gust", scale=.04))
     grass = Mask([y > hill(x) and not is_trunk(x, y) and (x, y) not in FLOWERS for y in range(H) for x in range(W)])
     ground.wave(grass, "right", speed=9, width=3, strength=ByVar("gust", scale=.05))
-    wind = sc.layer("wind", z=6)
-    # streaks racing left -> right while the gust blows: light dots along whole rows (particles, so the ones still
-    # flying when the gust drops slow down and fade with their life instead of crawling on)
-    sc.particles([od.lc((255, 250, 240), .5, floor=0)], [Plane(wind)], rate=ByVar("gust", scale=.4, offset=-1.2),
-                 velocity=0, drift=ByVar("gust", scale=1.6), area=Rect(-2, 1, 1, 8), life=Range(1200, 1800),
-                 max_alive=6, motion="snap")
+    wind = sc.layer("wind", z=8)
+    # thin light streaks racing left -> right while the gust blows (the old five rows, 3.5 px fading to the tail):
+    # each born at the gust's speed of the moment keeps it (speed_at='spawn') and leaves; none start once it drops
+    streak = sc.sprite([[[od.lc((255, 255, 255), a, floor=0) for a in (.11, .22, .34, .45)]]])
+    # (row, how far left of the picture it starts: the rows enter one after another, px/s over the gust)
+    for row, back, fast in ((1, 0, 2), (3, 5, 2.6), (6, 9, 1.6), (2, 13, 3), (9, 3, 2.2)):
+        sc.obj(streak, wind, Pass([(-4 - back, row), (W, row)], speed=ByVar("gust", scale=1, offset=fast), dir="fwd",
+                                  pause=Range(200, 1200), flip=False, speed_at="spawn"),
+               when="gust>5", fade_ms=400)
 
     # --- petals (spring) and leaves (autumn): particles that lie on the grass
-    parts = sc.layer("parts", z=7)
+    parts = sc.layer("parts", z=9)
     field = sc.surface(field_cells(), max_lying=10)
     petal = [od.lc(PETAL), od.lc(PETAL_GROUND)]
     sc.particles(petal, [Plane(parts, surface=field, land="scatter")], rate=.3, velocity=Range(.75, 1.2),
                  wobble=.3, drift=ByVar("gust", scale=2), area=Rect(2, 2, 9, 4), lie_ms=Range(16000, 26000),
-                 melt_ms=3000, max_alive=12, relaunch=("gust", 1), motion="snap", when=SPRING)
+                 melt_ms=3000, max_alive=12, relaunch=("gust", 1), relaunch_velocity=Range(-2.5, -1),
+                 fade_in_ms=Range(600, 1000), motion="snap", when=SPRING)
     sc.particles(petal, [Plane(parts)], rate=ByVar("gust", scale=.25), velocity=Range(-.6, .3), wobble=.3,
                  drift=ByVar("gust", scale=1.8), area=Rect(2, 2, 9, 4), life=Range(2500, 3500), max_alive=8,
-                 motion="snap", when=SPRING)
+                 fade_in_ms=Range(200, 400), motion="snap", when=SPRING)
     leaf = [od.lc(c) for c in SEASON["autumn"]["fall"]]
     sc.particles(leaf, [Plane(parts, surface=field, land="scatter")], rate=.28, velocity=Range(.8, 1.2),
                  drift=ByValue("weather", {0: 0, 1: 4, 3: 5.5}), area=Rect(2, 5, 9, 1), lie_ms=Range(16000, 26000),
-                 melt_ms=3000, max_alive=10, relaunch=("weather", 0), motion="snap", when="season=autumn+!weather>=1")
+                 melt_ms=3000, max_alive=10, relaunch=("weather", 0), fade_in_ms=Range(600, 1000), motion="snap",
+                 when="season=autumn+!weather>=1")
     sc.particles(leaf, [Plane(parts)], rate=.3, velocity=Range(.5, 1.0), wobble=.4,
-                 drift=ByValue("weather", {1: 4, 3: 5.5}), area=Rect(2, 2, 9, 4), max_alive=10, motion="snap",
-                 when="season=autumn+weather>=1+!weather>=4")
+                 drift=ByValue("weather", {1: 4, 3: 5.5}), area=Rect(2, 2, 9, 4), max_alive=10,
+                 fade_in_ms=Range(300, 500), motion="snap", when="season=autumn+weather>=1+!weather>=4")
 
     # --- birds, rain / snow in front, the time of day, the moon, lightning
-    od.birds(sc, sc.layer("birds", z=8))
-    od.precip(sc, rain_far, sc.layer("rain", z=9))
+    od.birds(sc, sc.layer("birds", z=10))
+    od.precip(sc, rain_far, sc.layer("rain", z=11))
     od.tints(sc, z=20)
     od.levels(sc)
-    od.moon(sc, 11, 0, z=21)
-    od.lightning(sc, sc.layer("flash", z=22),
-                 hidden=lambda x, y: crown(x, y) or (x, y) in BARE or y > hill(x) or is_trunk(x, y))
+    light = sc.layer("light", z=22)                # above the tints: the moon's lift and the lightning's flash
+    od.moon(sc, 11, 0, z=moon, lift=light)
+    od.lightning(sc, bolts, light)
     sc.warmup(40000)
     return sc
 

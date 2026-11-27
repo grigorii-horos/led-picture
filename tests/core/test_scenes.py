@@ -1,5 +1,6 @@
 """Every new-style generator (generators/<WxH>/<name>.py with scene()) builds, runs 60 s in lpsim at every combination of
-its string values (and at every threshold of its numeric ones) without warnings, and its cost estimate is under 10 ms."""
+its string values (and at every threshold of its numeric ones) without warnings, and its cost estimate stays under
+its own budget (about twice its estimate when it was approved, so a costly change shows up)."""
 import itertools
 import json
 
@@ -10,7 +11,7 @@ from .test_tooling import load_tool
 
 scenes = load_tool("scenes")
 NEW = [py for py in scenes.generators(scenes.DEFAULT_GEN) if scenes.is_new_style(py)]
-COST_LIMIT_US = 10000
+COST_LIMIT_US = {"sakura": 3100, "campfire": 550}     # us/frame; estimates 2026-11-27: 1545, 268
 
 
 @pytest.fixture(scope="module")
@@ -44,7 +45,8 @@ def test_builds_clean_and_cheap(py, built):
     r = built[py.stem]
     assert not r.error, r.error
     assert r.path and r.path.stat().st_size > 20
-    assert r.cost < COST_LIMIT_US, f"{r.name}: ~{r.cost:.0f} us/frame"
+    assert py.stem in COST_LIMIT_US, f"{py.stem}: give it a budget in COST_LIMIT_US (about 2x its estimate {r.cost:.0f} us)"
+    assert r.cost < COST_LIMIT_US[py.stem], f"{r.name}: ~{r.cost:.0f} us/frame"
 
 
 @pytest.mark.parametrize("py", NEW, ids=lambda p: f"{p.parent.name}/{p.stem}")

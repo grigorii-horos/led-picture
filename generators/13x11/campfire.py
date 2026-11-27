@@ -2,7 +2,8 @@
 """Campfire at dusk, close up (scene v2): a dark blue sky with the first stars twinkling over a green field; a tall
 flame over two crossed logs, every pixel flickering on its own between the colours it took in the old 60 s
 animation (flicker in colour mode), embers glowing on the logs; single sparks rise from the fire (particles
-attached to the fire object), now and then a burst of sparks (event); smoke drifts sideways (particles); the fire
+attached to the fire object, fading in as they leave the flame), now and then a burst of sparks (event); smoke drifts
+sideways (particles, fading in above the flame); the fire
 lights the ground around it (a light sprite linked to the fire, modest). No values: always dusk.
 Tried and rejected earlier (owner): silhouettes of a fir and a tent cut by the edges, a violet sky with an orange
 sunset band. Inventory and the check against the old scene: campfire.inventory.md."""
@@ -118,14 +119,16 @@ def scene():
     sc.obj(sc.sprite(halo, phase_ms=180), glow, Still((0, GROUND)), link=anchor, blend="light")
     spark = [od.lc(SPARK), od.lc((255, 180, 60))]
     sc.particles(spark, [Plane(sparks)], rate=.45, velocity=Range(-2.1, -1.3), drift=.1, wobble=.35,
-                 life=Range(2600, 4200), attach=(anchor, 0, 0), max_alive=6, motion="snap")
+                 life=Range(2600, 4200), attach=(anchor, 0, 0), max_alive=6, fade_in_ms=Range(150, 350), motion="snap")
     sc.var("burst", 0)
     sc.event(Range(15000, 40000), "burst", 1, rise_ms=0, hold=700, fall_ms=0)
     sc.particles(spark, [Plane(sparks)], rate=ByVar("burst", scale=10), velocity=Range(-2.4, -1.2), drift=.15,
-                 wobble=.45, life=Range(2800, 4500), attach=(anchor, 0, 0), max_alive=10, motion="snap")
+                 wobble=.45, life=Range(2800, 4500), attach=(anchor, 0, 0), max_alive=10, fade_in_ms=Range(100, 250),
+                 motion="snap")
     sc.particles([od.lc((150, 140, 160), .16, floor=0), od.lc((130, 122, 140), .12, floor=0)],
                  [Plane(smoke, share=2), Plane(smoke, size=2, bright=.7)], rate=1.6, velocity=Range(-1.0, -.6),
-                 drift=.55, wobble=.4, life=Range(4500, 7000), attach=(anchor, 0, -2.5), max_alive=24)
+                 drift=.55, wobble=.4, life=Range(4500, 7000), attach=(anchor, 0, -2.5), max_alive=24,
+                 fade_in_ms=Range(800, 1400))
     sc.warmup(10000)
     return sc
 

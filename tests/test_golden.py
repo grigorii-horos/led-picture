@@ -7,14 +7,12 @@ import sys
 
 import pytest
 
-from conftest import ROOT
+from conftest import ROOT, load_tool
 
-def _old_style(py):
-    """a generator that writes a .led (new-style ones expose `def scene():` and build an .lps: tests/core/test_scenes.py)"""
-    return "\ndef scene():" not in py.read_text()
-
-
-GEN = sorted(p for p in (ROOT / "generators" / "13x11").glob("*.py") if _old_style(p))
+# a generator that writes a .led; the new-style ones (scenes.is_new_style: `def scene()` without arguments) build an
+# .lps and are checked in tests/core/test_scenes.py
+_scenes = load_tool("scenes")
+GEN = sorted(p for p in (ROOT / "generators" / "13x11").glob("*.py") if not _scenes.is_new_style(p))
 ANIM = ROOT / "animations" / "13x11"
 GOLD = ROOT / "tests" / "golden" / "13x11"
 

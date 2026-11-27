@@ -1,6 +1,6 @@
 """Shared outdoor pieces for new-style scenes (scene.py): the same drawings as scenery.py / ledlib.py
 (their colours and drawing code are reused), redone with the scene model: map states by value, tints,
-brightness, objects for clouds and birds, particles for rain and snow, a clip for lightning.
+brightness, objects for clouds and birds, particles for rain and snow, events and objects for lightning.
 
 Values (as before, from HA or /flags): time = morning|day|evening|night, season = spring|summer|autumn|winter,
 moon = new|first|full|last, weather = 0..5 (>= 1 windy, >= 2 rain or snow, >= 4 dense, >= 5 thunder).
@@ -10,7 +10,7 @@ import random
 
 import ledlib
 from ledlib import srgb, mix, smooth, led_hex, render, render_overlay, cloud_cross, bird_mix
-from scene import Range, ByValue, Rect, Pass, Plane
+from scene import Range, ByValue, ByVar, Rect, Pass, Plane, Still
 
 W, H = ledlib.W, ledlib.H
 
@@ -97,13 +97,16 @@ def birds(sc, layer, rows=(0, 1, 2), n=12, seed=3, pause=(10000, 30000)):
     return out
 
 
-def moon(sc, x, y, z):
+def moon(sc, x, y, z, lift):
     """The moon by its phase at night (2 x 2 at x, y; full by default; first: left column dim, last: right
-    column dim, new: none), hidden in heavy weather, dimmed behind the light overcast. Its own layer at z,
-    above the tints, so the night tint leaves it bright (the old `lit` exception)."""
+    column dim, new: none), hidden in heavy weather, dimmed behind the light overcast. Its own layer at z, below the
+    rain (the drops pass in front of it) and so under the night tint; `lift` (a layer above the tints) gets a light
+    sprite per phase that adds back what the night tint takes (the old `lit` exception), a drop in front included."""
     lit = (250, 245, 215)
     shapes = {"full": (1.0, 1.0), "first": (.25, 1.0), "last": (1.0, .25)}
-    L = sc.layer("moon", z=z, when=NIGHT + "+!weather>=4", fade_ms=2000)
+    when = NIGHT + "+!weather>=4"
+    L = sc.layer("moon", z=z, when=when, fade_ms=2000)
+    keep = 1 - TINTS["night"][1]                           # what the night tint leaves of the moon
 
     def px(al, ar, k):
         out = [(0, 0, 0, 0)] * (W * H)
@@ -112,10 +115,15 @@ def moon(sc, x, y, z):
                 out[(y + dy) * W + x + dx] = lc(lit, a * k)
         return out
     conds = {"first": "moon=first", "last": "moon=last", "full": "!moon=first|last|new"}
-    for nm in ("first", "last", "full"):
-        L.state(px(*shapes[nm], .35), when=conds[nm] + "+" + WET, fade_ms=2000)
-    for nm in ("first", "last", "full"):
-        L.state(px(*shapes[nm], 1.0), when=conds[nm], fade_ms=2000)
+    for wet in (True, False):
+        for nm in ("first", "last", "full"):
+            k = .35 if wet else 1.0
+            L.state(px(*shapes[nm], k), when=conds[nm] + ("+" + WET if wet else ""), fade_ms=2000)
+            al, ar = shapes[nm]
+            c = lc(lit)[:3]
+            spr = sc.sprite([[[(*c, round(255 * a * k * (1 - keep))) for a in (al, ar)]] * 2])
+            sc.obj(spr, lift, Still((x, y)), when=when + "+" + conds[nm] + ("+" if wet else "+!") + WET,
+                   fade_ms=2000, blend="light")
     return L
 
 
@@ -191,34 +199,35 @@ def precip(sc, far, near, winter="season=winter"):
                  drift=ByValue("weather", {2: .15, 5: .7}), max_alive=56, when=WET + "+" + winter)
 
 
-def lightning(sc, layer, hidden=lambda x, y: False):
-    """Thunder (weather >= 5, not in winter): the old three strikes (bolt right, bolt left, far glow only), each a
-    clip played every so often; frames as before (flash 70 ms, fade 180 ms, second flash 60 ms, fade 400 ms).
-    hidden(x, y): pixels where the bolt is behind something (the tree) and is not drawn."""
-    strikes = [
-        ([(11, 0), (11, 1), (10, 2), (10, 3), (11, 3), (11, 4), (12, 5)], 11, 2.5, 5.5),
-        ([(1, 0), (2, 1), (2, 2), (1, 3), (1, 4), (0, 5), (1, 5)], 1.5, 2.5, 5.5),
-        ([], 6, 0.5, 6.5)]
-    # (ms from the start, glow strength, bolt alpha): the old four steps, linear between them
-    keys = [(0, .7, 1.0), (70, .7, 1.0), (250, .25, 0), (250, .45, .6), (310, .45, .6), (710, .05, 0), (900, 0, 0)]
+def lightning(sc, bolts, light):
+    """Thunder (weather >= 5, not in winter): the old three strikes (bolt right, bolt left, far glow only). Each strike
+    is an event on its own variable (every 9-36 s while it storms: up to 6 at once, held 70 ms, back over 650 ms);
+    while it is up the bolt (a Still object on `bolts`, a layer behind the tree) shows, a linked full-picture glow
+    sprite on `light` (a layer above the tints) adds light over everything, the tree included, in two levels as it
+    dies down, and the scene brightness rises with the variable (+6 steps at the peak, +3 for the far glow)."""
+    strikes = [("flash_r", [(11, 0), (11, 1), (10, 2), (10, 3), (11, 3), (11, 4), (12, 5)], 11, 2.5, 5.5),
+               ("flash_l", [(1, 0), (2, 1), (2, 2), (1, 3), (1, 4), (0, 5), (1, 5)], 1.5, 2.5, 5.5),
+               ("flash_far", [], 6, 0.5, 6.5)]
 
-    def at(t):
-        for (t0, s0, b0), (t1, s1, b1) in zip(keys, keys[1:]):
-            if t0 <= t < t1:
-                u = (t - t0) / (t1 - t0) if t1 > t0 else 1
-                return s0 + (s1 - s0) * u, b0 + (b1 - b0) * u
-        return 0, 0
-    for bolt, gx, gy, r in strikes:
-        frames = []
-        for t in range(0, 900, 40):
-            st, bk = at(t)
-
-            def smp(x, y, st=st, bk=bk, bolt=bolt, gx=gx, gy=gy, r=r):
-                p = (round(x), round(y))
-                if bk and p in bolt and abs(x - round(x)) < .5 and not hidden(*p):
-                    return ((255, 250, 240), bk)
-                k = st * max(0.0, 1 - math.hypot(x - gx, (y - gy) * .9) / r) ** 1.5
-                k = max(k, st * .43 * max(0.0, 1 - y / 7.0))
-                return ((230, 235, 255), k) if k > .01 else None
-            frames.append(frame_px(render_overlay(smp)))
-        sc.clip(frames, 40, layer, when=STORM, every=Range(9000, 36000))
+    def glow(st, gx, gy, r):
+        def smp(x, y):
+            k = st * max(0.0, 1 - math.hypot(x - gx, (y - gy) * .9) / r) ** 1.5
+            k = max(k, st * .43 * max(0.0, 1 - y / 7.0))
+            return ((230, 235, 255), k) if k > .01 else None
+        f = frame_px(render_overlay(smp))
+        return sc.sprite([[[f[yy * W + xx] for xx in range(W)] for yy in range(H)]])
+    for var, bolt, gx, gy, r in strikes:
+        sc.var(var, 0)
+        sc.event(Range(9000, 36000), var, 6, rise_ms=0, hold=70, fall_ms=650, when=STORM)
+        sc.brightness(ByVar(var, scale=1 if bolt else .5))
+        parent = None
+        if bolt:
+            x0, y0 = min(p[0] for p in bolt), min(p[1] for p in bolt)
+            bw, bh = max(p[0] for p in bolt) - x0 + 1, max(p[1] for p in bolt) - y0 + 1
+            px = lc((255, 250, 240))
+            spr = sc.sprite([[[px if (x0 + xx, y0 + yy) in bolt else (0, 0, 0, 0) for xx in range(bw)]
+                              for yy in range(bh)]])
+            parent = sc.obj(spr, bolts, Still((x0, y0)), when=f"{var}>3", fade_ms=0, motion="snap")
+        for st, cond in ((.3, f"{var}>4"), (.15, f"{var}>0.5")):
+            sc.obj(glow(st, gx, gy, r), light, Still((0, 0)), when=cond, fade_ms=0, blend="light", link=parent,
+                   motion="snap")
