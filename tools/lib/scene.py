@@ -369,8 +369,8 @@ class Scene:
         self.layers = []
         self.tints = []      # (z, cond, fade_ms, rgba bytes)
         self.brights = []
-        self.sprites, self.groups, self.objs, self.lines = [], [], [], []
-        self._group_objs = []   # objects (OBJS)
+        self.sprites, self.groups, self.objs, self.lines = [], [], [], []   # objects (OBJS)
+        self._group_objs = []   # the Group handles made by group() (group= must name one of them)
         self.surfaces, self.psrcs, self.warmup_ms = [], [], 0   # PART surfaces and sources, SCEN warmup
         self._next_z = 0
         self._vals, self._lits, self._lit_recs, self._conds = [], [], [], []

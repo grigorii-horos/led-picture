@@ -284,7 +284,7 @@ max_alive=1)`; `scene.line(a, b, rgba, layer)` (a, b: an object, `(object, dx, d
   `min` (q8, may be `ByValue`); at most one such forced spawn per group per step (the objects are tried in record
   order, and a spawn of any member of the group in the same step counts), so a minimum of 2 fills over two
   steps; one spawn of an object in both groups serves both minimums. It never goes above `max` (room is
-  required first). The forced spawn is an ordinary one (same stream draws); the pause of the dead slot is simply
+  required first). A forced spawn goes to the first eligible dead slot in record order (object order, then slot order). Each group has its own one-per-step allowance, so a spawn forced by one group may be a second spawn, in the other group, within that step. The forced spawn is an ordinary one (same stream draws); the pause of the dead slot is simply
   not waited for. Still and Hover members spawn at load and never wait, so a minimum does not concern them. Only
   objects are counted: particle sources are not in groups (a live-particle count would need the particle
   pools while objects step first, and a source is counted in particles, not in the old unit, a bubble column).

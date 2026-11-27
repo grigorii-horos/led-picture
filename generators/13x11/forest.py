@@ -134,7 +134,7 @@ def scene():
     sky.state(only(rest, sky_px))
     spr, at = glow_sprite(sc)
     sc.obj(spr, sky, Still(at), motion="snap")
-    everything = sc.group("all", 3)                           # the old counter `all`: at most 3 crossings at once
+    everything = sc.group("all", 3, min=1)                         # the old counter `all`: at most 3 crossings at once
     od.clouds(sc, sc.layer("clouds", z=1), pause=(8000, 40000), also=everything,
               specs=[(0.3, 2.4, .8, 40), (1.6, 1.8, .6, 30), (0.0, 2.0, .7, 45), (1.0, 1.3, .5, 22)])
     od.overcast(sc, layer_z=2)

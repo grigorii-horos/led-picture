@@ -89,8 +89,8 @@ def scene():
     sc = Scene(W, H, seed=23)
     # --- the sky and what passes behind the mountains
     od.sky(sc, lambda x: 7.0, z=0)
-    od.clouds(sc, sc.layer("clouds", z=1), rows=((0.3, 3.0, 1.0), (1.4, 2.2, .7), (0.8, 1.5, .55)), dry=2,
-              least=ByValue("weather", {0: 1, 2: 2}))
+    od.clouds(sc, sc.layer("clouds", z=1), rows=((0.3, 3.0, 1.0), (1.4, 2.2, .7), (0.8, 1.5, .55)), dry=2, pause=(40000, 200000),
+              least=ByValue("weather", {0: 1, 1: 1, 2: 2}))
     od.overcast(sc, layer_z=2)
     od.moon(sc, 6, 0, z=3)
     bolts = sc.layer("bolts", z=4)

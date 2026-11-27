@@ -78,7 +78,8 @@ def scene():
     # --- the sky, the clouds and the rain clouds over it (only over open sky)
     sc.layer("sky", z=0).state([p if sky_px(i % W, i // W) else (0, 0, 0, 0) for i, p in enumerate(rest)])
     # mixed clouds (owner): big ones high up, cut by the top edge; smaller ones lower, fully in view
-    od.clouds(sc, sc.layer("clouds", z=1), pause=(4000, 30000), dry=2, least=ByValue("weather", {0: 1, 2: 2}),
+    everything = sc.group("all", 4, min=1)                    # the old counter `all`: 1-4 crossings (clouds, birds)
+    od.clouds(sc, sc.layer("clouds", z=1), pause=(60000, 300000), dry=2, least=ByValue("weather", {0: 1, 1: 1, 2: 2}), also=everything,
               specs=[(0.0, 3.0, 1.3, 45), (0.2, 2.4, 1.0, 40), (1.9, 2.2, .7, 32), (1.5, 1.8, .6, 28),
                      (1.3, 1.4, .55, 20)])
     od.overcast(sc, layer_z=2)
@@ -103,7 +104,8 @@ def scene():
            motion="snap")
 
     # --- birds, rain / snow in front (snow lies on the treeline), the time of day, lightning, brightness
-    od.birds(sc, sc.layer("birds", z=9), rows=(0, 1), seed=19, pause=(8000, 25000))
+    od.birds(sc, sc.layer("birds", z=9), rows=(0, 1), seed=19, pause=(8000, 25000),
+             group=(sc.group("birds", 1), everything))
     tops = [(x, min(y for y in range(H) if not sky_px(x, y) and y >= treeline(x))) for x in range(W)]
     od.precip(sc, rain_far, sc.layer("rain", z=11), snow_on=tops, max_lying=8)
     od.tints(sc, z=20)
