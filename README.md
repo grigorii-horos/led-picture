@@ -24,9 +24,10 @@ at random.
 
 ## Why it is different
 
-- **Living scenes, not loops.** Each animation is a graph of segments and layers that run
-  independently. The player picks the next segment at random by weight, so a sailboat crosses
-  the horizon only now and then, and a gust shakes the tree only sometimes.
+- **Living scenes, not loops.** A scene is a stack of layers with objects, particles and
+  pixel modifiers, all driven by a seeded random generator. A sailboat crosses the horizon
+  only now and then, snow piles up on the roofs and melts, a gust shakes the tree, lights
+  flicker, and nothing repeats the same way twice.
 - **They know the world.** Values like `time=evening`, `season=winter` and `weather=3` switch
   what is shown: lit windows at night, snow in winter, rain clouds and lightning in a storm.
   The values come from Home Assistant (a blueprint is included) or from a small script that uses
@@ -39,7 +40,7 @@ at random.
   generated from it.
 - **Set up by talking.** Open the repo in [Claude Code](https://claude.com/claude-code) and say
   "set up my picture". It asks about your hardware, writes the profile, builds and flashes the
-  firmware, and uploads the animations.
+  firmware, and uploads the scenes.
 
 ## What you need
 
@@ -79,8 +80,9 @@ cp secrets.example.yaml secrets.yaml            # edit it
 # 3. firmware: the first flash goes over USB, later ones over Wi-Fi
 python3 tools/build.py profiles/devices/local/my-picture.json --upload
 
-# 4. animations
-for f in animations/13x11/*.led; do
+# 4. scenes: build them from the generators, then upload
+python3 tools/scenes.py build
+for f in .build/scenes/13x11/*.lps; do
   python3 tools/led.py "$f" --profile profiles/devices/local/my-picture.json
 done
 ```
@@ -114,20 +116,42 @@ clouds and rain by the weather level, thunderstorms.
 
 ## Other grid sizes
 
-An animation is made for one grid (`@size 16x16` in the file), and the board refuses others.
-For a different size, ask Claude to convert the scenes (`.claude/skills/convert-animations`).
-Smooth parts (skies, hills, the sun) scale by formula; hand-placed pixel details (flowers,
-windows, birds) are redrawn for the new grid.
+A scene is made for one grid (its size is in the `.lps` header), and the board refuses others.
+For a different size, ask Claude to draw the scene again for the new grid with `scene.py`
+(`.claude/skills/convert-animations`). Smooth parts (skies, hills, the sun) scale by formula;
+hand-placed pixel details (flowers, windows, birds) are redrawn.
+
+## How scenes are made
+
+A scene is a Python generator, `generators/<WxH>/<name>.py`, with a `scene()` function that
+returns a `Scene` (`tools/lib/scene.py`). The tool turns it into a compact binary file, `.lps`
+(format: [docs/format.md](docs/format.md)):
+
+```sh
+python3 tools/scenes.py build                  # all generators -> .build/scenes/<WxH>/<name>.lps
+python3 tools/scenes.py build forest --watch   # rebuild on every save
+python3 tools/scenes.py sheet forest           # one PNG: the scene under every season / time / weather
+```
+
+`build` prints lint warnings and an estimated cost for each scene (so a scene that would be too
+heavy for the board shows up before the upload). Your own generators go to `generators/local/`
+(gitignored) and are built the same way.
+
 
 ## Preview without hardware
 
-Open `emulator/index.html` in a browser and drop `.led` files on it. It runs the same player
-model as the board, with the same randomness. It has a realistic view with the canvas glow,
-the layers, a control for each value, and the HA brightness slider. `python3 tools/build.py
---emulator-index` adds your profiles' brightness scales to it.
+Open `emulator/index.html` in a browser (a plain `file://` page works) and drop `.lps` files on
+it. It runs the very same C++ core as the board, compiled to WebAssembly, with the same
+randomness. It has a realistic view with the canvas glow, a control for each value, and the HA
+brightness slider. `python3 tools/build.py --emulator-index` adds your profiles' brightness
+scales to it.
 
-`tools/led.py file.led -n --gif out.gif` prints a preview in the terminal and saves a GIF of
-the base layer.
+For live editing: `python3 tools/scenes.py build --watch --serve` rebuilds on every save and
+the open emulator reloads the scene. Add `--bind 0.0.0.0` to open it from another device on
+your LAN at `http://<this computer>:<port>/emulator/`.
+
+`python3 tools/scenes.py sheet NAME` renders a contact sheet (a PNG, one cell per combination
+of the scene's values) with the host simulator `tools/lpsim`.
 
 ## Control
 
@@ -145,11 +169,13 @@ the base layer.
 
 - [docs/drawing.md](docs/drawing.md): what works on a few hundred big pixels (think in pixels,
   linear colours, motion, small objects).
-- [docs/player.md](docs/player.md): layers, segments, overlays, values, counters, variants.
-- `tools/led.py -H`: the `.led` format with every directive.
-- `tools/lib/ledlib.py` and `tools/lib/scenery.py`: helpers for scene generators (clouds,
-  birds, rain, the moon, the night tint).
-- With Claude Code: "make an animation of ..." (`.claude/skills/new-animation`).
+- [docs/player.md](docs/player.md): the scene model: layers, objects, particles, modifiers,
+  values, events.
+- [docs/format.md](docs/format.md): the `.lps` file format, the reference.
+- `tools/lib/scene.py`: the writer (`Scene`); `tools/lib/outdoors.py`: shared outdoor pieces
+  (sky by time of day, clouds, birds, rain and snow, the moon, lightning); `tools/lib/ledlib.py`:
+  colour helpers. The existing generators in `generators/13x11/` are the best examples.
+- With Claude Code: "make a scene of ..." (`.claude/skills/new-animation`).
 
 ## Repository layout
 
@@ -158,16 +184,18 @@ the base layer.
 | `profiles/strips/` | strip chips: protocol, colour order, brightness field, current per channel |
 | `profiles/devices/` | demo devices; yours go to `profiles/devices/local/` (gitignored) |
 | `firmware/` | the player (`player.h`), strip drivers (`components/`), the ESPHome template, partition tables |
-| `tools/` | `build.py` (profile to firmware), `led.py` (animations), `flags.py` (values), `board.py` (HTTP client) |
-| `generators/`, `animations/` | scene generators and compiled `.led` files, one folder per grid size |
-| `emulator/` | the browser emulator |
+| `tools/` | `build.py` (profile to firmware), `led.py` (upload scenes), `scenes.py` (build, preview), `lpsim/` (host simulator), `lib/scene.py` (the writer), `flags.py` (values), `board.py` (HTTP client) |
+| `firmware/components/lp_core/` | the scene core (portable C++17), shared by the firmware, the simulator and the emulator |
+| `generators/` | scene generators, one folder per grid size; `.lps` files are built into `.build/scenes/` |
+| `emulator/` | the browser emulator (the core compiled to WebAssembly) |
 | `ha/` | the Home Assistant blueprint |
 | `docs/` | hardware, drawing, the player, brightness, the HTTP API |
 
 ## Development
 
 ```sh
-pytest -q                                                   # needs g++ for the brightness scale test
+pytest -q                                                   # needs g++ (host simulator, scale test)
+python3 tools/scenes.py build                               # all scenes must build
 python3 tools/build.py profiles/devices/matrix-16x16-ws2812b.json --compile --dummy-secrets
 ```
 

@@ -100,7 +100,6 @@ def load_device(path):
     if strip["protocol"] == "spi":
         data.setdefault("data_rate_hz", strip.get("recommended_data_rate_hz", 200000))
     data.setdefault("friendly_name", data["name"])
-    data.setdefault("animations_dir", f"{data['grid']['width']}x{data['grid']['height']}")
     data["strip_profile"] = strip
     data["profile_path"] = str(path.resolve())
     return data

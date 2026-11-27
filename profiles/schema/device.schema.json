@@ -293,10 +293,6 @@
       "type": "string",
       "description": "IANA time zone for time_source sntp, e.g. Europe/London"
     },
-    "animations_dir": {
-      "type": "string",
-      "description": "folder under animations/, e.g. 13x11"
-    },
     "extra_yaml": {
       "type": "string",
       "description": "a yaml file (relative to the profile) appended to the build: personal additions only"

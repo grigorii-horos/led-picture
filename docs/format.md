@@ -58,7 +58,7 @@ the scene does not name, or a value that is too long, is **ignored and counted**
 
 Payload = the name (UTF-8). Index = order of the records; `COND` and params refer to it as `u8`.
 
-### Condition grammar (`when=` strings, same as the old `led.py`)
+### Condition grammar (`when=` strings)
 
 `,` = or, `+` = and, `!` = not; up to 4 alternatives, up to 32 distinct literals per scene. A literal:
 
@@ -78,7 +78,7 @@ a load error in the core). Every site that takes a `when` reads them: layers, ma
 sources, clips, events. The core recomputes the literal mask whenever a variable that a literal reads has moved,
 right after the events of a step, so layers, objects, particles and clips see the new value in the same step; an
 event's own condition sees the variables of the step before. Numbers are parsed locale-free as plain decimals `[-+]digits[.digits]` (at most 9 integer digits; anything else, e.g. `1e3`, is non-numeric) into q8 (value x 256, rounded half away from zero); comparisons and ByValue use only that integer, so resolution is 1/256. `scene.py` has `parse_when()` (checked against
-`tests/core/fixtures/when_cases.json`, frozen from the old `led.py` output) and rejects bad text with a
+`tests/core/fixtures/when_cases.json`) and rejects bad text with a
 `ValueError`.
 
 ### COND kind 1: literal (index = order among kind 1 records)

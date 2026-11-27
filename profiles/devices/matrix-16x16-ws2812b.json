@@ -12,6 +12,5 @@
   "brightness": {"virtual_positions": 0, "modifier_only_levels": 0},
   "features": {"e131": true},
   "time_source": "sntp",
-  "timezone": "UTC",
-  "animations_dir": "16x16"
+  "timezone": "UTC"
 }

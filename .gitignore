@@ -1,5 +1,5 @@
 profiles/devices/local/
-animations/local/
+generators/local/
 secrets.yaml
 .build/
 .esphome/

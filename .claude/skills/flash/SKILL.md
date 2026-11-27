@@ -10,8 +10,9 @@ description: Rebuild and flash a picture after a git pull or a profile change, t
    errors name the field (`$.path`); compile errors point into `firmware/`.
 3. **Ask before flashing**, then over the network: `python3 tools/build.py <profile> --upload
    --device <ip>` (USB only if the board is not on the network).
-4. If the scene format changed (LPS2 header version, docs/format.md; e.g. the LD16 -> LPS2 switch
-   of 2026-11-27): re-upload every scene (`tools/led.py <file>.lps --profile <profile>`); old
-   ones fail to play (the log names the error).
+4. If the scene format changed (LPS2 header version, docs/format.md): rebuild
+   (`python3 tools/scenes.py build`) and re-upload every scene (`python3 tools/led.py
+   .build/scenes/<WxH>/<name>.lps --profile <profile>`); scenes of an older version fail to play
+   (the log names the error).
 5. Check: `curl http://<ip>/api/status` (grid, version, playing), `tools/led.py --list
    --profile <profile>`, the picture plays; with HA the flags sensor updates.

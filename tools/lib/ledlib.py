@@ -3,8 +3,6 @@ Values are linear LED values 0-255. Rules (docs/drawing.md): every LED a
 little lit (floor), smooth gradients, thin static details on whole pixels,
 subpixel smoothing only for motion."""
 import math
-import os
-from pathlib import Path
 
 W, H = 13, 11     # the grid; another one: set_size() before importing anything that draws
 
@@ -18,11 +16,6 @@ def size():
     return W, H
 
 
-def out_dir():
-    """where generators write: $LED_OUT_DIR, else <repo>/animations/<W>x<H>"""
-    if os.environ.get("LED_OUT_DIR"):
-        return Path(os.environ["LED_OUT_DIR"])
-    return Path(__file__).resolve().parents[2] / "animations" / f"{W}x{H}"
 
 
 def srgb(r, g, b, gamma=2.2):
@@ -77,30 +70,10 @@ def sprite_px(sample, w, h, ss=4, ssx=None, floor=45, saturate=1.5, screen=True)
     return out
 
 
-def mix_lin(a, b, t):
-    """mix two screen colours in linear light (what the LEDs add up), return a screen
-    colour. A plain screen-space mix of 50 % gives each pixel only ~22 % of the light,
-    so an object between two pixels dims and looks blurry."""
-    la, lb = srgb(*a), srgb(*b)
-    m = mix(la, lb, t)
-    return tuple(255 * (max(0.0, v) / 255) ** (1 / 2.2) for v in m)
 
 
-def sharp_tent(d, sharpness=1.8):
-    """weight of a pixel for an object at distance d (in pixels) from its centre.
-    Like the linear tent (weights of the two neighbours still sum to 1), but steeper:
-    most of the way the object sits fully in one pixel and only near the midpoint it
-    flows over to the next. sharpness 1 = plain linear tent."""
-    w = max(0.0, 1 - abs(d))
-    w = max(0.0, min(1.0, (w - .5) * sharpness + .5))
-    return w * w * (3 - 2 * w)
 
 
-def stamp(c, col, px, py, fx, fy, sharpness=1.8, k=1.0):
-    """draw a 1-pixel object of colour col at fractional (fx, fy) onto pixel (px, py)
-    of background c: sharp kernel, linear-light mixing"""
-    w = sharp_tent(px - fx, sharpness) * sharp_tent(py - fy, sharpness) * k
-    return mix_lin(c, col, w) if w > 0 else c
 
 
 def smooth(t):
@@ -181,95 +154,19 @@ def render_overlay(sample, ss=4, floor=45, saturate=1.5, screen=True, ssx=None):
     return " ".join(rows)
 
 
-def _pixmap(f):
-    """'N:hex N:hex ...' -> {N: hex}"""
-    out = {}
-    for tok in f.split():
-        n, v = tok.split(":")
-        out[int(n)] = v
-    return out
 
 
-def _runs(items):
-    """[(N, value)] -> tokens, one per value: its places as runs and numbers,
-    e.g. '0-12,20,24:1f70f1' (owner 2026-11-18)."""
-    by = {}
-    for n, v in sorted(items):
-        by.setdefault(v, []).append(n)
-    toks = []
-    for v, ns in by.items():
-        parts, i = [], 0
-        while i < len(ns):
-            j = i
-            while j + 1 < len(ns) and ns[j + 1] == ns[j] + 1:
-                j += 1
-            parts.append(str(ns[i]) if j == i else f"{ns[i]}-{ns[j]}")
-            i = j + 1
-        toks.append(",".join(parts) + ":" + v)
-    return " ".join(toks)
 
 
-def write(name, header, frames, directives="", props=None, keyframes=None):
-    """frames: pixel strings ("N:RRGGBB ..."); props: optional per-frame "hold .. fade .."
-    (a leading "---" is accepted and dropped). One line per frame, always whole:
-    "props : pixels", pixels grouped by colour ("0-12,20:colour"). keyframes: unused now."""
-    keys = set(keyframes or ()) | {0}
-    lines, prev = [], None
-    for i, f in enumerate(frames):
-        pr = (props[i] if props and props[i] else "").strip()
-        if pr.startswith("---"):
-            pr = pr[3:].strip()
-        cur = _pixmap(f)
-        full = _runs(sorted(cur.items()))
-        body, mark = full, ":"
-        # every frame is written whole (owner 2026-11-18: readable files matter more than
-        # size here - the board's blob is delta + zlib anyway); "+:" stays readable by led.py
-        # for hand-written files
-        lines.append(f"{pr} {mark} {body}".strip() if pr else f"{mark} {body}".rstrip())
-        prev = cur
-    text = "".join(f"# {l}\n" for l in header.splitlines()) + f"@size {W}x{H}\n" + directives + \
-        "\n".join(lines) + "\n"
-    (out_dir() / f"{name}.led").write_text(text)
-    print(f"{name}: {len(frames)} frames")
 
 
-# ------------------------------------------------------------ layers / segments helpers
-
-EMPTY = ""                                                     # fully transparent frame (no pixels)
 
 
-def sprite(pixels, ss=4):
-    """Overlay frame from {(x, y): colour} on whole pixels (crisp)."""
-    return render_overlay(lambda x, y: (pixels[(round(x), round(y))], 1.0)
-                          if (round(x), round(y)) in pixels else None, ss=ss)
 
 
-def dot(x, y, col):
-    """Overlay frame: one small object at a fractional position, bilinear by pixel centres."""
-    def s(sx, sy):
-        px, py = round(sx), round(sy)
-        w = max(0.0, 1 - abs(px - x)) * max(0.0, 1 - abs(py - y))
-        return (col, w) if w > 0 else None
-    return render_overlay(s)
 
 
-def bird_pair(direction, row, col=(40, 30, 60), frames=100):
-    """A pair of crisp flapping "v" birds across the screen, 1 px per 0.6 s at 100 ms frames;
-    direction 1 = left -> right, -1 = right -> left."""
-    out = []
-    for k in range(frames):
-        step = k // 3
-        px_ = {}
-        for off, ddy in ((0, 0), (-3, 1)):
-            x = -2 + step // 2 + off
-            if direction < 0:
-                x = W - 1 - x
-            y = row + ddy + (step // 6) % 2
-            wy = y - 1 if step % 2 == 0 else y
-            for p in ((x, y), (x - 1, wy), (x + 1, wy)):
-                px_[p] = col
-        out.append(sprite(px_))
-    return out
+
 
 
 def led_hex(col, alpha=1.0, saturate=1.5, floor=45, screen=True):
@@ -284,8 +181,6 @@ def led_hex(col, alpha=1.0, saturate=1.5, floor=45, screen=True):
     return "%02x%02x%02x" % tuple(int(min(255, max(0, v)) + .5) for v in c) + ("" if a8 == 255 else "%02x" % a8)
 
 
-class Clip(str):
-    """name of a registered clip (Anim.clip)"""
 
 
 class ClipSpec:
@@ -306,272 +201,11 @@ class ClipSpec:
 
 
 
-def _zw(z, when):
-    return (f" z {z}" if z is not None else "") + (f" when {when}" if when else "")
 
 
-class Anim:
-    """Collects frames and the @segment / @layer / @overlay lines of a layered animation:
-        a = Anim(); s = a.add(frames); a.seg("sky", s); a.layer("birds"); ...; a.write(...)"""
-
-    def __init__(self, head="@ease linear\n@hold 0\n@fade 100\n"):
-        self.frames, self.props, self.lines, self.head = [], [], [], head
-        self.defs, self._sprites, self._clips = [], {}, {}
-        # @begin per layer (2026-11-19, owner: every animation says where it starts): key = the
-        # index of the @layer line (-1 = the base); default anywhere, crossings 10-60 %
-        self._begin, self._cur_layer = {-1: "@begin 0-100%"}, -1
-        self._nclips, self._clip_order = 0, []
-        # variants (LD12): the current layer's variant names, their parallel frames / clips
-        self._vnames, self._vwhen, self._vframes, self._vclips, self._vf0, self._vc0 = [], {}, {}, {}, None, None
-        # front plane of the base (owner 2026-11-18: depth by layer order, no masks):
-        # front_of(px, py) -> True for what stands in front (trees, houses, hills); base frames
-        # added while it is set are split: the base keeps the rest, the front plane - a layer
-        # placed with front() - shows these pixels, always in step with the base
-        self.front_of, self.front_frames, self.front_props, self._in_layers = None, [], [], False
-
-    def _sprite(self, w, h, phases):
-        """register a sprite (deduplicated by content), return its name"""
-        body = " | ".join(_runs([(y * w + x, v) for (x, y), v in ph.items()]) for ph in phases)
-        key = (w, h, body)
-        if key not in self._sprites:
-            self._sprites[key] = f"s{len(self._sprites) + 1}"
-            self.defs.append(f"@sprite {self._sprites[key]} {w}x{h} : {body}")
-        return self._sprites[key]
-
-    def clip(self, spec, fresh=False):
-        """register a ClipSpec (sprite moved along a path, rendered by the board); returns
-        a Clip that seg() / overlay() take in place of a frame range. fresh: always a new
-        index (variant layers need their clips in one unbroken block)"""
-        sp = self._sprite(spec.w, spec.h, spec.phases)
-        def num(v):
-            return ("%.2f" % v).rstrip("0").rstrip(".")
-        line = " ".join([sp, "path"] + [f"{int(t)}:{num(x)},{num(y)}" for t, x, y in spec.path]
-                        + (["ease", "inout"] if spec.inout else [])
-                        + sum((["wobble", ax, num(a), str(int(per))] + ([num(ph)] if ph else [])
-                               for ax, a, per, ph in spec.wobble), [])
-                        + ([f"phases {int(spec.phase_ms)}"] if spec.phase_ms and len(spec.phases) > 1 else [])
-                        + (["snap"] if spec.snap else []) + (["flip"] if spec.flip else [])
-                        + (["trail"] if getattr(spec, "trail", False) else [])
-                        + ([f"fade {int(spec.fade[0])} {int(spec.fade[1])}"] if any(spec.fade) else []))
-        if fresh or line not in self._clips:
-            c = Clip(f"c{self._nclips + 1}")
-            self._nclips += 1
-            self._clip_order.append(c)
-            self.defs.append(f"@clip {c} {line}")
-            if not fresh:
-                self._clips[line] = c
-            return c
-        return self._clips[line]
-
-    def _defaults(self):
-        import re as _re
-        h = _re.search(r"@hold (\d+)", self.head)
-        f = _re.search(r"@fade (\d+)", self.head)
-        return int(h.group(1)) if h else 0, int(f.group(1)) if f else 400
-
-    @staticmethod
-    def _parse(pr, dh, df):
-        """props string -> (hold, fade, rest tokens, has jitter)"""
-        toks = (pr or "").replace("---", " ").split()
-        hold, fade, rest, jit = dh, df, [], False
-        i = 0
-        while i < len(toks):
-            t = toks[i]
-            if t in ("hold", "fade") and i + 1 < len(toks):
-                v = toks[i + 1]
-                jit |= "±" in v or "+-" in v
-                if t == "hold":
-                    hold = int(v.split("±")[0].split("+-")[0])
-                else:
-                    fade = int(v)
-                i += 2
-                continue
-            rest.append(t)
-            if t == "bri" and i + 1 < len(toks):
-                rest.append(toks[i + 1])
-                i += 1
-            i += 1
-        return hold, fade, rest, jit
-
-    def variants(self, *pairs):
-        """this layer (or the base, before any layer) has variants: pairs (name, when); every
-        add() in it then passes variants={name: frames or ClipSpec} for each of them - the
-        same count and timing. The layer's own frames show when no variant's condition holds."""
-        self._vnames = [n for n, _w in pairs]
-        self._vwhen = dict(pairs)
-        self._vframes = {n: [] for n in self._vnames}
-        self._vclips = {n: [] for n in self._vnames}
-        self._vf0 = self._vc0 = None
-
-    def _flush_variants(self):
-        """append the variant blocks after the layer's frames / clips, write the @variant lines"""
-        if not self._vnames:
-            return
-        for n in self._vnames:
-            foff = coff = 0
-            if self._vframes[n]:
-                start = len(self.frames)
-                self.frames.extend(f for f, _p in self._vframes[n])
-                self.props.extend(p_ for _f, p_ in self._vframes[n])
-                foff = start - self._vf0
-            if self._vclips[n]:
-                first = self.clip(self._vclips[n][0], fresh=True)
-                for c in self._vclips[n][1:]:
-                    self.clip(c, fresh=True)
-                coff = self._clip_order.index(first) - self._vc0
-            w = self._vwhen[n]
-            self.lines.append(f"@variant {n}" + (f" frames +{foff}" if foff else "") + (f" clips +{coff}" if coff else "")
-                              + (f" when {w}" if w else ""))
-        self._vnames = []
-
-    def add(self, frames, first_props=None, props=None, front=None, variants=None):
-        """Append frames; first_props = '--- ...' for the first one. Returns (a, b), 1-based.
-        Runs of identical frames (e.g. empty ones while a bird is still off-screen) become
-        one frame with the summed hold, the timing stays exact (owner 2026-11-18).
-        A ClipSpec in place of frames is registered as a clip and its Clip returned
-        (props are ignored: a clip runs its own path).
-        front: per frame front_of(px, py) for the base (a moving front, e.g. windmill sails)."""
-        if self._vnames:
-            assert variants and set(variants) == set(self._vnames), "variant layer: give every variant"
-        if isinstance(frames, ClipSpec):
-            if not self._vnames:
-                return self.clip(frames)
-            c = self.clip(frames, fresh=True)
-            if self._vc0 is None:
-                self._vc0 = self._clip_order.index(c)
-            for n in self._vnames:
-                self._vclips[n].append(variants[n])
-            return c
-        pr = list(props) if props else [None] * len(frames)
-        if first_props:
-            pr[0] = first_props
-        dh, df = self._defaults()
-        split = self.front_of is not None and not self._in_layers
-        if self._vnames:                    # variant frames travel with the layer's own (merge together)
-            assert not split, "variants of the base and a front plane together: not supported"
-            for n in self._vnames:
-                assert len(variants[n]) == len(frames), f"variant {n}: {len(variants[n])} frames, the layer {len(frames)}"
-            frames = [tuple([f] + [variants[n][i] for n in self._vnames]) for i, f in enumerate(frames)]
-        if split:
-            assert len(self.frames) == len(self.front_frames), "front plane: base frames must come first"
-            fronts = front if front is not None else [self.front_of] * len(frames)
-            pairs = []
-            for f, fo in zip(frames, fronts):
-                pm = _pixmap(f)
-                pairs.append((" ".join(f"{n}:{v}" for n, v in pm.items() if not fo(n % W, n // W)),
-                              " ".join(f"{n}:{v}" for n, v in pm.items() if fo(n % W, n // W))))
-            frames = pairs
-        out_f, out_p = [], []
-        for f, p_ in zip(frames, pr):
-            if out_f and f == out_f[-1]:
-                h0, f0, r0, j0 = self._parse(out_p[-1], dh, df)
-                h1, f1, r1, j1 = self._parse(p_, dh, df)
-                if not (j0 or j1) and r0 == r1:
-                    out_p[-1] = " ".join([f"hold {h0 + f1 + h1}", f"fade {f0}"] + r0)
-                    continue
-            out_f.append(f)
-            out_p.append(p_)
-        a = len(self.frames) + 1
-        if self._vnames:
-            if self._vf0 is None:
-                self._vf0 = len(self.frames)
-            for k, n in enumerate(self._vnames):
-                self._vframes[n].extend((f[k + 1], p_) for f, p_ in zip(out_f, out_p))
-            out_f = [f[0] for f in out_f]
-        if split:
-            self.frames.extend(b for b, _f in out_f)
-            self.front_frames.extend(f_ for _b, f_ in out_f)
-            self.front_props.extend(out_p)
-        else:
-            self.frames.extend(out_f)
-        self.props.extend(out_p)
-        return a, len(self.frames)
-
-    def front(self, name="front", z=None, when=None):
-        """the front plane of the base as a layer here (layer order = depth): clouds before it,
-        birds and animals after it"""
-        self._flush_variants()
-        self._in_layers = True
-        self.lines.append(f"@layer {name} sync @FRONT@" + _zw(z, when))
-        self._cur_layer = -2                          # follows the base: no @begin of its own
-
-    def counter(self, name, lo=0, hi=255, when=None):
-        """@counter: how many objects marked `name` (seg/overlay count=) may be on screen at once;
-        several lines per name with `when` - the first that holds wins (put the plain one last)"""
-        self.defs.append(f"@counter {name}" + (f" min {lo}" if lo else "") + (f" max {hi}" if hi < 255 else "")
-                         + (f" when {when}" if when else ""))
-
-    def seg(self, name, ab, nxt=None, count=None, when=None):
-        """nxt: None = repeat itself; "" = stop; or "a:3 b:1". count: "birds,all" - counters
-        this segment adds to while it plays."""
-        n = "" if nxt is None else (" next -" if nxt == "" else f" next {nxt}")
-        if isinstance(ab, ClipSpec):
-            ab = self.clip(ab)
-        rng = f"clip {ab}" if isinstance(ab, Clip) else f"{ab[0]}-{ab[1]}"
-        self.lines.append(f"@segment {name} {rng}" + (f" count {count}" if count else "")
-                          + (f" when {when}" if when else "") + n)
-
-    def begin(self, lo, hi=None, frames=False):
-        """@begin of the current layer (or the base before any layer): start somewhere in lo..hi %
-        of its start segment, or with frames=True in its frames lo..hi (1 = the first)"""
-        hi = lo if hi is None else hi
-        line = f"@begin {lo}" + (f"-{hi}" if hi != lo else "") + ("" if frames else "%")
-        self._begin[self._cur_layer] = line
-
-    def layer(self, name, z=None, when=None):
-        """z: drawing order (low first, default = file order); when: flags condition
-        ("rain,snow+!night": "," or, "+" and, "!" not) - the layer shows only while it holds"""
-        self._flush_variants()
-        self._in_layers = True
-        self.lines.append(f"@layer {name}" + _zw(z, when))
-        self._cur_layer = len(self.lines) - 1        # @begin goes right after this line
-
-    def level(self, n, when=None):
-        """@level: shift the whole scene's brightness by n scale steps while `when` holds
-        (LD15, owner 2026-11-21: day +1, night -1, heavy rain -1; the shifts add up)"""
-        self._flush_variants()
-        self.lines.append(f"@level {n:+d}" + (f" when {when}" if when else ""))
-
-    def speed(self, pct, when=None):
-        """clip speed of the current layer under a flags condition (up to 2 per layer)"""
-        self.lines.append(f"@speed {pct}" + (f" when {when}" if when else ""))
-
-    def overlay(self, name, variants, every, group=None, only=None, count=None, when=None):
-        def one(ab):
-            if isinstance(ab, ClipSpec):
-                ab = self.clip(ab)
-            return str(ab) if isinstance(ab, Clip) else f"{ab[0]}-{ab[1]}"
-        v = ",".join(one(ab) + (f":{w}" if w != 1 else "") for ab, w in variants)
-        self.lines.append(f"@overlay {name} {v} every {every[0]}-{every[1]}"
-                          + (f" group {group}" if group else "") + (f" only {only}" if only else "")
-                          + (f" count {count}" if count else "") + (f" when {when}" if when else ""))
-
-    def write(self, name, header):
-        import re as _re
-        keys = set()                                    # segment / variant starts: written whole
-        for l in self.lines:
-            for a_ in _re.findall(r"(?:^@segment \S+ |[ ,])(\d+)-\d+", l):
-                keys.add(int(a_) - 1)
-        self._flush_variants()
-        defs = "".join(l + "\n" for l in self.defs)
-        frames, props, lines = list(self.frames), list(self.props), list(self.lines)
-        # @begin lines: the base's first, every layer's right after its @layer line
-        out = [self._begin[-1]]
-        for i, l in enumerate(lines):
-            out.append(l)
-            if l.startswith("@layer ") and " sync " not in l:
-                out.append(self._begin.get(i, "@begin 0-100%"))
-        lines = out
-        if self.front_frames:                            # the front plane after everything else
-            assert any("@FRONT@" in l for l in lines), "front_of set but front() never called"
-            first = len(frames) + 1
-            frames += self.front_frames
-            props += self.front_props
-            lines = [l.replace("@FRONT@", str(first)) for l in lines]
-        write(name, header, frames, self.head + defs + "\n".join(lines) + "\n", props, keys)
 
 
-# ------------------------------------------------------------ reusable sprites (layers)
+# ------------------------------------------------------------ reusable sprites
 
 def cloud_cross(y, w, h, direction=1, seconds=40, col=(255, 255, 255), frame_ms=100):
     """One soft white cloud crossing the whole screen at height y (half-width w,
@@ -704,13 +338,6 @@ def birds(kind="pair", direction=1, row=2, col=None, frame_ms=100, seed=0, dark=
                     snap=True, flip=direction < 0)
 
 
-def butterfly(cx, cy, wobbles, secs, cols=((255, 255, 230), (255, 245, 150)), fade=800):
-    """A butterfly: one pixel flickering between two colours every 200 ms, fluttering around
-    (cx, cy) on a sum of sines - wobbles [(axis, amp px, period s)], up to 4 - bilinear,
-    fading in and out. A clip (2026-11-18)."""
-    return ClipSpec(1, 1, [{(0, 0): led_hex(c)} for c in cols], [(0, cx, cy), (int(secs * 1000), cx, cy)],
-                    wobble=[(ax, a, int(per * 1000), 0) for ax, a, per in wobbles], phase_ms=200,
-                    snap=True, fade=(fade, fade))       # whole pixels: animals and birds (owner 2026-11-21)
 
 
 def plane(direction=1, row=0, seed=0):
@@ -747,36 +374,3 @@ def bird_mix(rows, n=12, kinds=("single", "pair", "flock", "swallow", "big", "cr
     return out
 
 
-def random_crossings(anim, layer, items, pause=(4000, 9000), weights=None, count=None, z=None, when=None):
-    """A layer whose segments are: a pause (transparent, random hold) and crossings
-    (lists of frames); after each crossing back to the pause. items: {name: frames} or
-    {name: (frames, frame_ms)} for slower frames (hold frame_ms - 100, fade 100).
-    Depth = layer order: clouds before Anim.front(), birds after it (or z=). when: flags."""
-    anim.layer(layer, z, when)
-    # more random events (owner 2026-11-19): every cloud gets a relative - another height, size
-    # and speed - so a cloud layer has twice the variety (at most 15 crossings)
-    import random as _random
-    rr = _random.Random(f"clouds/{layer}")
-    for k in list(items):
-        v = items[k][0] if isinstance(items[k], tuple) else items[k]
-        args = getattr(v, "cloud_args", None)
-        if args and len(items) < 15:
-            y, w, h, d, secs, col = args
-            items[f"{k}-r"] = cloud_cross(max(-0.5, y + rr.uniform(-.6, .6)), w * rr.uniform(.75, 1.25),
-                                          h * rr.uniform(.8, 1.2), d, secs * rr.uniform(.8, 1.2), col)
-    names = list(items)
-    w = weights or {}
-    mid, jit = (pause[0] + pause[1]) // 2, (pause[1] - pause[0]) // 2
-    assert len(names) <= 15, f"random_crossings {layer}: at most 15 crossings (16 next steps)"
-    nxt = " ".join([f"{layer}-none:1"] + [f"{layer}-{n}:{w.get(n, 1)}" for n in names])
-    anim.begin(10, 60)                                       # starts mid-crossing (the pause is skipped)
-    anim.seg(f"{layer}-none", anim.add([EMPTY], f"--- hold {mid}±{jit} fade 0"), nxt)
-    for n in names:
-        it = items[n][0] if isinstance(items[n], tuple) else items[n]
-        if isinstance(it, (ClipSpec, Clip)):
-            anim.seg(f"{layer}-{n}", it, f"{layer}-none", count)
-            continue
-        fr, ms = items[n] if isinstance(items[n], tuple) else (items[n], 100)
-        pr = [f"--- hold {ms - 100} fade 100"] * len(fr)        # explicit: the base may use other timings
-        anim.seg(f"{layer}-{n}", anim.add(fr, "--- fade 0" if ms == 100 else f"--- hold {ms - 100} fade 0", pr),
-                 f"{layer}-none", count)

@@ -1,11 +1,11 @@
 ---
 name: setup
-description: First setup of a user's LED picture from this repo - ask about their hardware, write their device profile, secrets, build and flash the firmware over USB, upload animations over the network. Use for "set it up", "I have a strip and an ESP32", first run in this repo.
+description: First setup of a user's LED picture from this repo - ask about their hardware, write their device profile, secrets, build and flash the firmware over USB, upload scenes over the network. Use for "set it up", "I have a strip and an ESP32", first run in this repo.
 ---
 
 # Setting up a picture
 
-Goal: from "I have a strip and an ESP32-S3" to "the picture plays animations". Read
+Goal: from "I have a strip and an ESP32-S3" to "the picture plays scenes". Read
 `CLAUDE.md`, `docs/hardware.md` and `profiles/schema/device.schema.json` first.
 
 0. **Tools**: one venv for everything: `python3 -m venv .venv && . .venv/bin/activate && pip
@@ -39,9 +39,11 @@ Goal: from "I have a strip and an ESP32-S3" to "the picture plays animations". R
    `python3 tools/build.py profiles/devices/local/<name>.json --upload` (ESPHome asks for the
    port). Later builds go over the network (`--device <ip>`). No static IP in the profile: the
    board is `<name>.local` (mDNS), or look it up in the router's DHCP list.
-6. **Animations**: the grid's folder `animations/<W>x<H>/`. None for this size: the picture
-   stays dark (an empty library plays nothing); offer `/convert-animations`. Upload: `python3 tools/led.py animations/<WxH>/<file>.led --profile
-   profiles/devices/local/<name>.json` for each file. `tools/led.py --list --profile ...`.
+6. **Scenes**: build them, `python3 tools/scenes.py build` (generators in `generators/<W>x<H>/`
+   -> `.build/scenes/<W>x<H>/*.lps`). No generators for the user's grid: the picture stays dark
+   (an empty library plays nothing); offer `/convert-animations`. Upload each scene:
+   `python3 tools/led.py .build/scenes/<WxH>/<name>.lps --profile profiles/devices/local/<name>.json`
+   (or `tools/scenes.py build --upload <profile>`). `tools/led.py --list --profile ...`.
 7. **Values**: with HA - import `ha/blueprints/led_picture_flags.yaml` (Settings > Automations
    > Blueprints > Import) and create an automation from it. Without HA - `tools/flags.py
    --profile ... --lat .. --lon .. --every 600` as a service, e.g. a systemd user unit
@@ -55,9 +57,9 @@ Goal: from "I have a strip and an ESP32-S3" to "the picture plays animations". R
    ```
    then `systemctl --user enable --now led-flags`.
 8. **Preview without hardware**: `python3 tools/build.py --emulator-index`, open
-   `emulator/index.html`, drop `.led` files on it. The profile menu sets only the brightness
-   scale; the grid comes from the file, so the user's own grid shows only with animations
-   made for it.
+   `emulator/index.html`, drop `.lps` files on it (or `tools/scenes.py build --watch --serve`
+   for live reload). The profile menu sets only the brightness scale; the grid comes from the
+   file, so the user's own grid shows only with scenes made for it.
 
 Check at the end: `curl http://<ip>/api/status` shows the grid and `version: LPS2`; with
-animations uploaded, `tools/led.py --list --profile ...` lists them and one plays.
+scenes uploaded, `tools/led.py --list --profile ...` lists them and one plays.

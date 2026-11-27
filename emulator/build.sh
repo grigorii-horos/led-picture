@@ -1,5 +1,5 @@
 #!/bin/sh
-# Builds emulator/lp.js + emulator/lp.wasm from the firmware core (firmware/components/lp_core) with emscripten.
+# Builds emulator/lp.js (the wasm is embedded in it) from the firmware core (firmware/components/lp_core) with emscripten.
 # The result (one file, the wasm is embedded: no fetch, so index.html works from file://) is committed.
 #   source ~/.cache/claude-work/emsdk/emsdk_env.sh && emulator/build.sh
 set -eu

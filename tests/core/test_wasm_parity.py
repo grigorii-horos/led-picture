@@ -1,4 +1,4 @@
-"""Task 9: the wasm build of the core (emulator/lp.js + lp.wasm) gives the same frames as lpsim."""
+"""The wasm build of the core (emulator/lp.js) gives the same frames as lpsim."""
 import json
 import shutil
 import subprocess

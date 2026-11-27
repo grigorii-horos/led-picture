@@ -1,4 +1,4 @@
-"""Shared outdoor pieces for new-style scenes (scene.py): the same drawings as scenery.py / ledlib.py
+"""Shared outdoor pieces for new-style scenes (scene.py): the shared drawings (ledlib.py)
 (their colours and drawing code are reused), redone with the scene model: map states by value, tints,
 brightness, objects for clouds and birds, particles for rain and snow, events and objects for lightning.
 
@@ -14,7 +14,7 @@ from scene import Range, ByValue, ByVar, Rect, Pass, Plane, Still
 
 W, H = ledlib.W, ledlib.H
 
-# --- conditions (same as scenery.py)
+# --- conditions
 NIGHT, EVENING, MORNING = "time=night", "time=evening", "time=morning"
 WET = "weather>=2"
 OUTDOORS = "!time=night+!weather>=2"
@@ -65,7 +65,7 @@ def clouds(sc, layer, pause=(20000, 90000), col=(235, 242, 255), seed="clouds", 
            least=0, also=None):
     """Fair-weather clouds crossing (old sakura: big / small / high, each with a random relative): one Pass
     object each, all in the group 'clouds' (1 at once, `most` while it rains), not at night.
-    rows=[(y, half-width, half-height), ...]: the old shared set (scenery.clouds) instead: a white cloud per row
+    rows=[(y, half-width, half-height), ...]: the shared set instead: a white cloud per row
     (30 + 6 i s across) and a grey one (34 + 6 i s, a third as often), and a random relative of each white one.
     specs=[(y, half-width, half-height, seconds across), ...]: a scene's own white clouds (the old
     random_crossings of cloud_cross), each with a random relative as before. dry: how many at once while it does not
@@ -188,7 +188,7 @@ def moon(sc, x, y, z, lift=None):
 
 
 def overcast(sc, layer_z, seed=7, heavy_rows=4):
-    """Rain clouds by the weather (scenery.overcast's drawing): weather 2-3 a see-through band over rows 0-2,
+    """Rain clouds by the weather (drawn in the old way): weather 2-3 a see-through band over rows 0-2,
     >= 4 a dark solid one down to row 4; colours for day / evening / night. The old band slid sideways; here a
     slow lighter crest runs over it instead."""
     rnd = random.Random(seed)
@@ -229,7 +229,7 @@ TINTS = {"night": ((5, 10, 40), .3, NIGHT),
 
 
 def tints(sc, z):
-    """Time of day over a scene drawn in daylight (scenery.TINTS; the evening veil is back: in the old
+    """Time of day over a scene drawn in daylight (the evening veil is back: in an older
     table it had slipped into a comment)."""
     for col, a, cond in TINTS.values():
         sc.tint((*srgb(*col), a * 255), when=cond, z=z, fade_ms=3000)
@@ -297,11 +297,11 @@ def lightning(sc, bolts, light):
                    motion="snap")
 
 
-# --- the shared sky and ground of the scenes that draw the time of day themselves (scenery.sky / ground) -----
+# --- the shared sky and ground of the scenes that draw the time of day themselves -----
 
 SEASONS = {"spring": "season=spring", "summer": "!season=spring|autumn|winter", "autumn": "season=autumn",
-           "winter": "season=winter"}                    # summer is the default (no value), as in scenery.py
-SKIES = {   # name: (top, bottom, condition), screen colours (scenery.SKIES); the first that holds wins
+           "winter": "season=winter"}                    # summer is the default (no value)
+SKIES = {   # name: (top, bottom, condition), screen colours; the first that holds wins
     "night": ((12, 18, 60), (35, 45, 105), NIGHT),
     "wet-morning": ((95, 105, 140), (165, 160, 175), MORNING + "+" + WET),
     "wet-evening": ((60, 55, 95), (120, 100, 125), EVENING + "+" + WET),
@@ -313,7 +313,7 @@ SKIES = {   # name: (top, bottom, condition), screen colours (scenery.SKIES); th
 SUN_AT = {"clear": (2.0, 1.5), "morning": (1.5, 5.0), "evening": (11.0, 5.0)}
 SUN_COL = {"clear": (255, 245, 190), "morning": (255, 210, 140), "evening": (255, 150, 60)}
 STARS = [(1, 1), (4, 0), (7, 2), (10, 1), (12, 3), (3, 3), (8, 0)]
-SHADE = {"evening": ((40, 20, 50), .35), "night": ((5, 8, 30), .35)}     # scenery.SHADE
+SHADE = {"evening": ((40, 20, 50), .35), "night": ((5, 8, 30), .35)}   
 
 
 def season_cond(names):
@@ -327,7 +327,7 @@ def season_cond(names):
 
 
 def sky(sc, horizon, z=0, stars=None):
-    """The sky by the time of day and the weather (scenery.sky's seven skies, its sun and stars), map states that
+    """The sky by the time of day and the weather (seven skies, a sun and stars), map states that
     crossfade over 3 s; the stars twinkle at night (a flicker that is off by day). horizon(x) -> the ground line."""
     stars = STARS if stars is None else stars
 
@@ -372,7 +372,7 @@ def over(d, t):
 
 
 def ground(sc, draw, z, name="ground"):
-    """The ground (scenery.ground): draw(season, x, y[, light]) -> a screen colour, None (sky) or (colour, 'lit')
+    """The ground: draw(season, x, y[, light]) -> a screen colour, None (sky) or (colour, 'lit')
     (not shaded: a lamp, snow catching the moonlight). Layer `name` at z holds a map state per season (the day
     picture); a layer `dusk` at z + 1 lays the evening and night shade over it, solved per pixel so that the day
     picture under it gives exactly the old shaded one (lit pixels included). Both are static (cached)."""

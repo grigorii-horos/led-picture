@@ -1,7 +1,8 @@
 # Drawing for a few hundred big pixels
 
 What worked on the 13 x 11 reference picture (a white canvas over the LEDs). Generators in
-`generators/<WxH>/` follow these; `tools/lib/ledlib.py` has the helpers.
+`generators/<WxH>/` follow these; `tools/lib/ledlib.py` has the colour helpers and
+`tools/lib/outdoors.py` the shared outdoor pieces.
 
 - **Think in pixels, not in a picture.** Decide each pixel's colour from a small palette
   first, then write code. Neighbouring areas must differ pixel to pixel (a roof is not the sky
@@ -23,8 +24,15 @@ What worked on the 13 x 11 reference picture (a white canvas over the LEDs). Gen
   it stops. Small dark shapes (a bird): whole-pixel steps, `snap` sprites.
 - **Round glowing things** (sun, moon, a lamp): a gaussian spot centred on a pixel
   (sigma ~0.9). Keep small things small.
-- **Motion = many frames.** A transition mixes two pictures, it does not move them: steps of
-  <= ~0.3 px between frames, ~100 ms fades, `@hold 0`. Or use sprites on clips (`@clip`).
+- **Motion = behaviours, not frames.** A cross-fade between two pictures does not move anything.
+  Draw the object once as a sprite and let a behaviour move it: `Pass` along a path (a boat, a
+  bird, a cloud), `Hover` between spots (a dragonfly, a kite), particles for rain, snow, petals
+  and sparks, `sway` for a swinging branch, `flicker` / `blink` / `wave` for lights and water.
+  The core spreads a smooth sprite over neighbouring pixels (`motion='smooth'`); small dark
+  shapes use `snap`. Nothing is drawn frame by frame, so a scene stays small.
+- **Variety comes from random and values.** Pauses and speeds are ranges, objects have groups with
+  a min and max count, map states change with `season` / `time` / `weather`. Draw the quiet
+  picture first, then add what moves.
 - **Pure white is bluish and the brightest thing**: warm tones for light details.
 - **Recognisable scenes need landmarks** (a horizon on a pixel row, a lighthouse, a shore),
   and several distinct colours; a scene in one hue (white / blue lake) reads badly.
