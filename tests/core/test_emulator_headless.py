@@ -1,12 +1,10 @@
 """Task 9: the emulator page loads a scene through loadSceneBytes and renders frames in headless Chrome without errors.
 The probe page is the real emulator/index.html plus an injected script (written into a temp dir, not committed)."""
 import base64
-import http.server
 import json
 import re
 import shutil
 import subprocess
-import threading
 from pathlib import Path
 
 import pytest
@@ -56,11 +54,6 @@ PROBE = """
 SETS = {"values": [["season", "summer"], ["time", "day"]], "clips": [["show", "yes"]]}
 
 
-class Quiet(http.server.SimpleHTTPRequestHandler):
-    def log_message(self, *a):
-        pass
-
-
 def dump(url):
     r = subprocess.run([CHROME, "--headless=new", "--disable-gpu", "--no-sandbox", "--allow-file-access-from-files",
                         "--virtual-time-budget=8000", "--dump-dom", url], capture_output=True, text=True, timeout=90)
@@ -70,32 +63,24 @@ def dump(url):
 
 @pytest.mark.parametrize("name", ["values", "particles", "clips"])
 def test_emulator_renders_scene(name, tmp_path):
-    assert (EMU / "lp.wasm").exists(), "emulator/lp.wasm missing: run emulator/build.sh"
+    assert (EMU / "lp.js").exists(), "emulator/lp.js missing: run emulator/build.sh"
     build, extra = SCENES[name]
     scene = tmp_path / "s.lps"
     build().write(scene)
     page = tmp_path / "www" / "index.html"
     page.parent.mkdir()
-    for f in ("lp.js", "lp.wasm", "profiles.js"):
+    for f in ("lp.js", "profiles.js"):
         (page.parent / f).symlink_to(EMU / f)
     html = (EMU / "index.html").read_text()
     probe = PROBE.replace("__B64__", base64.b64encode(scene.read_bytes()).decode()).replace("__SETS__", json.dumps(SETS.get(name, [])))
     page.write_text(html.replace("</body>", probe + "</body>"))
 
-    res, r = dump(page.as_uri())
-    if res is None or res.get("errors") or not res.get("loaded"):
-        # headless Chrome may refuse to fetch a wasm over file://: serve the folder instead
-        handler = lambda *a, **k: Quiet(*a, directory=str(page.parent), **k)
-        srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
-        threading.Thread(target=srv.serve_forever, daemon=True).start()
-        try:
-            res, r = dump(f"http://127.0.0.1:{srv.server_address[1]}/index.html")
-        finally:
-            srv.shutdown()
+    res, r = dump(page.as_uri())   # file://, as the owner opens it: no server
     assert res is not None, r.stdout[-2000:] + r.stderr[-2000:]
     assert res["errors"] == [], res
     assert res["loaded"] is True and res["err"] == ""
     assert res["litFrames"] > 0, "the LED canvas stayed black"
+    assert "failed to load" not in res["err"]
     assert res["time"].endswith("s")
     if name == "values":
         assert res["valueRows"] >= 2

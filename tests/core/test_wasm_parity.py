@@ -25,7 +25,7 @@ def run_wasm(path, *args):
 
 @pytest.mark.parametrize("name", sorted(SCENES))
 def test_wasm_matches_lpsim(name, tmp_path, lpsim):
-    assert LPJS.exists() and LPJS.with_name("lp.wasm").exists(), "emulator/lp.js + lp.wasm missing: run emulator/build.sh"
+    assert LPJS.exists(), "emulator/lp.js missing: run emulator/build.sh"
     build, extra = SCENES[name]
     p = tmp_path / f"{name}.lps"
     build().write(p)

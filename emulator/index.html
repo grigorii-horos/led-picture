@@ -6,10 +6,10 @@
 <title>LED picture: emulator</title>
 <!--
   Emulator of the led-picture player. The scene core (firmware/components/lp_core, the same sources as
-  the board and tools/lpsim) runs here as WebAssembly (lp.wasm + lp.js, built by emulator/build.sh).
+  the board and tools/lpsim) runs here as WebAssembly (lp.js, built by emulator/build.sh).
   Drop .lps scenes (tools/scenes.py builds them) on the page. This file only draws: brightness through
   the profile's scale, gamma, the realistic / canvas / LED views.
-  The wasm is fetched, so serve this folder (python -m http.server) when a browser refuses file://.
+  lp.js carries the wasm inside (SINGLE_FILE), so this page works opened straight from disk.
   loadSceneBytes(name, bytes) is the entry for anything that brings a scene in (drop, file picker, hot reload).
 -->
 <style>
@@ -322,7 +322,7 @@ function tick(ts) {
 window.lpReady = (typeof createLP === "function" ? createLP() : Promise.reject(new Error("lp.js did not load")))
   .then(m => { bindCore(m); return true; })
   .catch(e => {
-    $("err").textContent = "wasm core failed to load: " + e + " (serve this folder, e.g. python -m http.server, if the browser blocks file://)";
+    $("err").textContent = "wasm core failed to load: " + e;
     throw e;
   });
 window.lpAdvance = advance;
