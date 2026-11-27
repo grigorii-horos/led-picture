@@ -62,6 +62,13 @@ class ByValue:
         self.points = sorted(points.items()) if not self.str else list(points.items())
 
 
+def _u16(v, what):
+    v = int(v)
+    if not 0 <= v <= 0xFFFF:
+        raise ValueError(f"{what} {v} out of range 0..65535")
+    return v
+
+
 def _q8(v):
     return int(round(v * 256))
 
@@ -103,6 +110,7 @@ class Layer:
         state whose condition holds wins, none = the layer is transparent; switching crossfades over this
         state's fade_ms. At most 8 states per layer."""
         s = self.scene
+        fade_ms = _u16(fade_ms, "fade_ms")
         if len(self.states) >= MAX_STATES:
             raise ValueError(f"layer {self.name!r}: more than {MAX_STATES} map states")
         cond = s._cond(when)
@@ -143,18 +151,21 @@ class Scene:
         pixels (a number or ByValue; fractional offsets resample linearly)."""
         if len(self.layers) >= 256:
             raise ValueError("more than 256 layers (the layer index is u8)")
+        fade_ms = _u16(fade_ms, "fade_ms")
+        cond = self._cond(when)    # may raise: validate before touching _next_z
+        self._check_param(dy)
         if z is None:
             z = self._next_z
             self._next_z += 1
-        layer = Layer(self, name, z, self._cond(when), fade_ms, dy)
-        self._check_param(dy)
+        layer = Layer(self, name, z, cond, fade_ms, dy)
         self.layers.append(layer)
         return layer
 
     def tint(self, rgba, when=None, z=0, fade_ms=1000):
         """A translucent colour veil (linear r,g,b,a; a = strength) at z. It acts only on the layers
         below it (strictly lower z) and fades in/out over fade_ms. No exception masks."""
-        self.tints.append((int(z), self._cond(when), int(fade_ms), _rgba(rgba)))
+        fade_ms = _u16(fade_ms, "fade_ms")
+        self.tints.append((int(z), self._cond(when), fade_ms, _rgba(rgba)))
 
     def brightness(self, param):
         """Scene brightness in steps: a number or ByValue('time', {'day': 1, 'night': -1}). Reported

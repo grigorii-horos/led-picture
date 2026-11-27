@@ -16,7 +16,7 @@ enum : uint16_t { NO_COND_ID = 0xFFFF };
 struct Lit {
   uint8_t op = 0, vi = 0;
   std::string rhs;  // text after the operator
-  float num = 0;    // parsed rhs for ops 2..5
+  int64_t num = 0;  // parsed rhs for ops 2..5, q8 (value * 256)
 };
 
 struct Cond {
@@ -34,6 +34,10 @@ struct Param {
   std::vector<Pt> pts;
 };
 
+// Locale-free decimal parser: [-+]digits[.digits] (at most 9 integer digits) -> q8, rounded half away
+// from zero. Returns false for anything else. All numeric comparisons and params use this q8 value.
+bool parse_q8(const char *s, int64_t &out);
+
 // Fixed table of values, sized once at load. Unknown keys are not stored: they are counted.
 class Values {
  public:
@@ -44,11 +48,11 @@ class Values {
   unsigned ignored() const { return ignored_; }
   int size() const { return n_; }
   bool lit_true(const Lit &l) const;
-  bool get_num(int vi, float &out) const;
+  bool get_q8(int vi, int64_t &out) const;  // numeric value as q8
   const char *get_str(int vi) const { return slot_[vi].set ? slot_[vi].str : nullptr; }
 
  private:
-  struct Slot { bool set = false, isnum = false; float num = 0; char str[VAL_LEN]; };
+  struct Slot { bool set = false, isnum = false; int64_t num = 0; char str[VAL_LEN]; };
   std::vector<std::string> names_;
   std::vector<Slot> slot_;
   int n_ = 0;

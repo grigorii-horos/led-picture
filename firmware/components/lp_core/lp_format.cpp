@@ -101,9 +101,7 @@ bool parse_cond(const uint8_t *p, size_t n, Scene &s, std::string &err) {
       if (l.op > 5) return fail(err, "COND literal: unknown operator");
       if (l.vi >= s.vals.size()) return fail(err, "COND literal names an unknown value");
       if (l.op >= 2) {
-        char *end = nullptr;
-        l.num = strtof(l.rhs.c_str(), &end);
-        if (end == l.rhs.c_str() || *end) return fail(err, "COND literal: bad number");
+        if (!parse_q8(l.rhs.c_str(), l.num)) return fail(err, "COND literal: bad number");
       }
       s.lits.push_back(std::move(l));
     } else if (kind == 2) {  // condition: u8 nalts, nalts x (u32 set, u32 clr)

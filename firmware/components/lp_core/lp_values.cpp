@@ -1,7 +1,5 @@
 #include "lp_values.h"
 
-#include <math.h>
-#include <stdlib.h>
 #include <string.h>
 
 namespace lp {
@@ -14,11 +12,27 @@ void Values::init(const std::vector<std::string> &names) {
   ignored_ = 0;
 }
 
-static bool parse_num(const char *s, float &out) {
-  char *end = nullptr;
-  float v = strtof(s, &end);
-  if (end == s || *end) return false;
-  out = v;
+bool parse_q8(const char *s, int64_t &out) {
+  bool neg = false;
+  if (*s == '-' || *s == '+') neg = *s++ == '-';
+  int64_t ip = 0;
+  int nd = 0;
+  for (; *s >= '0' && *s <= '9'; s++, nd++) {
+    if (nd >= 9) return false;
+    ip = ip * 10 + (*s - '0');
+  }
+  if (!nd) return false;
+  int64_t fr = 0, den = 1;  // up to 6 fractional digits are significant
+  if (*s == '.') {
+    s++;
+    int fd = 0;
+    if (!(*s >= '0' && *s <= '9')) return false;
+    for (; *s >= '0' && *s <= '9'; s++, fd++)
+      if (fd < 6) { fr = fr * 10 + (*s - '0'); den *= 10; }
+  }
+  if (*s) return false;
+  int64_t q = ip * 256 + (fr * 256 * 2 + den) / (den * 2);
+  out = neg ? -q : q;
   return true;
 }
 
@@ -31,7 +45,7 @@ bool Values::set(const char *k, const char *v) {
   if (s.set && !strcmp(s.str, v)) return false;
   strcpy(s.str, v);
   s.set = true;
-  s.isnum = parse_num(v, s.num);
+  s.isnum = parse_q8(v, s.num);
   return true;
 }
 
@@ -46,7 +60,7 @@ bool Values::clear(const char *k) {
   return false;
 }
 
-bool Values::get_num(int vi, float &out) const {
+bool Values::get_q8(int vi, int64_t &out) const {
   if (vi < 0 || vi >= n_ || !slot_[vi].set || !slot_[vi].isnum) return false;
   out = slot_[vi].num;
   return true;
@@ -69,7 +83,7 @@ bool Values::lit_true(const Lit &l) const {
     return false;
   }
   if (!s.isnum) return false;
-  float v = s.num, r = l.num;
+  int64_t v = s.num, r = l.num;
   return l.op == 2 ? v < r : l.op == 3 ? v > r : l.op == 4 ? v <= r : v >= r;
 }
 
@@ -101,9 +115,8 @@ int32_t eval_param(const Param &p, const Values &v) {
       if (pt.skey == s) return pt.res;
     return 0;
   }
-  float x;
-  if (!v.get_num(p.vi, x)) return p.pts[0].res;
-  int64_t k = llroundf(x * 256.f);
+  int64_t k;
+  if (!v.get_q8(p.vi, k)) return p.pts[0].res;
   if (k <= p.pts.front().key) return p.pts.front().res;
   if (k >= p.pts.back().key) return p.pts.back().res;
   for (size_t i = 1; i < p.pts.size(); i++) {

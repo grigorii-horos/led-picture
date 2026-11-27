@@ -217,6 +217,16 @@ def test_parse_when_errors():
             parse_when(bad)
 
 
+def q8(text):
+    """the core's locale-free q8 parse (round half away from zero); None if not a plain decimal"""
+    from fractions import Fraction
+    if not re.fullmatch(r"[-+]?\d{1,9}(\.\d+)?", text):
+        return None
+    f = abs(Fraction(text)) * 256
+    q = int(f + Fraction(1, 2))
+    return -q if text.startswith("-") else q
+
+
 def ref_lit(vals, lit):
     """the old player's lit_true (firmware/player.h)"""
     m = re.fullmatch(r"([^<>=]+)(<=|>=|<|>|=)?(.*)", lit)
@@ -227,11 +237,9 @@ def ref_lit(vals, lit):
         return False
     if op == "=":
         return vals[k] in rhs.split("|")
-    try:
-        v = float(vals[k])
-    except ValueError:
+    v, r = q8(vals[k]), q8(rhs)      # comparisons are in q8 (1/256) since the integer-math ruling
+    if v is None:
         return False
-    r = float(rhs)
     return {"<": v < r, ">": v > r, "<=": v <= r, ">=": v >= r}[op]
 
 
@@ -257,3 +265,27 @@ def test_conditions_behave_like_old_player(tmp_path, lpsim, case):
         args = [a for k, v in vals.items() for a in ("--set", f"{k}={v}")]
         got = px0(lpsim.trace(p, *args)[0]) == [200 * 256, 100 * 256, 50 * 256]
         assert got == ref_cond(vals, case["alts"]), (case["when"], vals)
+
+
+def test_q8_comparison_resolution(tmp_path, lpsim):
+    sc = Scene(1, 1)
+    sc.layer("l", when="x>=0.5", fade_ms=0).state([(200, 100, 50, 255)])
+    p = write(tmp_path, sc)
+    on = [200 * 256, 100 * 256, 50 * 256]
+    assert px0(lpsim.trace(p, "--set", "x=0.5")[0]) == on
+    assert px0(lpsim.trace(p, "--set", "x=0.4999")[0]) == on          # within 1/256 of 0.5: equal in q8
+    assert px0(lpsim.trace(p, "--set", "x=0.49")[0]) != on
+    assert px0(lpsim.trace(p, "--set", "x=1e0")[0]) != on             # not a plain decimal: non-numeric
+
+
+def test_fade_ms_range_and_z_untouched(tmp_path):
+    sc = Scene(1, 1)
+    with pytest.raises(ValueError, match="fade_ms"):
+        sc.layer("a", fade_ms=70000)
+    with pytest.raises(ValueError, match="when"):
+        sc.layer("b", when="bad bad")
+    assert sc.layer("c").z == 0                                        # failed calls did not consume z
+    with pytest.raises(ValueError, match="fade_ms"):
+        sc.tint((0, 0, 0, 1), fade_ms=-1)
+    with pytest.raises(ValueError, match="fade_ms"):
+        sc.layer("d").state([(0, 0, 0, 255)], fade_ms=1 << 16)

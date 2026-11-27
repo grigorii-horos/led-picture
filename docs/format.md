@@ -63,7 +63,7 @@ Payload = the name (UTF-8). Index = order of the records; `COND` and params refe
 | `key<n`, `key>n`, `key<=n`, `key>=n` | value is a number and the comparison holds (`n` may be fractional, negative) |
 
 A missing value makes every literal false (so `!literal` is true); a non-numeric value makes a
-comparison false. Numbers are compared as float. `scene.py` has `parse_when()` (checked against
+comparison false. Numbers are parsed locale-free as plain decimals `[-+]digits[.digits]` (at most 9 integer digits; anything else, e.g. `1e3`, is non-numeric) into q8 (value x 256, rounded half away from zero); comparisons and ByValue use only that integer, so resolution is 1/256. `scene.py` has `parse_when()` (checked against
 `tests/core/fixtures/when_cases.json`, frozen from the old `led.py` output) and rejects bad text with a
 `ValueError`.
 
