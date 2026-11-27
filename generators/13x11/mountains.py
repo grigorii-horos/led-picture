@@ -1,22 +1,31 @@
 #!/usr/bin/env python3
-"""Mountains (2026-11-21, was mountains-spring; owner: the four seasons and the weather): two
-rocky peaks (pixel-exact slopes, the left one cut by the edge), slopes below, a meadow, a
-turquoise stream from the foot of the mountain to the bottom with glints flowing down it; an
-eagle now and then, small birds. Everything follows the values (scenery.py): the sky by time
-of day and weather, the moon at night, clouds, rain / snow and lightning; the mountains and the
-meadow by season and light (evening / night darker):
+"""Mountains (scene v2; 2026-11-21, was mountains-spring; owner: the four seasons and the weather): two rocky peaks
+(pixel-exact slopes, the left one cut by the edge), slopes below, a meadow, a turquoise stream from the foot of the
+mountain to the bottom with glints flowing down it; an eagle now and then, small birds. The mountains and the meadow
+by season:
 - spring: snow caps, green lower slopes, a meadow with pink / yellow / white flowers;
 - summer: snow only on the very tops, deeper green, a few yellow flowers;
 - autumn: ochre-brown slopes and meadow, no flowers;
-- winter: snow down to the foot, a white meadow, the stream frozen (no glints)."""
+- winter: snow down to the foot, a white meadow, the stream frozen (no glints).
+The old drawing is kept pixel for pixel (map states by season, the evening / night shade laid over it); the motion is
+redone with the scene model:
+
+- glints run down the stream (two wave crests at their own speeds), not in winter;
+- an eagle (big, slow, gliding between flaps) and small birds of mixed kinds cross, one at a time, while it is light
+  and dry;
+- the shared outdoor pieces (outdoors.py): sky by time and weather with twinkling stars, clouds (up to two), the moon
+  by its phase, rain clouds, rain / snow at three depths over the whole width (snow lies on the peaks, the slopes and
+  the meadow), lightning by events, brightness by time and weather;
+- warmup: the scene starts lived-in (a cloud on its way, snow lying).
+Inventory and the check against the old scene: mountains.inventory.md."""
 import sys
 from pathlib import Path as _P
 sys.path.insert(0, str(_P(__file__).resolve().parents[2] / "tools" / "lib"))
-import math
-from ledlib import W, H, mix, render_overlay, Anim, birds, random_crossings, bird_mix
-import scenery as sc
+from ledlib import mix, birds                                            # noqa: E402
+from scene import Scene, Mask                                            # noqa: E402
+import outdoors as od                                                    # noqa: E402
 
-F = 600                                   # 60 s glint loop, 100 ms frames
+W, H = 13, 11
 # peaks: (apex x, apex y, half-width per row), back to front (owner: the left one cut by the edge,
 # the right one in front; warm brown-grey rock - lilac merged with the sky)
 PEAKS = [(2, 1, 1.0), (9, 2, 1.0)]
@@ -76,37 +85,47 @@ def ground(season, x, y):
     return m                              # rock colour or None (sky)
 
 
-def glints():
-    """The water flowing down: only the glints, over the stream the ground layer draws."""
-    out = []
-    for k in range(F):
-        a = 2 * math.pi * k / F
-        px = {}
-        for i, p in enumerate(STREAM):
-            g = max(0.0, math.sin(i * 1.3 - a * 30)) ** 6
-            if g > .02:
-                px[p] = .6 * g
-        out.append(render_overlay(lambda x, y, px=px: ((230, 255, 250), px[(round(x), round(y))])
-                                  if (round(x), round(y)) in px else None))
-    return out
+def scene():
+    sc = Scene(W, H, seed=23)
+    # --- the sky and what passes behind the mountains
+    od.sky(sc, lambda x: 7.0, z=0)
+    od.clouds(sc, sc.layer("clouds", z=1), rows=((0.3, 3.0, 1.0), (1.4, 2.2, .7), (0.8, 1.5, .55)), dry=2)
+    od.overcast(sc, layer_z=2)
+    od.moon(sc, 6, 0, z=3)
+    bolts = sc.layer("bolts", z=4)
+    rain_far = sc.layer("rain-far", z=5)
+
+    # --- the mountains and the meadow (z 6), the evening / night shade (z 7)
+    _, _, day = od.ground(sc, ground, z=6)
+
+    # --- glints flowing down the stream (not in winter: frozen): two crests, each at its own pace
+    stream = sc.layer("stream", z=8, when="!season=winter", fade_ms=3000)
+    stream.state([(0, 0, 0, 0)] * (W * H))
+    glint = od.lc((230, 255, 250), .6, floor=0)
+    water = Mask([(x, y) in STREAM for y in range(H) for x in range(W)])
+    for speed in (1.2, 1.55):
+        stream.wave(water, "down", speed=speed, width=2, colour=glint)
+
+    # --- the eagle (rare, slow, wide wings, either way) and small birds: one at a time, light and dry
+    flock = sc.group("birds", 1)
+    eagle = {"rl": birds("big", -1, 2, EAGLE_C), "lr": birds("big", 1, 1, EAGLE_C),
+             "high-rl": birds("big", -1, 0, (90, 50, 20))}
+    layer = sc.layer("birds", z=9)
+    od.birds(sc, layer, specs=eagle, n=len(eagle), pause=(15000, 45000), group=flock)
+    od.birds(sc, layer, rows=(1, 2, 3, 5), seed=20, pause=(8000, 25000), group=flock)
+
+    # --- rain / snow in front (snow lies on the top of every column), lightning, brightness
+    winter = day["winter"]
+    tops = [(x, min(y for y in range(H) if winter[y * W + x][3] == 255)) for x in range(W)]
+    od.precip(sc, rain_far, sc.layer("rain", z=20), snow_on=tops, max_lying=10)
+    od.levels(sc)
+    od.lightning(sc, bolts, sc.layer("light", z=22))
+    sc.warmup(40000)
+    return sc
 
 
-A = Anim("@ease linear\n@hold 0\n@fade 100\n")
-sc.sky(A, lambda x: 7.0)
-sc.moon(A, 6, 0)
-sc.clouds(A, rows=((0.3, 3.0, 1.0), (1.4, 2.2, .7), (0.8, 1.5, .55)))
-sc.overcast(A)                            # rain clouds by the weather, the moon behind them
-sc.ground(A, ground)                      # the mountains and the meadow: in front of the clouds
-A.layer("stream", when="!season=winter")  # winter: frozen, no glints
-A.seg("stream", A.add(glints()))
-# the eagle: rare, slow, wide wings, either way
-random_crossings(A, "eagle", {
-    "rl": birds("big", -1, 2, EAGLE_C), "lr": birds("big", 1, 1, EAGLE_C),
-    "high-rl": birds("big", -1, 0, (90, 50, 20))}, pause=(15000, 45000), count="birds", when=sc.OUTDOORS)
-random_crossings(A, "birds", bird_mix((1, 2, 3, 5), 12, seed=20), pause=(8000, 25000), count="birds",
-                 when=sc.OUTDOORS)
-A.counter("birds", 0, 1)
-sc.precip(A)
-A.write("mountains", "mountains: two peaks, slopes, a meadow, a turquoise stream with glints; an eagle and birds; by values -\n"
-        "sky by time of day and weather, moon, clouds, rain / snow, thunderstorm; mountains and meadow by season:\n"
-        "spring (flowers), summer, autumn (brown slopes), winter (snow down to the foot, the stream frozen)")
+if __name__ == "__main__":
+    out = _P(__file__).resolve().parents[2] / ".build" / "scenes" / "13x11" / "mountains.lps"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    scene().write(out)
+    print(out)
