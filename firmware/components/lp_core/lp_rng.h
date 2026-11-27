@@ -21,14 +21,18 @@ struct Rng {
   }
 };
 
-// Independent stream from (scene seed, record index, purpose): integer hash, never state 0.
-inline Rng stream(uint32_t seed, uint32_t index, uint32_t purpose) {
-  uint32_t h = seed ^ (index * 0x9E3779B1u) ^ (purpose * 0x85EBCA6Bu);
+inline uint32_t mix32(uint32_t h) {
   h ^= h >> 16;
   h *= 0x7FEB352Du;
   h ^= h >> 15;
   h *= 0x846CA68Bu;
   h ^= h >> 16;
+  return h;
+}
+
+// Independent stream from (scene seed, record index, purpose): integer hash, never state 0.
+inline Rng stream(uint32_t seed, uint32_t index, uint32_t purpose) {
+  uint32_t h = mix32(mix32(seed ^ index) ^ purpose);
   if (h == 0) h = 0x9E3779B9u;
   Rng r{h};
   r.next();  // decorrelate the first output from the hash

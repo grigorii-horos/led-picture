@@ -87,6 +87,7 @@ bool parse_scene(const uint8_t *data, size_t len, Scene &out, std::string &err) 
   uint32_t raw = rd32(data + 12);
   s.margin = data[16];
   if (s.w == 0 || s.h == 0) return fail(err, "zero scene size");
+  if (raw > MAX_RAW_SIZE) return fail(err, "raw size exceeds the 1 MiB limit");
   if (!g_inflate) return fail(err, "no inflate function installed");
   std::vector<uint8_t> body(raw);
   if (raw && !g_inflate(data + HEADER_SIZE, len - HEADER_SIZE, body.data(), raw))
@@ -94,7 +95,8 @@ bool parse_scene(const uint8_t *data, size_t len, Scene &out, std::string &err) 
 
   size_t i = 0;
   // sections: MAPS needs LAYR first; the writer orders them, so one pass is enough
-  while (i + 4 <= raw) {
+  while (i < raw) {
+    if (i + 4 > raw) return fail(err, "truncated section header at end of body");
     uint8_t tag = body[i];
     size_t n = rd24(&body[i + 1]);
     i += 4;

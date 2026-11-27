@@ -1,6 +1,6 @@
 """Minimal LPS2 writer (static layers only) for the core tests.
 
-The real writer is tools/lib/scene.py (Task 2); this helper exists until then. Layout: docs/format.md.
+The real writer is tools/lib/scene.py; this helper stays only for malformed files (bad magic, sizes). Layout: docs/format.md.
 """
 import json
 import struct

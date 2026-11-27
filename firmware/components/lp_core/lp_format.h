@@ -20,6 +20,7 @@ enum : uint8_t {
 enum : uint16_t { NO_COND = 0xFFFF };
 
 static const size_t HEADER_SIZE = 20;
+static const uint32_t MAX_RAW_SIZE = 1u << 20;  // refuse bigger inflated bodies
 
 struct MapState {
   uint16_t cond;
