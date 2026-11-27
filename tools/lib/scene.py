@@ -15,15 +15,19 @@ from ledlib import srgb, led, mix  # re-exported colour helpers
 __all__ = ["Scene", "Layer", "ByValue", "ByVar", "Range", "Rect", "Mask", "Still", "Pass", "Hover", "Sprite", "Obj", "Group", "Plane", "Opaque", "Surface",
            "parse_when", "chars", "srgb", "led", "mix"]
 
-# --- lint thresholds (docs/drawing.md) and the cost table (a first guess, calibrated on the board in Task 13) ---
+# --- lint thresholds (docs/drawing.md) and the cost table (calibrated on the board, Task 13a) ---
 LINT_PART_ALIVE, LINT_OBJ_ALIVE = 64, 16
 LINT_WHITE_MIN, LINT_DARK_MAX = 250, 40
+# Fitted on three measured scenes of the 13x11 board (ESP32-S3, max of the Render time sensor, 2026-11-27):
+# village 8.7 ms, sakura (weather 5) 9.0 ms, field 7.3 ms; the fit is within 6 % of each (estimates 8.2 / 8.5 / 7.8 ms). A coarse model on purpose:
+# the board spends a fixed few ms per frame (step, output, gamma) and the rest scales with the features.
 COST_US = {
-    "pixel_layer": 0.04,      # per visible pixel per layer composed
-    "dynamic_layer": 12.0,    # per layer that has modifiers, objects, particles or clips (extra bookkeeping)
+    "frame": 3000.0,          # fixed per frame: step, clock, output, gamma
+    "pixel_layer": 0.2,       # per visible pixel per layer composed
+    "dynamic_layer": 60.0,    # per layer that has modifiers, objects, particles or clips (extra bookkeeping)
     "mod_pixel": 0.9,         # per pixel a modifier targets
-    "obj_pixel": 0.5,         # per sprite pixel of every possible instance (max_alive x w x h)
-    "particle": 3.0,          # per particle of every source (max_alive)
+    "obj_pixel": 0.3,         # per sprite pixel of every possible instance (max_alive x w x h)
+    "particle": 25.0,         # per particle of every source (max_alive)
     "xt_pass": 0.05,          # per visible pixel per crosstalk pass (two passes: near and reflected)
 }
 XT_PASSES = 2
@@ -33,6 +37,8 @@ TAG_VALS, TAG_COND, TAG_LAYR, TAG_MAPS, TAG_FX, TAG_MODS, TAG_OBJS, TAG_PART, TA
 MAX_CLIPS, MAX_CLIP_BYTES = 16, 1 << 20
 MAX_VARS, MAX_EVENTS, MAX_FADES, MAX_EVENT_MS = 32, 64, 64, 86400000
 MAX_WARMUP_MS = 600000
+MAX_WARMUP_STEP_MS = 2000
+DEFAULT_WARMUP_STEP_MS = 250
 MAX_PART_ALIVE, MAX_PLANES, MAX_PART_COLOURS, MAX_LYING = 64, 8, 8, 255
 B_STILL, B_PASS, B_HOVER = 1, 2, 3
 MOTIONS = {"smooth": 0, "snap": 1, "trail": 2}
@@ -372,6 +378,7 @@ class Scene:
         self.sprites, self.groups, self.objs, self.lines = [], [], [], []   # objects (OBJS)
         self._group_objs = []   # the Group handles made by group() (group= must name one of them)
         self.surfaces, self.psrcs, self.warmup_ms = [], [], 0   # PART surfaces and sources, SCEN warmup
+        self.warmup_step_ms = DEFAULT_WARMUP_STEP_MS
         self._next_z = 0
         self._vals, self._lits, self._lit_recs, self._conds = [], [], [], []
         self._fades = 0
@@ -642,12 +649,16 @@ class Scene:
         self.surfaces.append(struct.pack("<H", max_lying) + bytes(bits))
         return sf
 
-    def warmup(self, ms):
-        """Before the first frame the core steps the whole scene `ms` ms (in 40 ms steps) so lying particles,
-        passing objects and the like are already in place. The scene clock still starts at 0."""
+    def warmup(self, ms, step_ms=DEFAULT_WARMUP_STEP_MS):
+        """Before the first frame the core steps the whole scene `ms` ms, in steps of `step_ms` (default 250: a scene
+        loads in a fraction of a second on the board; 40 ms steps would take 6x longer) so lying particles, passing
+        objects and the like are already in place. The scene clock still starts at 0."""
         if not isinstance(ms, int) or not 0 <= ms <= MAX_WARMUP_MS:
             raise ValueError(f"warmup_ms: an integer 0..{MAX_WARMUP_MS}")
+        if not isinstance(step_ms, int) or not 1 <= step_ms <= MAX_WARMUP_STEP_MS:
+            raise ValueError(f"warmup step_ms: an integer 1..{MAX_WARMUP_STEP_MS}")
         self.warmup_ms = ms
+        self.warmup_step_ms = step_ms
 
     def particles(self, colours, planes, rate, velocity=20, drift=0, wobble=0, life=0, area="canvas", attach=None,
                   lie_ms=Range(5000, 10000), melt_ms=600, max_alive=32, relaunch=None,
@@ -955,7 +966,8 @@ class Scene:
         part = b"".join(self._record(1, sf) for sf in self.surfaces) + b"".join(self._record(2, ps) for ps in self.psrcs)
         evnt = b"".join(self._record(1, struct.pack("<i", r) + n.encode()) for n, r in self._vars) + \
             b"".join(self._record(2, e) for e in self._events)
-        scen = self._record(1, struct.pack("<I", self.warmup_ms)) if self.warmup_ms else b""
+        scen = (self._record(1, struct.pack("<I", self.warmup_ms)) + self._record(2, struct.pack("<H", self.warmup_step_ms))
+                if self.warmup_ms else b"")
         clip = b"".join(self._record(1, c) for c in self.clips)
         # values and conditions were registered while the scene was built; params may add more
         vals = b"".join(self._record(1, v.encode()) for v in self._vals)
@@ -1054,11 +1066,11 @@ class Scene:
         return found
 
     def cost(self, crosstalk=False):
-        """Estimated microseconds per frame on the board, from the per-feature table COST_US (a first guess, calibrated in
-        Task 13): visible pixels x layers composed, dynamic layers, modifier pixels, object instance pixels (max_alive
+        """Estimated microseconds per frame on the board, from the per-feature table COST_US (calibrated on the board in
+        Task 13a): a fixed frame cost, visible pixels x layers composed, dynamic layers, modifier pixels, object instance pixels (max_alive
         x sprite size), particles (max_alive of every source), crosstalk passes (when on)."""
         c, t = self.w * self.h, COST_US
-        us = c * len(self.layers) * t["pixel_layer"]
+        us = t["frame"] + c * len(self.layers) * t["pixel_layer"]
         dyn = {self.layers.index(l) for l in self.layers if l.mods} | {o[1] for o in self.objs} | self._dyn
         for ps in self.psrcs:
             us += ps[3] * t["particle"]

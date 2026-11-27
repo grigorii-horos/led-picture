@@ -10,6 +10,7 @@ namespace {
 
 const uint32_t ONE = 65536;
 const int KILL = 16;  // a particle this many cells outside the canvas is dropped
+const uint32_t LONG_STEP_MS = 64;  // a step longer than this (warmup) spreads the spawns over itself
 const uint32_t SEQ0 = 0xFFFFFFF0u;  // landing counter starts near the wrap: the signed-difference order is exercised at once
 
 // sine over one turn of 256 steps, q15: a parabola per half turn (error under 6 %, wobble does not need more)
@@ -116,11 +117,12 @@ int16_t pick_target(const Scene &s, const Plane &P, Rng &rng, int32_t x) {
   return 0;
 }
 
-void spawn(const Scene &s, const PSrc &S, SrcRT &R, const Values &v, int64_t px, int64_t py, bool at_parent) {
+// a new particle takes a free slot; null when the pool is full
+Part *spawn(const Scene &s, const PSrc &S, SrcRT &R, const Values &v, int64_t px, int64_t py, bool at_parent) {
   Part *slot = nullptr;
   for (Part &p : R.p)
     if (!p.alive) { slot = &p; break; }
-  if (!slot) return;
+  if (!slot) return nullptr;
   Part q;
   q.alive = true;
   uint32_t r = R.rng.range(0, S.share_total - 1);
@@ -149,6 +151,49 @@ void spawn(const Scene &s, const PSrc &S, SrcRT &R, const Values &v, int64_t px,
   R.pspawn[pl]++;
   R.spawned++;
   *slot = q;
+  return slot;
+}
+
+// One particle moves dt ms: age, life, drift, wobble, and a walk over the cells between its old and new position
+// (a long step must not jump over a surface), landing, leaving the canvas.
+void advance_part(const Scene &s, size_t si, PartRT &rt, const Values &v, Part &p, int32_t drift, int32_t wamp,
+                  uint32_t dt) {
+  const PSrc &S = s.psrcs[si];
+  SrcRT &R = rt.src[si];
+  const int cw = s.cw(), ch = s.ch();
+  const Plane &P = S.planes[p.plane];
+  int X0 = in_cell((int64_t) p.x + wobble(p, wamp), cw), Y0 = in_cell(p.y, ch);
+  p.age_ms += dt;
+  int64_t vx = (int64_t) drift * P.speed >> 8;
+  if (!p.life && !p.vy && !vx) {  // no life limit and no way to move: it would pin its slot for ever
+    p.idle += (int32_t) dt;
+    if (p.idle >= 2000) { kill(R, p); return; }
+  } else {
+    p.idle = 0;
+  }
+  if (p.grace > 0) p.grace -= (int32_t) dt;
+  if (p.life > 0 && (int64_t) p.age_ms >= p.life) { kill(R, p); return; }
+  int64_t ty = (int64_t) p.vy * dt + p.carry_y, tx = vx * dt + p.carry_x;
+  p.carry_y = (int32_t) (ty % 1000);
+  p.carry_x = (int32_t) (tx % 1000);
+  p.y += (int32_t) (ty / 1000);
+  p.x += (int32_t) (tx / 1000);
+  int X1 = in_cell((int64_t) p.x + wobble(p, wamp), cw), Y1 = in_cell(p.y, ch);
+  if (P.surface != NO_IDX && p.vy > 0 && p.grace <= 0) {
+    const Surface &def = s.surfs[P.surface];
+    SurfRT &sf = rt.surf[P.surface];
+    int n = std::max(std::abs(X1 - X0), std::abs(Y1 - Y0));
+    bool landed = false;
+    for (int i = 1; i <= n && !landed; i++) {
+      int cx = X0 + (X1 - X0) * i / n, cy = Y0 + (Y1 - Y0) * i / n;
+      if (!def.at(cx, cy, cw, ch) || (P.scatter && cy < p.tgt)) continue;
+      if (occupied(sf, cw, cx, cy)) { p.alive = false; R.absorbed++; }   // merges into the pile
+      else land(s, S, si, R, sf, def, p, cx, cy, v);
+      landed = true;
+    }
+    if (landed) return;
+  }
+  if (X1 < -KILL || X1 > cw + KILL || Y1 < -KILL || Y1 > ch + KILL) kill(R, p);
 }
 
 void step_src(const Scene &s, size_t si, PartRT &rt, const Values &v, uint32_t mask, const std::vector<ObjRT> &objs,
@@ -158,42 +203,8 @@ void step_src(const Scene &s, size_t si, PartRT &rt, const Values &v, uint32_t m
   const int cw = s.cw(), ch = s.ch();
   const int32_t drift = (int32_t) eval_param(S.drift, v), wamp = (int32_t) eval_param(S.wobble, v);
   R.wamp = wamp;
-  for (Part &p : R.p) {
-    if (!p.alive) continue;
-    const Plane &P = S.planes[p.plane];
-    int X0 = in_cell((int64_t) p.x + wobble(p, wamp), cw), Y0 = in_cell(p.y, ch);
-    p.age_ms += dt;
-    int64_t vx = (int64_t) drift * P.speed >> 8;
-    if (!p.life && !p.vy && !vx) {  // no life limit and no way to move: it would pin its slot for ever
-      p.idle += (int32_t) dt;
-      if (p.idle >= 2000) { kill(R, p); continue; }
-    } else {
-      p.idle = 0;
-    }
-    if (p.grace > 0) p.grace -= (int32_t) dt;
-    if (p.life > 0 && (int64_t) p.age_ms >= p.life) { kill(R, p); continue; }
-    int64_t ty = (int64_t) p.vy * dt + p.carry_y, tx = vx * dt + p.carry_x;
-    p.carry_y = (int32_t) (ty % 1000);
-    p.carry_x = (int32_t) (tx % 1000);
-    p.y += (int32_t) (ty / 1000);
-    p.x += (int32_t) (tx / 1000);
-    int X1 = in_cell((int64_t) p.x + wobble(p, wamp), cw), Y1 = in_cell(p.y, ch);
-    if (P.surface != NO_IDX && p.vy > 0 && p.grace <= 0) {
-      const Surface &def = s.surfs[P.surface];
-      SurfRT &sf = rt.surf[P.surface];
-      int n = std::max(std::abs(X1 - X0), std::abs(Y1 - Y0));
-      bool landed = false;
-      for (int i = 1; i <= n && !landed; i++) {
-        int cx = X0 + (X1 - X0) * i / n, cy = Y0 + (Y1 - Y0) * i / n;
-        if (!def.at(cx, cy, cw, ch) || (P.scatter && cy < p.tgt)) continue;
-        if (occupied(sf, cw, cx, cy)) { p.alive = false; R.absorbed++; }   // merges into the pile
-        else land(s, S, si, R, sf, def, p, cx, cy, v);
-        landed = true;
-      }
-      if (landed) continue;
-    }
-    if (X1 < -KILL || X1 > cw + KILL || Y1 < -KILL || Y1 > ch + KILL) kill(R, p);
-  }
+  for (Part &p : R.p)
+    if (p.alive) advance_part(s, si, rt, v, p, drift, wamp, dt);
   // relaunch: lying particles of this source take off again while the value is above the threshold,
   // each with a chance per step that grows with the excess: (value - threshold) / 4 per second
   int64_t val;
@@ -229,29 +240,46 @@ void step_src(const Scene &s, size_t si, PartRT &rt, const Values &v, uint32_t m
   int64_t rt_q8 = eval_param(S.rate, v);
   if (!on || rt_q8 <= 0) { R.acc = 0; }
   else {
+    const int64_t acc0 = R.acc;
     R.acc += rt_q8 * dt;
     const int64_t ONE_P = 256000;  // one particle = rate 1/s (q8) x 1000 ms
+    // a long step (warmup): the j-th particle was born (j + 1) * ONE_P - acc0 into the step, so it has flown
+    // the rest of it already; a normal step spawns at its end
+    auto born = [&](Part *q, int64_t j) {
+      if (!q || dt <= LONG_STEP_MS) return;
+      int64_t t = ((j + 1) * ONE_P - acc0) / rt_q8;
+      if (t < (int64_t) dt) advance_part(s, si, rt, v, *q, drift, wamp, (uint32_t) (dt - t));
+    };
+    int64_t j = 0;
+    // at most one pool's worth of spawns per step (a particle that lands or dies inside its lead frees its slot
+    // again): the work of a step is bounded by the pool, not by rate * dt
+    bool full = false;
     if (S.area == AREA_ATTACH) {
       const ObjRT &po = objs[S.follow];
       int cnt = 0;
       for (const ObjInst &in : po.inst) cnt += in.alive && in.mvis;
       if (!cnt) R.acc = 0;
-      while (R.acc >= ONE_P && cnt) {
+      while (R.acc >= ONE_P && cnt && !full) {
         R.acc -= ONE_P;
         int k = (int) R.rng.range(0, cnt - 1);
         for (const ObjInst &in : po.inst) {
           if (!(in.alive && in.mvis) || k--) continue;
           int64_t pw = (int64_t) s.sprites[in.spr].w * 256;
-          spawn(s, S, R, v, in.x + (in.mirror ? pw - S.dx - 256 : S.dx), in.y + S.dy, true);
+          Part *q = spawn(s, S, R, v, in.x + (in.mirror ? pw - S.dx - 256 : S.dx), in.y + S.dy, true);
+          if (q) born(q, j++); else full = true;
+          if (j >= (int64_t) R.p.size()) full = true;
           break;
         }
       }
     } else {
-      while (R.acc >= ONE_P) {
+      while (R.acc >= ONE_P && !full) {
         R.acc -= ONE_P;
-        spawn(s, S, R, v, 0, 0, false);
+        Part *q = spawn(s, S, R, v, 0, 0, false);
+        if (q) born(q, j++); else full = true;
+        if (j >= (int64_t) R.p.size()) full = true;
       }
     }
+    if (full) R.acc %= ONE_P;  // the skipped spawns are lost, as when each found the pool full in turn
     if (R.acc >= ONE_P) R.acc = ONE_P - 1;  // pool full: no burst later
   }
   R.peak = std::max<uint32_t>(R.peak, parts_alive(R));

@@ -611,6 +611,7 @@ inline bool play(const std::string &name) {
     return false;
   }
   player.load_scene(std::move(s));
+  player.set_warm_tick([] { esphome::App.feed_wdt(); });   // the warmup (first frame) may outlast the watchdog's patience
   loaded = true;
   {
     std::lock_guard<std::mutex> lk(flag_mx);
@@ -882,7 +883,7 @@ static bool xtalk_on = true;
 static float xt_near = .05f, xt_refl = .03f;
 
 // render time (core step + render + this glue), us: the max of the minute being measured, and
-// of the last whole minute (the "Render time" sensor)
+// of the last whole minute (the "Render time" sensor); steady frames only, the frame that loads a scene is not in it
 static uint32_t render_us_max = 0, render_us_minute = 0, render_us_t = 0;
 
 template<typename Strip> inline void render(esphome::light::AddressableLight &it, Strip *strip) {
@@ -903,8 +904,15 @@ template<typename Strip> inline void render(esphome::light::AddressableLight &it
   }
   last_render = now;
   player.set_crosstalk(xtalk_on, (int) lroundf(xt_near * 256.f), (int) lroundf(xt_refl * 256.f));
+  // the first frame of a scene (or after a reseed) also loads it: the core steps the warmup there. That is a
+  // load, not a frame: it is logged apart and kept out of the frame time below
+  const bool loading = !player.ready();
   player.step(dt);
   player.render(frame);
+  if (loading)
+    ESP_LOGD(TAG, "scene load ms: %u ('%s' warmup %u ms in %u ms steps)",
+             (unsigned) ((esp_timer_get_time() - t_start) / 1000), current.c_str(),
+             (unsigned) player.scene().warmup_ms, (unsigned) player.scene().warmup_step_ms);
   if (frame.w != W || frame.h != H || frame.px.size() < (size_t) N * 3) {
     for (int p = 0; p < it.size(); p++)
       it[p] = esphome::Color::BLACK;
@@ -963,7 +971,8 @@ template<typename Strip> inline void render(esphome::light::AddressableLight &it
   sw_last_lev = lhw;
   sw_have = true;
   const uint32_t us = (uint32_t) (esp_timer_get_time() - t_start);
-  render_us_max = std::max(render_us_max, us);
+  if (!loading)
+    render_us_max = std::max(render_us_max, us);
   if ((uint32_t) (now - render_us_t) >= 60000) {
     render_us_minute = render_us_max;
     ESP_LOGD(TAG, "render us: max %u over the last minute", (unsigned) render_us_max);

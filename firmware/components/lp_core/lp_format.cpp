@@ -565,6 +565,9 @@ bool parse_scen(const uint8_t *p, size_t n, Scene &s, std::string &err) {
     if (kind == 1) {  // warmup_ms
       if (len != 4) return fail(err, "SCEN warmup size mismatch");
       s.warmup_ms = std::min<uint32_t>(rd32(p + i), MAX_WARMUP_MS);
+    } else if (kind == 2) {  // warmup_step_ms
+      if (len != 2) return fail(err, "SCEN warmup step size mismatch");
+      s.warmup_step_ms = std::max<uint32_t>(1, std::min<uint32_t>(rd16(p + i), MAX_WARMUP_STEP_MS));
     } else {
       s.warnings++;
     }

@@ -168,7 +168,8 @@ sensor:
     update_interval: 60s
     lambda: return heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) / 1024.f;
   # one frame of the player (core step + render + brightness / switch glue): the max over the
-  # last whole minute; the log says the same at DEBUG ("render us")
+  # last whole minute, steady frames only (the frame that loads a scene and runs its warmup is not in it:
+  # the log has it apart at DEBUG, "scene load ms"); the log says the same at DEBUG ("render us")
   - platform: template
     name: "Render time"
     unit_of_measurement: us

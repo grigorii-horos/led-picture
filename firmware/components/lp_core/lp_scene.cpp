@@ -175,10 +175,11 @@ void Player::ensure() {
     events_init(scene_, seed_, evs_);
     clips_init(scene_, seed_, clips_);
     mods_ready_ = true;
-    // start already lived-in: step the whole scene warmup_ms in coarse steps (the clock stays at 0)
+    // start already lived-in: step the whole scene warmup_ms in warmup_step_ms steps (the clock stays at 0)
     for (uint32_t left = scene_.warmup_ms; left;) {
-      uint32_t d = std::min<uint32_t>(left, 40);
+      uint32_t d = std::min<uint32_t>(left, scene_.warmup_step_ms);
       step(d);
+      if (tick_) tick_();
       left -= d;
     }
     time_ms_ = 0;

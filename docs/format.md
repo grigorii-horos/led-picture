@@ -39,7 +39,7 @@ raw_size over 1 MiB, corrupt zlib body.
 | 6 | `MODS` | pixel modifiers |
 | 7 | `OBJS` | sprites, groups, objects, lines |
 | 8 | `PART` | surfaces, particle sources |
-| 9 | `SCEN` | scene parameters (warmup) |
+| 9 | `SCEN` | scene parameters (warmup, warmup step) |
 | 10 | `EVNT` | variables and events |
 | 11 | `CLIP` | frame clips (fallback) |
 
@@ -366,10 +366,18 @@ drawn per particle, when given: a negative one blows the lying particles up; els
 the drift of the moment, and cannot land again for 500 ms. No free flying slot: it stays. A name is a value or a variable (`scene.py`
 looks the name up in the declared variables first).
 
-**Warmup.** `scene.warmup(ms)` (0 .. 600000, longer is clamped): SCEN record kind 1, `u32 warmup_ms`. On the first
-step or render after load (and after `reseed`, once the values set at start are in) the core steps the whole
-scene `ms` ms in 40 ms steps (modifiers, objects, particles, fades), so lying particles are in place on the
-first frame; `time_ms()` still starts at 0. The wake-up costs `ms / 40` steps once.
+**Warmup.** `scene.warmup(ms, step_ms=250)` (`ms` 0 .. 600000, longer is clamped; `step_ms` 1 .. 2000): SCEN record kind 1,
+`u32 warmup_ms`, and kind 2, `u16 warmup_step_ms` (absent = 250). On the first step or render after load (and after
+`reseed`, once the values set at start are in) the core steps the whole scene `ms` ms in `step_ms` steps (modifiers,
+objects, particles, fades), so lying particles are in place on the first frame; `time_ms()` still starts at 0. The
+wake-up costs `ms / step_ms` steps once: 40 s is 160 steps at the default (it was 1000 steps at 40 ms, 4-6 s on the
+board; the target is under 0.5 s). Every mechanism has to be right with a long step: particles walk the cells between
+the old and the new position (no jumping over a surface), and a source spawns each particle at its own moment of the
+step (a step longer than 64 ms advances it by the rest of the step, so no rows of particles born together), at most one
+pool's worth per step; events walk through rise / hold / fall in one step; fades and rates are capped at their end;
+an object spawns, moves and leaves at most once per step (a Hover state changes once per step, so its dwell lasts up
+to one step longer; a crossing's pause too). `Player::ready()` is false until that first step; the firmware times it
+apart ("scene load ms", DEBUG) and keeps it out of the Render time sensor.
 
 **Pools and counters.** Flying: `max_alive` per source; lying: `max_lying + 8` per surface; nothing is allocated
 after load. Particles keep only relative ms counters (age bounded by life, timers counting down), no absolute clock,

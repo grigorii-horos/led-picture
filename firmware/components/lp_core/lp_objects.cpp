@@ -208,7 +208,8 @@ void step_obj(const Scene &s, const Obj &o, std::vector<ObjRT> &rt, size_t oi, c
       if (o.behav != B_PASS) continue;
       in.wait = (int32_t) std::max<int64_t>(0, (int64_t) in.wait - dt);  // clamped: a long block must not wrap
       bool moves = o.speed.kind == 2 ? o.speed.hi > 0 : eval_param(o.speed, v) > 0;  // speed 0: no spawn
-      if (cond && moves && group_ok(s, rt, v, o) && (in.wait <= 0 || group_forced(s, rt, v, o)))
+      // the cheap tests first: a pausing instance (nearly every dead one) must not count its groups every step
+      if (cond && moves && (in.wait <= 0 || group_forced(s, rt, v, o)) && group_ok(s, rt, v, o))
         spawn(s, o, r, in, v, mask);
       continue;
     }

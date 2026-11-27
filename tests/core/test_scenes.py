@@ -11,10 +11,11 @@ from .test_tooling import load_tool
 
 scenes = load_tool("scenes")
 NEW = [py for py in scenes.generators(scenes.DEFAULT_GEN) if scenes.is_new_style(py)]
-COST_LIMIT_US = {"sakura": 3100, "campfire": 550,     # us/frame; estimates 2026-11-27: 1545, 268
-                 "village": 3100, "field": 3400, "kite": 2600, "train": 3000,   # 1542, 1677, 1263, 1467
-                 "forest": 3000, "mountains": 2700, "pond": 2800, "rainbow": 600,   # 1516, 1321, 1360, 298
-                 "sea-sunset": 1100, "tropical": 800, "aquarium": 800, "balloon": 2000}   # 515, 369, 377, 963
+COST_LIMIT_US = {"sakura": 17000, "campfire": 9000,     # us/frame; estimates 2026-11-27 (calibrated on the board): 8458, 4495
+                 "village": 16500, "field": 15500, "kite": 14500, "train": 15500,   # 8184, 7757, 7279, 7838
+                 "forest": 15000, "mountains": 14500, "pond": 14500, "rainbow": 9600,   # 7467, 7220, 7246, 4793
+                 "sea-sunset": 8000, "tropical": 7400, "aquarium": 8300, "balloon": 8800}   # 3951, 3666, 4116, 4409
+HARD_LIMIT_US = 25000      # the whole frame budget on the board: no scene may be estimated near it
 
 
 @pytest.fixture(scope="module")
@@ -50,6 +51,7 @@ def test_builds_clean_and_cheap(py, built):
     assert r.path and r.path.stat().st_size > 20
     assert py.stem in COST_LIMIT_US, f"{py.stem}: give it a budget in COST_LIMIT_US (about 2x its estimate {r.cost:.0f} us)"
     assert r.cost < COST_LIMIT_US[py.stem], f"{r.name}: ~{r.cost:.0f} us/frame"
+    assert r.cost < HARD_LIMIT_US, f"{r.name}: ~{r.cost:.0f} us/frame, over the hard limit"
 
 
 @pytest.mark.parametrize("py", NEW, ids=lambda p: f"{p.parent.name}/{p.stem}")

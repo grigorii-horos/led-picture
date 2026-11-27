@@ -105,6 +105,8 @@ struct Line { uint8_t layer = 0; Anchor a, b; uint8_t rgba[4] = {0, 0, 0, 0}; };
 // --- particles (PART, docs/format.md) ---
 enum : int { MAX_PART_ALIVE = 64, MAX_PLANES = 8, MAX_PART_COLOURS = 8, MAX_LYING = 255, LYING_SLACK = 8 };
 static const uint32_t MAX_WARMUP_MS = 600000;  // longer warmups are clamped (10 min)
+static const uint32_t DEFAULT_WARMUP_STEP_MS = 250;  // warmup steps this coarse unless the scene says otherwise
+static const uint32_t MAX_WARMUP_STEP_MS = 2000;    // a step of the scene's own choice is clamped to 1..2000
 enum : uint8_t { AREA_CANVAS = 0, AREA_RECT = 1, AREA_ATTACH = 2 };
 
 // A surface: the canvas cells where particles of a plane may lie, and how many lie at once.
@@ -183,6 +185,7 @@ struct Scene {
   std::vector<Clip> clips;
   uint32_t max_clip_bytes = 0;  // the largest unpacked clip: the player's one clip buffer
   uint32_t warmup_ms = 0;  // SCEN: the core steps the scene this long before the first frame
+  uint32_t warmup_step_ms = DEFAULT_WARMUP_STEP_MS;  // SCEN kind 2: the size of those steps
   unsigned warnings = 0;  // skipped records of an unknown kind (OBJS)
   int cw() const { return w + 2 * margin; }
   int ch() const { return h + 2 * margin; }

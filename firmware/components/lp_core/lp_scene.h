@@ -42,6 +42,11 @@ class Player {
   // Per-pixel modifier streams are drawn from the seed at the first frame after load or reseed.
   void reseed(uint32_t s) { seed_ = s; mods_ready_ = false; }
 
+  // false until the first step or render after load / reseed, which runs the warmup (a slow call: the firmware
+  // keeps it out of its frame time; the tick, when set, is called after each warmup step, e.g. to feed a watchdog)
+  bool ready() const { return mods_ready_; }
+  void set_warm_tick(void (*tick)()) { tick_ = tick; }
+
   uint32_t time_ms() const { return time_ms_; }
   uint32_t cache_rebuilds() const { return rebuilds_; }
   unsigned warnings() const { return scene_.warnings; }
@@ -100,6 +105,7 @@ class Player {
   std::vector<char> lobj_;  // per layer: it holds objects or lines (dynamic)
   std::vector<uint64_t> rowA_, rowS_, rowT_;  // one row of a layer: alpha, colour sums, sway scratch
   bool mods_ready_ = false, has_dyn_ = false;
+  void (*tick_)() = nullptr;
   std::vector<uint16_t> canvas_;  // composed stack, (W+2m)x(H+2m)x3
   ClipSet clips_;
   XtalkScratch xt_;
