@@ -231,6 +231,12 @@ function loadSceneBytes(name, bytes) {
   api.xt($("xt").checked ? 1 : 0, 13, 8);
   setSize(api.w(), api.h());
   try { keysInfo = JSON.parse(api.keys()); } catch (e) { keysInfo = []; }
+  // the standard vocabulary (tools/flags.py, ha/blueprints): a scene names only the options its conditions test
+  // (spring is "!season=summer|autumn|winter"), the panel offers all of them
+  keysInfo.forEach(k => {
+    const std = STD_VALUES[k.key];
+    if (std) k.vals = std.concat(k.vals.filter(v => !std.includes(v)));
+  });
   // values the user already set survive a reload (hot reload); keys the new scene lacks are dropped
   const names = new Set(keysInfo.map(k => k.key));
   [...VALS.keys()].forEach(k => { if (!names.has(k)) VALS.delete(k); });
@@ -241,6 +247,11 @@ function loadSceneBytes(name, bytes) {
   if (first) log(`loaded ${name} (${W} x ${H})`);
   return true;
 }
+const STD_VALUES = {
+  time: ["morning", "day", "evening", "night"], season: ["spring", "summer", "autumn", "winter"],
+  moon: ["new", "first", "full", "last"], weather: ["0", "1", "2", "3", "4", "5"],
+  away: ["true", "false"], vacuum: ["true", "false"], heating: ["true", "false"],
+};
 function buildValues() {
   const box = $("vals");
   box.innerHTML = "";
