@@ -69,30 +69,34 @@ class Scene:
     def __init__(self, w, h, seed=0, margin=2):
         if not (1 <= w <= 255 and 1 <= h <= 255):
             raise ValueError("w and h must be 1..255")
+        if not 0 <= seed <= 0xFFFFFFFF:
+            raise ValueError(f"seed {seed} does not fit u32 (0..4294967295)")
+        if not 0 <= margin <= 255:
+            raise ValueError(f"margin {margin} out of range 0..255")
         self.w, self.h, self.seed, self.margin = w, h, seed, margin
         self.cw, self.ch = w + 2 * margin, h + 2 * margin
         self.layers = []
         self._next_z = 0
 
-    def layer(self, name, z=None, when=None, front=False):
-        """New layer. z=None: above the layers added so far; front=True: above all, whatever is added later too."""
+    def layer(self, name, z=None, when=None):
+        """New layer. Layers are ordered by z only; z=None: above the layers added so far (0, 1, 2...)."""
         if when is not None:
             raise NotImplementedError("conditions arrive later (Task 3)")
-        if front:
-            z = 10000
-        elif z is None:
+        if len(self.layers) >= 256:
+            raise ValueError("more than 256 layers (the layer index is u8)")
+        if z is None:
             z = self._next_z
             self._next_z += 1
-        l = Layer(self, name, z)
-        self.layers.append(l)
-        return l
+        layer = Layer(self, name, z)
+        self.layers.append(layer)
+        return layer
 
     def write(self, path):
         """Write the file, return its bytes."""
         layr = maps = b""
-        for i, l in enumerate(self.layers):
-            layr += self._record(1, struct.pack("<hH", l.z, NO_COND))
-            for cond, fade, rgba in l.states:
+        for i, layer in enumerate(self.layers):
+            layr += self._record(1, struct.pack("<hH", layer.z, NO_COND))
+            for cond, fade, rgba in layer.states:
                 maps += self._record(1, struct.pack("<BHH", i, cond, fade) + rgba)
         body = self._section(TAG_LAYR, layr) + self._section(TAG_MAPS, maps)
         if len(body) > MAX_RAW:

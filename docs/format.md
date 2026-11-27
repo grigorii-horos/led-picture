@@ -47,7 +47,7 @@ record is at most 65535 bytes. A map record is 5 + 4*(w+2m)*(h+2m) bytes, so the
 ### LAYR kind 1: layer (one per layer; order = layer index)
 
 `i16 z, u16 cond` (`cond` 0xFFFF = always). Layers compose bottom to top by z, ties by layer index.
-`scene.py`: `layer()` without z takes 0, 1, 2... in creation order; `front=True` gives z 10000.
+`scene.py`: `layer()` without z takes 0, 1, 2... in creation order. Layers are ordered by z only. At most 256 layers (the MAPS layer index is u8).
 
 ### MAPS kind 1: map state (one per state of a layer)
 

@@ -85,16 +85,11 @@ def test_chars_ragged():
         chars(["ab", "a"], {"a": (0, 0, 0, 255), "b": (0, 0, 0, 255)})
 
 
-def test_z_order_and_front(tmp_path, lpsim):
+def test_z_order(tmp_path, lpsim):
     sc = Scene(1, 1)
-    sc.layer("a").state([(255, 0, 0, 255)])
-    sc.layer("front", front=True).state([(0, 255, 0, 255)])
-    sc.layer("c").state([(0, 0, 255, 255)])      # added later, but front stays on top
-    assert render(lpsim, tmp_path, sc.write(tmp_path / "a.lps")) == [0, 255 * 256, 0]
-    sc2 = Scene(1, 1)
-    sc2.layer("a", z=9).state([(255, 0, 0, 255)])
-    sc2.layer("b", z=1).state([(0, 255, 0, 255)])
-    assert render(lpsim, tmp_path, sc2.write(tmp_path / "b.lps")) == [255 * 256, 0, 0]
+    sc.layer("a", z=9).state([(255, 0, 0, 255)])
+    sc.layer("b", z=1).state([(0, 255, 0, 255)])
+    assert render(lpsim, tmp_path, sc.write(tmp_path / "b.lps")) == [255 * 256, 0, 0]
 
 
 def test_record_too_long():
@@ -127,3 +122,15 @@ def test_trailing_partial_section_header(tmp_path, lpsim):
     f.write_bytes(head + zlib.compress(body))
     r = lpsim(f, check=False)
     assert r.returncode == 2 and "section header" in r.stderr
+
+
+def test_range_checks():
+    with pytest.raises(ValueError, match="seed"):
+        Scene(1, 1, seed=1 << 32)
+    with pytest.raises(ValueError, match="margin"):
+        Scene(1, 1, margin=256)
+    sc = Scene(1, 1)
+    for i in range(256):
+        sc.layer(str(i))
+    with pytest.raises(ValueError, match="256 layers"):
+        sc.layer("x")
