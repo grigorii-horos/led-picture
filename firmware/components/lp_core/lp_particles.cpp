@@ -194,7 +194,7 @@ void step_src(const Scene &s, size_t si, PartRT &rt, const Values &v, uint32_t m
   // relaunch: lying particles of this source take off again while the value is above the threshold,
   // each with a chance per step that grows with the excess: (value - threshold) / 4 per second
   int64_t val;
-  if (S.relaunch_vi != NO_IDX && v.get_q8(S.relaunch_vi, val) && val > S.relaunch_thr) {
+  if (S.relaunch_vi != NO_IDX && v.get_ref_q8(S.relaunch_vi, val) && val > S.relaunch_thr) {
     int64_t p16 = std::min<int64_t>(65535, (val - S.relaunch_thr) * dt * 64 / 1000);
     for (SurfRT &sf : rt.surf)
       for (Lying &l : sf.pool) {

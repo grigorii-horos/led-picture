@@ -33,6 +33,14 @@ bool Player::load(const uint8_t *data, size_t len, std::string &err) {
   seed_ = scene_.seed;
   time_ms_ = 0;
   vals_.init(scene_.vals);
+  vals_.init_vars(scene_.vars);
+  {
+    int nf = 0;
+    for_each_param(scene_, [&](const Param &p) { nf += p.slot >= 0; });
+    std::vector<const Param *> fp(nf, nullptr);
+    for_each_param(scene_, [&](const Param &p) { if (p.slot >= 0) fp[p.slot] = &p; });
+    vals_.init_fades(fp);
+  }
   mask_ = 0;
   vals_dirty_ = true;
   inited_ = false;
@@ -94,6 +102,7 @@ bool Player::load(const uint8_t *data, size_t len, std::string &err) {
   rowT_.assign((size_t) scene_.cw() * 4, 0);
   mods_alloc(scene_, mrt_);
   objs_alloc(scene_, objs_);
+  events_alloc(scene_, evs_);
   parts_alloc(scene_, parts_);
   mods_ready_ = false;
   canvas_.assign((size_t) scene_.cw() * scene_.ch() * 3, 0);
@@ -142,6 +151,7 @@ void Player::ensure() {
     mods_init(scene_, seed_, vals_, mrt_);
     objs_init(scene_, seed_, vals_, mask_, objs_);
     parts_init(scene_, seed_, parts_);
+    events_init(scene_, seed_, evs_);
     mods_ready_ = true;
     // start already lived-in: step the whole scene warmup_ms in coarse steps (the clock stays at 0)
     for (uint32_t left = scene_.warmup_ms; left;) {
@@ -159,6 +169,9 @@ void Player::ensure() {
 void Player::step(uint32_t dt_ms) {
   ensure();
   time_ms_ += dt_ms;
+  // variables and fading params change the dy / brightness params: the static runs are rebuilt
+  if (events_step(scene_, vals_, mask_, evs_, dt_ms)) dirty_ = true;
+  if (vals_.advance(dt_ms)) dirty_ = true;
   mods_eval(scene_, vals_, mrt_);
   mods_step(scene_, mrt_, dt_ms);
   objs_step(scene_, vals_, mask_, objs_, dt_ms);

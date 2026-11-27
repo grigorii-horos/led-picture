@@ -139,6 +139,8 @@ int main(int argc, char **argv) {
     if (trace) {
       printf("{\"t\":%u,\"rebuilds\":%u,\"level\":%d,\"ignored\":%u,\"warnings\":%u,\"objs\":[", t, p.cache_rebuilds(), fr.level_shift_q8, p.ignored_sets(), p.warnings());
       for (size_t i = 0; i < p.object_count(); i++) printf(i ? ",%u" : "%u", p.object_alive(i));
+      printf("],\"vars\":[");
+      for (int i = 0; i < p.var_count(); i++) printf(i ? ",%d" : "%d", p.var_q8(i));
       printf("],\"px\":[");
       for (size_t i = 0; i < fr.px.size(); i++) printf(i ? ",%u" : "%u", fr.px[i]);
       printf("]}\n");

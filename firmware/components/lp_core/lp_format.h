@@ -17,7 +17,7 @@ void set_inflate(InflateFn fn);
 
 enum : uint8_t {
   TAG_VALS = 1, TAG_COND = 2, TAG_LAYR = 3, TAG_MAPS = 4, TAG_FX = 5, TAG_MODS = 6, TAG_OBJS = 7, TAG_PART = 8,
-  TAG_SCEN = 9,
+  TAG_SCEN = 9, TAG_EVNT = 10,
 };
 
 enum : uint16_t { NO_COND = 0xFFFF };
@@ -135,6 +135,17 @@ struct PSrc {
   uint32_t share_total = 0;
 };
 
+// --- events (EVNT, docs/format.md): raise a variable to a value and let it fall back ---
+enum : int { MAX_EVENTS = 64 };
+static const uint32_t MAX_EVENT_MS = 86400000;  // every duration in an event record is at most a day
+struct Event {
+  uint16_t cond = NO_COND;
+  uint8_t var = 0;
+  int32_t to = 0;  // q8
+  uint32_t every_lo = 0, every_hi = 0, rise_ms = 0, hold_lo = 0, hold_hi = 0, fall_ms = 0;
+  uint32_t chance = 65536;  // per scheduled firing, 65536 = 1.0
+};
+
 struct Scene {
   int w = 0, h = 0, margin = 2;
   uint32_t seed = 0;
@@ -151,11 +162,27 @@ struct Scene {
   std::vector<Line> lines;
   std::vector<Surface> surfs;
   std::vector<PSrc> psrcs;
+  std::vector<Var> vars;          // EVNT variables, index = id
+  std::vector<Event> events;
   uint32_t warmup_ms = 0;  // SCEN: the core steps the scene this long before the first frame
   unsigned warnings = 0;  // skipped records of an unknown kind (OBJS)
   int cw() const { return w + 2 * margin; }
   int ch() const { return h + 2 * margin; }
 };
+
+// Visit every param of the scene (S may be const): the one list used for checks and fade slots.
+template <class S, class F>
+void for_each_param(S &s, F f) {
+  for (auto &l : s.layers) f(l.dy);
+  for (auto &b : s.brights) f(b);
+  for (auto &m : s.mods)
+    for (auto &p : m.p) f(p);
+  for (auto &g : s.groups) f(g.max);
+  for (auto &o : s.objs)
+    for (auto *p : {&o.speed, &o.pause, &o.dwell, &o.leave, &o.away}) f(*p);
+  for (auto &o : s.psrcs)
+    for (auto *p : {&o.rate, &o.velocity, &o.drift, &o.wobble, &o.life, &o.lie_ms}) f(*p);
+}
 
 // Parse a whole file. On failure returns false and fills `err`.
 bool parse_scene(const uint8_t *data, size_t len, Scene &out, std::string &err);

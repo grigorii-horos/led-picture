@@ -105,8 +105,9 @@ bool cond_ok(const std::vector<Cond> &conds, uint16_t id, uint32_t mask) {
 
 // ByValue: numeric keys interpolate linearly and clamp at the ends (a missing or non-numeric value
 // takes the first point); string keys match exactly, no match (or no value) = 0.
-int32_t eval_param(const Param &p, const Values &v) {
+int32_t eval_raw(const Param &p, const Values &v) {
   if (p.kind == 0) return p.c;
+  if (p.kind == 3) return (int32_t) (p.offset + ((int64_t) v.var(p.vi) * p.scale >> 8));
   if (p.kind == 2) return (int32_t) (((int64_t) p.lo + p.hi) / 2);
   if (p.pts.empty()) return 0;
   if (p.str) {
@@ -129,6 +130,65 @@ int32_t eval_param(const Param &p, const Values &v) {
     }
   }
   return p.pts.back().res;
+}
+
+int32_t eval_param(const Param &p, const Values &v) {
+  if (p.kind == 1 && p.slot >= 0) return v.fade_value(p);
+  return eval_raw(p, v);
+}
+
+void Values::init_vars(const std::vector<Var> &vars) {
+  var_.clear();
+  for (auto &x : vars) var_.push_back(x.rest);
+}
+
+bool Values::set_var(int i, int32_t q8) {
+  if (i < 0 || i >= (int) var_.size() || var_[i] == q8) return false;
+  var_[i] = q8;
+  return true;
+}
+
+bool Values::get_ref_q8(uint8_t ref, int64_t &out) const {
+  if (ref < 0x80) return get_q8(ref, out);
+  if (ref == 0xFF || ref - 0x80 >= (int) var_.size()) return false;
+  out = var_[ref - 0x80];
+  return true;
+}
+
+void Values::init_fades(const std::vector<const Param *> &params) {
+  fparams_ = params;
+  fade_.assign(params.size(), Fade());
+}
+
+int32_t Values::fade_value(const Param &p) const {
+  if (p.slot < 0 || p.slot >= (int) fade_.size()) return eval_raw(p, *this);
+  Fade &f = fade_[p.slot];
+  if (!f.init) {
+    f.cur = f.goal = f.from = eval_raw(p, *this);
+    f.init = true;
+  }
+  return f.cur;
+}
+
+// A change of the target restarts a linear move from where the result is now; it takes fade_ms.
+bool Values::advance(uint32_t dt) {
+  bool changed = false;
+  for (size_t i = 0; i < fparams_.size(); i++) {
+    const Param &p = *fparams_[i];
+    Fade &f = fade_[i];
+    int32_t tgt = eval_raw(p, *this);
+    if (!f.init) {
+      f.cur = f.goal = f.from = tgt;
+      f.init = true;
+      continue;
+    }
+    if (tgt != f.goal) { f.from = f.cur; f.goal = tgt; f.el = 0; }
+    if (f.cur == f.goal) continue;
+    f.el = f.el + dt > 0x7FFFFFFF ? 0x7FFFFFFF : f.el + dt;
+    int32_t nv = f.el >= p.fade_ms ? f.goal : (int32_t) (f.from + (int64_t) (f.goal - f.from) * f.el / p.fade_ms);
+    if (nv != f.cur) { f.cur = nv; changed = true; }
+  }
+  return changed;
 }
 
 static uint32_t rd32(const uint8_t *p) { return p[0] | (p[1] << 8) | (p[2] << 16) | ((uint32_t) p[3] << 24); }
@@ -154,12 +214,27 @@ bool parse_param(const uint8_t *p, size_t n, size_t &used, Param &out, std::stri
     out = std::move(r);
     return true;
   }
-  if (r.kind != 1) { err = "param: unknown kind"; return false; }
-  if (n < 4) { err = "param: by-value too short"; return false; }
-  r.vi = p[1];
-  r.str = p[2] != 0;
-  size_t cnt = p[3];
-  i = 4;
+  if (r.kind == 3) {
+    if (n < 10) { err = "param: by-variable too short"; return false; }
+    r.vi = p[1];
+    r.scale = (int32_t) rd32(p + 2);
+    r.offset = (int32_t) rd32(p + 6);
+    used = 10;
+    out = std::move(r);
+    return true;
+  }
+  size_t b = 1;  // kind 1: value, mode, n at p[b..]; kind 4 = kind 1 with a u16 fade_ms first
+  if (r.kind == 4) {
+    if (n < 3) { err = "param: by-value too short"; return false; }
+    r.fade_ms = (uint16_t) (p[1] | (p[2] << 8));
+    r.kind = 1;
+    b = 3;
+  } else if (r.kind != 1) { err = "param: unknown kind"; return false; }
+  if (n < b + 3) { err = "param: by-value too short"; return false; }
+  r.vi = p[b];
+  r.str = p[b + 1] != 0;
+  size_t cnt = p[b + 2];
+  i = b + 3;
   for (size_t k = 0; k < cnt; k++) {
     Param::Pt pt;
     if (r.str) {

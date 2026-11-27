@@ -40,8 +40,9 @@ raw_size over 1 MiB, corrupt zlib body.
 | 7 | `OBJS` | sprites, groups, objects, lines |
 | 8 | `PART` | surfaces, particle sources |
 | 9 | `SCEN` | scene parameters (warmup) |
+| 10 | `EVNT` | variables and events |
 
-`scene.py` writes the non-empty ones in the order VALS, COND, LAYR, MAPS, FX, MODS, OBJS, PART, SCEN (each needs the earlier
+`scene.py` writes the non-empty ones in the order VALS, COND, LAYR, MAPS, FX, MODS, OBJS, PART, SCEN, EVNT (each needs the earlier
 ones: a reader may rely on this order).
 
 ## Values and conditions
@@ -82,9 +83,9 @@ comparison false. Numbers are parsed locale-free as plain decimals `[-+]digits[.
 literals are true and no `clr` literal is true; the condition holds if any alternative does (`n` = 0:
 always). `cond` fields elsewhere are such an id, `0xFFFF` = always. `scene.py` shares identical ones.
 
-### Param (layer `dy`, brightness, modifier parameters; Task 7 generalises)
+### Param (layer `dy`, brightness, modifier, group, object and particle parameters)
 
-A number, `ByValue` or `Range`, 8.8 fixed (value x 256) as `i32`:
+A number, `ByValue`, `ByVar` or `Range`, 8.8 fixed (value x 256) as `i32`:
 
 - `u8 0, i32 const`
 - `u8 2, i32 lo_q8, i32 hi_q8` (`lo <= hi`): `Range(lo, hi)`, a random value drawn at load, once per pixel (once per
@@ -94,7 +95,20 @@ A number, `ByValue` or `Range`, 8.8 fixed (value x 256) as `i32`:
   ascending, linear between them, held at the ends, a missing / non-numeric value takes the first
   point; mode 1 strings: `n x (u8 len, bytes, i32 result_q8)`, exact match, no match (or no value) = 0.
 
-`scene.py`: a plain number, `Range(200, 600)`, or `ByValue('sun', {0: 10, 1000: 40})`, `ByValue('time', {'day': 1, 'night': -1})`.
+- `u8 4, u16 fade_ms, u8 value, u8 mode, u8 n, points`: the same as kind 1 with a fade. The result follows the
+  target of kind 1 but, when the target changes (a value changed), moves from where it is **linearly to the new
+  target over `fade_ms`** (a new change in between restarts the move from the current result). The first
+  evaluation takes the target at once (no fade at start). `scene.py` writes kind 1 when `fade_ms` is 0.
+  At most 64 faded params per scene (the core keeps one slot each, sized at load).
+- `u8 3, u8 var, i32 scale_q8, i32 offset_q8`: `ByVar(var, scale, offset)`: `offset + variable * scale` (q8 maths,
+  `var` indexes the EVNT variables).
+
+All sites (layer `dy`, brightness, modifiers, groups, objects, particle sources) take every kind through the one
+evaluator `eval_param`; the cache of static runs is rebuilt while a variable or a fade moves.
+
+`scene.py`: a plain number, `Range(200, 600)`, `ByValue('sun', {0: 10, 1000: 40})`, `ByValue('time', {'day': 1, 'night': -1})`,
+`ByValue('weather', {0: 0, 1: 1, 4: 2}, fade_ms=2000)` (numeric keys interpolate between points and are clamped at the ends,
+string keys select), `ByVar('wind', scale=10)`.
 
 ## Records
 
@@ -275,7 +289,7 @@ time and relaunch draw comes from it. One mechanism serves snow, rain, petals, l
   and sources together; its pool has 8 more slots for the ones melting.
 - **source (2)**: `u8 area (0 canvas, 1 rect, 2 attach), u8 blend (0 normal, 1 light), u8 motion (0 smooth, 1 snap),
   u8 max_alive (1..64), u8 follow (object, attach only), u16 cond, i32 dx, i32 dy,
-  u16 rx, ry, rw, rh (rect, canvas cells), u16 melt_ms, u8 relaunch value (0xFF none), i32 relaunch threshold,
+  u16 rx, ry, rw, rh (rect, canvas cells), u16 melt_ms, u8 relaunch source (0xFF none, 0..0x7F a value, 0x80 + n variable n), i32 relaunch threshold,
   u8 ncolours (1..8), ncolours x rgba, params rate, velocity, drift, wobble, life, lie_ms, u8 nplanes (1..8),
   nplanes x (u8 layer, u16 share, u8 surface (0xFF none), u8 land (0 first, 1 scatter), i32 size, i32 speed, i32 bright)` (multipliers q8).
   `scene.particles(colours, planes, rate, velocity=20, drift=0, wobble=0, life=0, area='canvas', attach=None,
@@ -315,11 +329,11 @@ once. A cell's occupancy is a bitset over the canvas per surface, kept up to dat
 A plane without a surface: its particles leave the canvas. A particle with no `life` limit that cannot move (zero
 velocity and drift) is dropped after 2 s, so it does not pin a pool slot for ever.
 
-**Relaunch.** `relaunch=(value, threshold)`: while the value (a scene value, numeric, q8) is above the
+**Relaunch.** `relaunch=(name, threshold)`: while the value (a scene value or a variable, numeric, q8) is above the
 threshold every lying particle of the source takes off again with a chance of `(value - threshold) / 4` per second
 (per step: `excess * dt * 64 / 1000` in 1/65536), none at or below it; it flies on with a fresh velocity from the source and
-the drift of the moment, and cannot land again for 500 ms. No free flying slot: it stays. Task 7 lets the name also
-be a scene variable (the lookup is the same).
+the drift of the moment, and cannot land again for 500 ms. No free flying slot: it stays. A name is a value or a variable (`scene.py`
+looks the name up in the declared variables first).
 
 **Warmup.** `scene.warmup(ms)` (0 .. 600000, longer is clamped): SCEN record kind 1, `u32 warmup_ms`. On the first
 step or render after load (and after `reseed`, once the values set at start are in) the core steps the whole
@@ -332,6 +346,28 @@ so a scene that runs for days does not drift; the landing counter is compared by
 `parts()` (lpsim `--pstats`: per source `alive`, `lying`, `spawned`, `landed`, `died`, `relaunched`, `peak`, spawn column
 histogram `hx`, per-plane spawns `ps`, flying `fl` and lying `ly` particles; `--step MS` sets the simulation step
 apart from the output interval `--every`).
+
+## EVNT: variables and events
+
+Section tag 10. Internal scene variables (not set from outside) that events raise and lower; params read them with
+`ByVar`. Not a language: an event is "every N..M s while the condition holds: variable X to V over rise, hold D, back
+over fall".
+
+- **variable (1)**: `i32 rest_q8, name` (index = order among kind 1 records, at most 32). `scene.var(name, rest=0)`.
+  **A variable must not have the name of a value** used in the scene (conditions, `ByValue`, set from outside):
+  `scene.py` raises either way round; a relaunch name is looked up as a variable first.
+- **event (2)** (35 bytes, at most 64): `u16 cond, u8 var, i32 to_q8, u32 every_lo_ms, u32 every_hi_ms, u32 rise_ms,
+  u32 hold_lo_ms, u32 hold_hi_ms, u32 fall_ms, u32 chance` (`chance` 0..65536, 65536 = 1; each duration at most a day).
+  `scene.event(every, var, to, rise_ms, hold, fall_ms, when=None, chance=1.0)`: `every` in **seconds**, `hold` in
+  **ms** (a number or `Range`, drawn from the event's stream), `to` not below the variable's rest.
+
+Semantics (`lp_events.cpp`): the schedule draws `every` and counts down only while `cond` holds (also while a firing runs);
+at zero a firing starts with probability `chance` (from the event's own stream, `stream(seed, event index, 0xE7E70000)`)
+and the next interval is drawn either way. The firing rises linearly rest -> `to` over `rise_ms`, holds a drawn
+`hold`, falls back over `fall_ms`. An event never overlaps itself: a firing due while the last one is still going
+waits until it has finished falling. Several events may drive one variable: its value is the **maximum** of its rest and
+all contributions. The variables are written every step before the fades and the other records are evaluated; `Player::var_q8(i)`,
+lpsim trace `"vars"` (q8, in declaration order).
 
 ## Composition
 

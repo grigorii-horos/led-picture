@@ -460,6 +460,42 @@ bool parse_part(const uint8_t *p, size_t n, Scene &s, std::string &err) {
   return true;
 }
 
+bool parse_evnt(const uint8_t *p, size_t n, Scene &s, std::string &err) {
+  size_t i = 0;
+  while (i + 3 <= n) {
+    uint8_t kind = p[i];
+    size_t len = rd16(p + i + 1);
+    i += 3;
+    if (i + len > n) return fail(err, "EVNT record overruns section");
+    if (kind == 1) {  // variable: i32 rest, name
+      if (len < 5) return fail(err, "EVNT variable too short");
+      if (s.vars.size() >= (size_t) MAX_VARS) return fail(err, "more than 32 variables");
+      Var v;
+      v.rest = (int32_t) rd32(p + i);
+      v.name.assign((const char *) p + i + 4, len - 4);
+      s.vars.push_back(std::move(v));
+    } else if (kind == 2) {  // event: u16 cond, u8 var, i32 to, u32 every lo/hi, rise, hold lo/hi, fall, chance
+      if (len != 35) return fail(err, "EVNT event size mismatch");
+      if (s.events.size() >= (size_t) MAX_EVENTS) return fail(err, "more than 64 events");
+      Event e;
+      e.cond = (uint16_t) rd16(p + i);
+      e.var = p[i + 2];
+      e.to = (int32_t) rd32(p + i + 3);
+      uint32_t *f[7] = {&e.every_lo, &e.every_hi, &e.rise_ms, &e.hold_lo, &e.hold_hi, &e.fall_ms, &e.chance};
+      for (int k = 0; k < 7; k++) *f[k] = rd32(p + i + 7 + 4 * k);
+      for (int k = 0; k < 6; k++)
+        if (*f[k] > MAX_EVENT_MS) return fail(err, "event duration over a day");
+      if (e.every_lo > e.every_hi || e.hold_lo > e.hold_hi) return fail(err, "event range lo above hi");
+      if (e.chance > 65536) e.chance = 65536;
+      s.events.push_back(e);
+    } else {
+      s.warnings++;
+    }
+    i += len;
+  }
+  return true;
+}
+
 bool parse_scen(const uint8_t *p, size_t n, Scene &s, std::string &err) {
   size_t i = 0;
   while (i + 3 <= n) {
@@ -478,7 +514,7 @@ bool parse_scen(const uint8_t *p, size_t n, Scene &s, std::string &err) {
   return true;
 }
 
-bool check_refs(const Scene &s, std::string &err) {
+bool check_refs(Scene &s, std::string &err) {
   auto bad = [&](uint16_t c) { return c != NO_COND && c >= s.conds.size(); };
   auto badp = [&](const Param &p) { return p.kind == 1 && p.vi >= s.vals.size(); };
   for (auto &l : s.layers) {
@@ -526,7 +562,8 @@ bool check_refs(const Scene &s, std::string &err) {
     if (o.area == AREA_ATTACH && o.follow >= s.objs.size()) return fail(err, "particle source attaches to an unknown object");
     if (o.area == AREA_RECT && (!o.rw || !o.rh || o.rx + o.rw > s.cw() || o.ry + o.rh > s.ch()))
       return fail(err, "particle source: rect outside the canvas");
-    if (o.relaunch_vi != NO_IDX && o.relaunch_vi >= s.vals.size()) return fail(err, "particle source relaunch names an unknown value");
+    if (o.relaunch_vi != NO_IDX && (o.relaunch_vi < 0x80 ? o.relaunch_vi >= s.vals.size() : o.relaunch_vi - 0x80u >= s.vars.size()))
+      return fail(err, "particle source relaunch names an unknown value");
     for (const Param *p : {&o.rate, &o.velocity, &o.drift, &o.wobble, &o.life, &o.lie_ms})
       if (badp(*p)) return fail(err, "particle source param names an unknown value");
     for (const Plane &pl : o.planes) {
@@ -534,6 +571,19 @@ bool check_refs(const Scene &s, std::string &err) {
       if (pl.surface != NO_IDX && pl.surface >= s.surfs.size()) return fail(err, "particle plane names an unknown surface");
     }
   }
+  for (auto &e : s.events) {
+    if (e.var >= s.vars.size()) return fail(err, "event names an unknown variable");
+    if (bad(e.cond)) return fail(err, "event names an unknown condition");
+  }
+  // variable params must name a declared variable; fading ByValue params get a slot in traversal order
+  bool ok = true;
+  int slots = 0;
+  for_each_param(s, [&](Param &p) {
+    if (p.kind == 3 && p.vi >= s.vars.size()) ok = false;
+    p.slot = -1;
+    if (p.kind == 1 && p.fade_ms > 0) p.slot = (int16_t) (slots < MAX_FADES ? slots++ : (ok = false, -1));
+  });
+  if (!ok) return fail(err, "param names an unknown variable (or more than 64 fading params)");
   return true;
 }
 
@@ -589,6 +639,8 @@ bool parse_scene(const uint8_t *data, size_t len, Scene &out, std::string &err) 
       if (!parse_objs(&body[i], n, s, err)) return false;
     } else if (tag == TAG_PART) {
       if (!parse_part(&body[i], n, s, err)) return false;
+    } else if (tag == TAG_EVNT) {
+      if (!parse_evnt(&body[i], n, s, err)) return false;
     } else if (tag == TAG_SCEN) {
       if (!parse_scen(&body[i], n, s, err)) return false;
     } else if (tag == TAG_LAYR) {

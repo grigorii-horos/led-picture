@@ -7,6 +7,7 @@
 #include <string>
 #include <vector>
 
+#include "lp_events.h"
 #include "lp_format.h"
 #include "lp_mods.h"
 #include "lp_objects.h"
@@ -43,6 +44,8 @@ class Player {
   unsigned object_alive(size_t i) const { return objs_alive(objs_[i]); }
   const PartRT &parts() const { return parts_; }
   const Scene &scene() const { return scene_; }
+  int var_count() const { return vals_.var_count(); }
+  int32_t var_q8(int i) const { return vals_.var(i); }
   unsigned ignored_sets() const { return vals_.ignored(); }
   void set_cache_enabled(bool on) { cache_on_ = on; }
 
@@ -78,6 +81,7 @@ class Player {
   std::vector<std::vector<uint16_t>> lmods_;  // per layer: its non-glow modifiers
   std::vector<ModRT> mrt_;
   std::vector<ObjRT> objs_;
+  std::vector<EvRT> evs_;
   PartRT parts_;
   std::vector<char> lobj_;  // per layer: it holds objects or lines (dynamic)
   std::vector<uint64_t> rowA_, rowS_, rowT_;  // one row of a layer: alpha, colour sums, sway scratch

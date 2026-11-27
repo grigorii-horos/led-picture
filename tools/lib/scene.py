@@ -12,11 +12,12 @@ from pathlib import Path
 
 from ledlib import srgb, led, mix  # re-exported colour helpers
 
-__all__ = ["Scene", "Layer", "ByValue", "Range", "Rect", "Mask", "Still", "Pass", "Hover", "Sprite", "Obj", "Group", "Plane", "Opaque", "Surface",
+__all__ = ["Scene", "Layer", "ByValue", "ByVar", "Range", "Rect", "Mask", "Still", "Pass", "Hover", "Sprite", "Obj", "Group", "Plane", "Opaque", "Surface",
            "parse_when", "chars", "srgb", "led", "mix"]
 
 NO_COND = 0xFFFF
-TAG_VALS, TAG_COND, TAG_LAYR, TAG_MAPS, TAG_FX, TAG_MODS, TAG_OBJS, TAG_PART, TAG_SCEN = 1, 2, 3, 4, 5, 6, 7, 8, 9
+TAG_VALS, TAG_COND, TAG_LAYR, TAG_MAPS, TAG_FX, TAG_MODS, TAG_OBJS, TAG_PART, TAG_SCEN, TAG_EVNT = 1, 2, 3, 4, 5, 6, 7, 8, 9, 10
+MAX_VARS, MAX_EVENTS, MAX_FADES, MAX_EVENT_MS = 32, 64, 64, 86400000
 MAX_WARMUP_MS = 600000
 MAX_PART_ALIVE, MAX_PLANES, MAX_PART_COLOURS, MAX_LYING = 64, 8, 8, 255
 B_STILL, B_PASS, B_HOVER = 1, 2, 3
@@ -57,9 +58,10 @@ def parse_when(expr):
 class ByValue:
     """A parameter that follows a value: ByValue('sun', {0: 10, 1000: 40}) is linear between numeric
     keys (held at the ends); ByValue('time', {'day': 1, 'night': -1}) matches strings exactly (no
-    match = 0). A missing numeric value takes the first point."""
+    match = 0). A missing numeric value takes the first point. fade_ms: when the value changes the
+    result moves linearly to its new target over that long instead of jumping (0 = jump)."""
 
-    def __init__(self, key, points):
+    def __init__(self, key, points, fade_ms=0):
         if not points:
             raise ValueError("ByValue needs at least one point")
         if not re.fullmatch(r"[A-Za-z_][\w-]*", key) or len(key) >= LIT_LEN:
@@ -69,8 +71,23 @@ class ByValue:
             raise ValueError("ByValue keys must be all numbers or all strings")
         if len(points) > 255:
             raise ValueError("ByValue has more than 255 points")
+        if not isinstance(fade_ms, int) or isinstance(fade_ms, bool) or not 0 <= fade_ms <= 0xFFFF:
+            raise ValueError("ByValue fade_ms: an integer 0..65535")
+        self.fade_ms = fade_ms
         self.key, self.str = key, all(strs)
         self.points = sorted(points.items()) if not self.str else list(points.items())
+
+
+class ByVar:
+    """A parameter that follows a scene variable (see Scene.var / Scene.event): offset + variable * scale."""
+
+    def __init__(self, var, scale=1, offset=0):
+        if not isinstance(var, str) or not re.fullmatch(r"[A-Za-z_][\w-]*", var) or len(var) >= LIT_LEN:
+            raise ValueError(f"ByVar variable {var!r} is not a variable name")
+        for what, v in (("scale", scale), ("offset", offset)):
+            if not isinstance(v, (int, float)) or isinstance(v, bool):
+                raise ValueError(f"ByVar {what}: a number")
+        self.var, self.scale, self.offset = var, scale, offset
 
 
 class Range:
@@ -337,6 +354,8 @@ class Scene:
         self.surfaces, self.psrcs, self.warmup_ms = [], [], 0   # PART surfaces and sources, SCEN warmup
         self._next_z = 0
         self._vals, self._lits, self._lit_recs, self._conds = [], [], [], []
+        self._fades = 0
+        self._vars, self._events = [], []   # EVNT: (name, rest q8), event records
 
     def layer(self, name, z=None, when=None, fade_ms=1000, dy=0):
         """New layer. Layers are ordered by z only; z=None: above the layers added so far (0, 1, 2...).
@@ -604,7 +623,7 @@ class Scene:
         object's live instances (the offset is mirrored with a mirrored parent), none while it has none, and the
         ones already flying finish their life. A particle of a plane with a surface lands on the first free
         surface cell it reaches while moving down (a cell that is already taken absorbs it: it never passes through
-        a surface); it lies lie_ms (Range, drawn per particle), then melts on its own over melt_ms. relaunch=(value, threshold): while the value is above the
+        a surface); it lies lie_ms (Range, drawn per particle), then melts on its own over melt_ms. relaunch=(value or variable name, threshold): while the value is above the
         threshold each lying particle of this source takes off again with a chance per second of (value -
         threshold) / 4, with a fresh velocity and the drift of the moment. max_alive: flying particles of this
         source at once (1..64). blend: normal or light. motion: smooth (bilinear) or snap (whole cells). when:
@@ -646,7 +665,8 @@ class Scene:
             if not (isinstance(relaunch, tuple) and len(relaunch) == 2 and isinstance(relaunch[0], str)
                     and isinstance(relaunch[1], (int, float))):
                 raise ValueError("relaunch=(value name, threshold)")
-            rvi, rthr = self._val(relaunch[0]), _q8(relaunch[1])
+            vn = [n for n, _ in self._vars]
+            rvi, rthr = (0x80 + vn.index(relaunch[0]) if relaunch[0] in vn else self._val(relaunch[0])), _q8(relaunch[1])
         total = sum(pl.share for pl in planes)
         recs = b""
         for pl in planes:
@@ -664,7 +684,49 @@ class Scene:
 
     # --- values and conditions -------------------------------------------------------------------
 
+    def var(self, name, rest=0):
+        """Declare a scene variable with a resting value. Events raise and lower it (event()); params read it
+        with ByVar. Its name must not be a value name used by the scene (conditions, ByValue, relaunch)."""
+        if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z_][\w-]*", name) or len(name) >= LIT_LEN:
+            raise ValueError(f"variable name {name!r}")
+        if not isinstance(rest, (int, float)) or isinstance(rest, bool):
+            raise ValueError("variable rest: a number")
+        if name in self._vals:
+            raise ValueError(f"variable {name!r} has the name of a value used in the scene")
+        if any(n == name for n, _ in self._vars):
+            raise ValueError(f"variable {name!r} declared twice")
+        if len(self._vars) >= MAX_VARS:
+            raise ValueError(f"more than {MAX_VARS} variables")
+        self._vars.append((name, _q8(rest)))
+
+    def event(self, every, var, to, rise_ms, hold, fall_ms, when=None, chance=1.0):
+        """Every `every` seconds (Range or number, drawn anew each time) while `when` holds: raise variable
+        `var` to `to` over rise_ms, hold it for `hold` ms (Range or number), then lower it back over fall_ms.
+        An event never overlaps itself: a firing that is due while the last is still falling waits for it. Several
+        events may drive one variable: its value is the highest of its rest and all their contributions (so `to`
+        is at least the rest). chance (0..1): each scheduled firing happens with this probability."""
+        names = [n for n, _ in self._vars]
+        if var not in names:
+            raise ValueError(f"event: variable {var!r} is not declared (Scene.var)")
+        if len(self._events) >= MAX_EVENTS:
+            raise ValueError(f"more than {MAX_EVENTS} events")
+        if not isinstance(to, (int, float)) or isinstance(to, bool) or _q8(to) < self._vars[names.index(var)][1]:
+            raise ValueError("event: `to` is a number not below the variable's rest")
+        ev = Range(every, every) if isinstance(every, (int, float)) and not isinstance(every, bool) else every
+        hd = Range(hold, hold) if isinstance(hold, (int, float)) and not isinstance(hold, bool) else hold
+        if not isinstance(ev, Range) or not isinstance(hd, Range) or ev.lo < 0 or hd.lo < 0:
+            raise ValueError("event: every and hold are non-negative numbers or Range")
+        if not isinstance(chance, (int, float)) or isinstance(chance, bool) or not 0 <= chance <= 1:
+            raise ValueError("event: chance 0..1")
+        ms = [round(ev.lo * 1000), round(ev.hi * 1000), int(rise_ms), round(hd.lo), round(hd.hi), int(fall_ms)]
+        if any(not 0 <= x <= MAX_EVENT_MS for x in ms):
+            raise ValueError("event: durations 0..86400000 ms")
+        cond = self._cond(when)
+        self._events.append(struct.pack("<HBi6II", cond, names.index(var), _q8(to), *ms, round(chance * 65536)))
+
     def _val(self, name):
+        if any(n == name for n, _ in self._vars):
+            raise ValueError(f"{name!r} is a variable, not a value (a name is one or the other)")
         if name not in self._vals:
             if len(self._vals) >= MAX_VALS:
                 raise ValueError(f"more than {MAX_VALS} distinct values")
@@ -698,11 +760,14 @@ class Scene:
     def _check_param(self, p, allow_range=False):
         if isinstance(p, ByValue):
             self._val(p.key)
+        elif isinstance(p, ByVar):
+            if all(n != p.var for n, _ in self._vars):
+                raise ValueError(f"ByVar: variable {p.var!r} is not declared (Scene.var)")
         elif isinstance(p, Range):
             if not allow_range:
                 raise ValueError("a Range is only for modifier parameters (it is drawn per pixel)")
         elif not isinstance(p, (int, float)) or isinstance(p, bool):
-            raise ValueError(f"param must be a number or ByValue, got {p!r}")
+            raise ValueError(f"param must be a number, ByValue or ByVar, got {p!r}")
 
     def _target(self, t):
         """Modifier target (visible coordinates) -> bytes: u8 0 list (u16 n, n x (u16 x, u16 y)),
@@ -749,8 +814,15 @@ class Scene:
     def _param(self, p):
         if isinstance(p, Range):
             return b"\x02" + struct.pack("<ii", _q8(p.lo), _q8(p.hi))
+        if isinstance(p, ByVar):
+            return bytes([3, [n for n, _ in self._vars].index(p.var)]) + struct.pack("<ii", _q8(p.scale), _q8(p.offset))
         if isinstance(p, ByValue):
-            out = bytes([1, self._val(p.key), 1 if p.str else 0, len(p.points)])
+            if p.fade_ms:
+                self._fades += 1
+                if self._fades > MAX_FADES:
+                    raise ValueError(f"more than {MAX_FADES} ByValue params with fade_ms")
+            out = (bytes([4]) + struct.pack("<H", p.fade_ms) if p.fade_ms else b"\x01") + \
+                bytes([self._val(p.key), 1 if p.str else 0, len(p.points)])
             for k, v in p.points:
                 out += (bytes([len(k.encode())]) + k.encode() if p.str else struct.pack("<i", _q8(k))) \
                     + struct.pack("<i", _q8(v))
@@ -760,6 +832,7 @@ class Scene:
     def write(self, path):
         """Write the file, return its bytes."""
         layr = maps = fx = b""
+        self._fades = 0
         for i, layer in enumerate(self.layers):
             layr += self._record(1, struct.pack("<hHH", layer.z, layer.cond, layer.fade_ms) + self._param(layer.dy))
             for cond, fade, rgba in layer.states:
@@ -774,13 +847,15 @@ class Scene:
         objs += b"".join(self._record(2, self._param(mx)) for _, mx in self.groups)
         objs += b"".join(self._record(3, o) for o in self.objs) + b"".join(self._record(4, l) for l in self.lines)
         part = b"".join(self._record(1, sf) for sf in self.surfaces) + b"".join(self._record(2, ps) for ps in self.psrcs)
+        evnt = b"".join(self._record(1, struct.pack("<i", r) + n.encode()) for n, r in self._vars) + \
+            b"".join(self._record(2, e) for e in self._events)
         scen = self._record(1, struct.pack("<I", self.warmup_ms)) if self.warmup_ms else b""
         # values and conditions were registered while the scene was built; params may add more
         vals = b"".join(self._record(1, v.encode()) for v in self._vals)
         cond = b"".join(self._record(1, r) for r in self._lit_recs) + b"".join(self._record(2, c) for c in self._conds)
         body = b"".join(self._section(t, d) for t, d in
                         ((TAG_VALS, vals), (TAG_COND, cond), (TAG_LAYR, layr), (TAG_MAPS, maps), (TAG_FX, fx), (TAG_MODS, mods), (TAG_OBJS, objs),
-                         (TAG_PART, part), (TAG_SCEN, scen)) if d)
+                         (TAG_PART, part), (TAG_SCEN, scen), (TAG_EVNT, evnt)) if d)
         if len(body) > MAX_RAW:
             raise ValueError(f"scene body {len(body)} bytes exceeds the 1 MiB limit")
         head = b"LPS2" + struct.pack("<HBBIIB3x", 2, self.w, self.h, self.seed, len(body), self.margin)
