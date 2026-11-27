@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "lp_clips.h"
@@ -31,6 +32,10 @@ class Player {
   bool load(const uint8_t *data, size_t len, std::string &err);
   // load a scene parsed with parse_scene (the firmware parses first to check what it needs in memory)
   void load_scene(Scene &&s);
+  // What load_scene and the first render will allocate for a parsed scene (the parsed Scene itself is already
+  // allocated): `total` bytes in all, `block` the largest single buffer. Computed without allocating them.
+  struct Needed { size_t total = 0, block = 0; };
+  static Needed needed(const Scene &s);
   // Keys the scene does not name (VALS) are ignored and counted (ignored_sets()); no allocation.
   void set_value(const char *k, const char *v);
   void set_value(const std::string &k, const std::string &v) { set_value(k.c_str(), v.c_str()); }
@@ -78,6 +83,16 @@ class Player {
   // a layer with modifiers and a glow are drawn every frame.
   struct Run { size_t first, last; std::vector<uint32_t> K; std::vector<uint16_t> B; };  // items [first, last)
   struct Seg { uint8_t kind; uint16_t idx; };  // kind 0 run (runs_[idx]), 1 dynamic layer, 2 glow (mod idx)
+
+  // the stack order and its segments (no pixel buffers): shared by load_scene and needed(), sized exactly
+  struct Stack {
+    std::vector<Item> items;
+    std::vector<std::vector<uint16_t>> lmods;
+    std::vector<char> lobj;
+    std::vector<Seg> plan;
+    std::vector<std::pair<size_t, size_t>> runs;  // items [first, last) of each static run
+  };
+  static void plan_stack(const Scene &s, Stack &st);
 
   void ensure();
   void rebuild_runs();

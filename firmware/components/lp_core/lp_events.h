@@ -19,6 +19,7 @@ struct EvRT {
 };
 
 void events_alloc(const Scene &s, std::vector<EvRT> &rt);
+size_t events_bytes(const Scene &s);  // exactly what events_alloc allocates
 void events_init(const Scene &s, uint32_t seed, std::vector<EvRT> &rt);
 // Advance every event and write the variables (max of the rest and all contributions).
 // Returns true when a variable changed.

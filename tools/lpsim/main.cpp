@@ -5,10 +5,41 @@
 #include <zlib.h>
 
 #include <algorithm>
+#include <new>
 #include <string>
 #include <vector>
 
 #include "lp_scene.h"
+
+// Live heap bytes (every operator new / delete), for --needed: what a load really allocates.
+static size_t g_live = 0;
+static void *count_new(size_t n) {
+  char *b = (char *) malloc(n + 16);
+  if (!b) return nullptr;
+  *(size_t *) b = n;
+  g_live += n;
+  return b + 16;
+}
+static void count_delete(void *p) {
+  if (!p) return;
+  char *b = (char *) p - 16;
+  g_live -= *(size_t *) b;
+  free(b);
+}
+void *operator new(size_t n) {
+  void *p = count_new(n);
+  if (!p) throw std::bad_alloc();
+  return p;
+}
+void *operator new[](size_t n) { return operator new(n); }
+void *operator new(size_t n, const std::nothrow_t &) noexcept { return count_new(n); }
+void *operator new[](size_t n, const std::nothrow_t &) noexcept { return count_new(n); }
+void operator delete(void *p) noexcept { count_delete(p); }
+void operator delete[](void *p) noexcept { count_delete(p); }
+void operator delete(void *p, size_t) noexcept { count_delete(p); }
+void operator delete[](void *p, size_t) noexcept { count_delete(p); }
+void operator delete(void *p, const std::nothrow_t &) noexcept { count_delete(p); }
+void operator delete[](void *p, const std::nothrow_t &) noexcept { count_delete(p); }
 
 static bool host_inflate(const uint8_t *src, size_t n, uint8_t *dst, size_t dst_len) {
   uLongf out = dst_len;
@@ -20,6 +51,7 @@ static void usage(FILE *f) {
           "Usage: lpsim scene.lps [--seed N] [--set k=v ...] [--set-at MS:k=v ...] [--ms T]\n"
           "             [--every MS] [--step MS] [--out DIR] [--trace] [--pstats] [--no-cache]\n"
           "             [--crosstalk on|off|on,NEAR,REFL]   (shares as fractions, default 0.05,0.03)\n"
+          "       lpsim scene.lps --needed [--no-load]   (bytes the load needs; measured unless --no-load)\n"
           "       lpsim --rng SEED INDEX PURPOSE N\n");
 }
 
@@ -73,7 +105,7 @@ int main(int argc, char **argv) {
     return 0;
   }
   const char *path = nullptr, *outdir = nullptr;
-  bool have_seed = false, trace = false, cache = true, pstats = false, xt_on = false;
+  bool have_seed = false, trace = false, cache = true, pstats = false, xt_on = false, want_needed = false, no_load = false;
   int xt_near = 13, xt_refl = 8;
   uint32_t seed = 0, total = 0, every = 40, step = 0;
   std::vector<std::pair<std::string, std::string>> sets;
@@ -93,6 +125,8 @@ int main(int argc, char **argv) {
     else if (a == "--pstats") pstats = true;
     else if (a == "--step") step = std::max(1ul, strtoul(need(), 0, 0));
     else if (a == "--no-cache") cache = false;
+    else if (a == "--needed") want_needed = true;
+    else if (a == "--no-load") no_load = true;
     else if (a == "--crosstalk") {
       std::string v = need();
       xt_on = v.compare(0, 2, "on") == 0;
@@ -134,8 +168,27 @@ int main(int argc, char **argv) {
   fclose(f);
 
   lp::set_inflate(host_inflate);
-  lp::Player p;
   std::string err;
+  if (want_needed) {
+    lp::Scene sc;
+    if (!lp::parse_scene(data.data(), data.size(), sc, err)) {
+      fprintf(stderr, "lpsim: %s: %s\n", path, err.c_str());
+      return 2;
+    }
+    const lp::Player::Needed n = lp::Player::needed(sc);
+    printf("{\"needed\":%zu,\"block\":%zu", n.total, n.block);
+    if (!no_load) {
+      const size_t before = g_live;
+      lp::Player q;
+      q.load_scene(std::move(sc));
+      lp::Frame fr;
+      q.render(fr);
+      printf(",\"measured\":%zu", g_live - before);
+    }
+    printf("}\n");
+    return 0;
+  }
+  lp::Player p;
   if (!p.load(data.data(), data.size(), err)) {
     fprintf(stderr, "lpsim: %s: %s\n", path, err.c_str());
     return 2;

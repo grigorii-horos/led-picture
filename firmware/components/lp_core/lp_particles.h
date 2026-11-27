@@ -64,6 +64,7 @@ struct PartRT {
 };
 
 void parts_alloc(const Scene &s, PartRT &rt);  // sizes every pool (the only allocation)
+size_t parts_bytes(const Scene &s);              // exactly what parts_alloc allocates
 void parts_init(const Scene &s, uint32_t seed, PartRT &rt);
 void parts_step(const Scene &s, const Values &v, uint32_t mask, const std::vector<ObjRT> &objs, PartRT &rt,
                 uint32_t dt_ms);

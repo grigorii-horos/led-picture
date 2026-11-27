@@ -31,6 +31,7 @@ struct ClipSet {
 };
 
 void clips_alloc(const Scene &s, ClipSet &c);  // the only allocation
+size_t clips_bytes(const Scene &s);              // exactly what clips_alloc allocates
 void clips_init(const Scene &s, uint32_t seed, ClipSet &c);
 void clips_step(const Scene &s, uint32_t mask, ClipSet &c, uint32_t dt_ms);
 // Lay the playing frame of every clip of `layer` over the canvas (8.8 RGB, cw x ch), scaled by the layer fade.

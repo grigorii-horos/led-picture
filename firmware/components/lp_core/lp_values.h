@@ -70,6 +70,8 @@ class Values {
   // a source reference: 0..0x7F a value (numeric), 0x80..0xFE a variable
   bool get_ref_q8(uint8_t ref, int64_t &out) const;
   void init_fades(const std::vector<const Param *> &params);  // index = Param::slot
+  // the bytes init, init_vars and init_fades allocate for these names / counts
+  static size_t bytes(const std::vector<std::string> &names, size_t nvars, size_t nfades);
   bool advance(uint32_t dt_ms);  // move the fades toward their targets; true when any result changed
   // which variables were set to a new value / which fade slots moved: bit masks, so a consumer can tell
   // whether a change touches what it cached (the variable mask is cleared by the consumer)

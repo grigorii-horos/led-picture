@@ -96,10 +96,11 @@ def test_z_order(tmp_path, lpsim):
 
 
 def test_record_too_long():
-    sc = Scene(130, 130)
-    sc.layer("l").state([(0, 0, 0, 0)] * (130 * 130))
+    # a canvas whose map record would not fit is refused up front (the canvas cap), any other record at write
+    with pytest.raises(ValueError, match="16382"):
+        Scene(130, 130)
     with pytest.raises(ValueError, match="65535"):
-        sc.write("/dev/null")
+        Scene._record(1, bytes(65536))
 
 
 def test_reexports():
@@ -131,9 +132,9 @@ def test_range_checks():
     with pytest.raises(ValueError, match="seed"):
         Scene(1, 1, seed=1 << 32)
     with pytest.raises(ValueError, match="margin"):
-        Scene(1, 1, margin=256)
+        Scene(1, 1, margin=9)
     sc = Scene(1, 1)
-    for i in range(256):
+    for i in range(64):
         sc.layer(str(i))
-    with pytest.raises(ValueError, match="256 layers"):
+    with pytest.raises(ValueError, match="64 layers"):
         sc.layer("x")

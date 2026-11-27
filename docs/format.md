@@ -15,14 +15,42 @@ Reference for what exists now. Writer: `tools/lib/scene.py`. Reader: `firmware/c
 | 7 | 1 | h (1..255) |
 | 8 | 4 | seed |
 | 12 | 4 | raw_size: bytes of the inflated body. Max 1 MiB (1048576): a larger value is refused with an error |
-| 16 | 1 | margin m (default 2): the core composes on (w+2m) x (h+2m), the frame is the middle w x h |
+| 16 | 1 | margin m (default 2, at most 8): the core composes on (w+2m) x (h+2m), the frame is the middle w x h |
 | 17 | 3 | reserved, 0 |
 
 Body = zlib stream (RFC 1950) of sections, starting at offset 20. The core inflates through a
 pluggable function (host: zlib, firmware: ROM tinfl).
 
 Errors (lpsim exit 2): bad magic, file shorter than the header, version other than 2, zero w/h,
-raw_size over 1 MiB, corrupt zlib body.
+raw_size over 1 MiB, corrupt zlib body, margin over 8, a canvas (w+2m) x (h+2m) over 16382 pixels.
+
+### Limits
+
+A file over one of these is refused with an error (lpsim exit 2) before the player allocates anything for
+it; `scene.py` refuses to write it (`scene.LIMITS`). They bound what a file, even a hostile one, can make the
+player allocate or loop over.
+
+| what | at most |
+|---|---|
+| margin | 8 |
+| canvas (w+2m) x (h+2m) | 16382 pixels (what one MAPS record holds) |
+| layers (LAYR) | 64 |
+| map states per layer | 8 |
+| tints / brightness records (FX) | 64 / 16 |
+| modifiers (MODS) | 64; each target at most the canvas, **65536 targeted pixels over all modifiers** |
+| sprites / groups / objects / lines (OBJS) | 128 / 32 / 128 / 64 |
+| particle sources / surfaces (PART) | 32 / 16 |
+| values / literals / variables / events / clips | 64 / 32 / 32 / 64 / 16 |
+
+Line anchors are clamped, not refused: a fixed anchor to the canvas plus 16 pixels around it, an object
+offset to the canvas size plus 16 either way (`scene.py` refuses anchors past that); when drawn, both ends
+are clamped to a canvas-sized band around the canvas (an object may be far out on its path).
+
+**Memory.** `Player::needed(scene)` gives, for a parsed scene and without allocating it, the exact bytes the
+load and the first render allocate (value table, layer state, the static-run buffers, row scratch, modifier
+state, object / particle / surface pools, event and clip state, the clip buffer, crosstalk scratch, the
+canvas and the frame) and the largest single block. The firmware compares it with the free PSRAM before
+loading (`not enough memory: ...`); `lpsim scene.lps --needed` prints it (and the measured figure).
 
 ## Sections
 
@@ -132,7 +160,7 @@ record is at most 65535 bytes. A map record is 5 + 4*(w+2m)*(h+2m) bytes, so the
 in the reader: default 1000 and 0). While `cond` is false the layer is faded out; it fades in/out over
 `fade_ms` (0 = at once). `dy` = vertical pixel offset (the layer moves down by `dy`; fractional values
 resample linearly between two rows, so a numeric value moves it continuously). Layers compose bottom to top by z, ties by layer index.
-`scene.py`: `layer()` without z takes 0, 1, 2... in creation order. Layers are ordered by z only. At most 256 layers (the MAPS layer index is u8).
+`scene.py`: `layer()` without z takes 0, 1, 2... in creation order. Layers are ordered by z only. At most 64 layers.
 
 ### MAPS kind 1: map state (one per state of a layer)
 
@@ -244,7 +272,7 @@ coordinates (fractions allowed). An object's position is its sprite's **top-left
   groups: `u8 group` is the first; absent = only the first; it needs a first group and differs from it).
   `group=` takes a group or a tuple of two.
 - **line (4)**: `u8 layer, anchor a, anchor b, rgba`; anchor = `u8 kind (0 fixed, 1 object), u8 object,
-  i32 x, i32 y` (fixed point, or offset from the object).
+  i32 x, i32 y` (fixed point, or offset from the object; clamped, see Limits).
 
 **Drawing.** Objects belong to a layer and are drawn at its z, after the layer's own mix and modifiers,
 **lines first, then the objects in record order**, scaled by the layer fade; a layer holding objects or

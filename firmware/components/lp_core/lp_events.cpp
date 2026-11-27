@@ -23,6 +23,7 @@ uint32_t progress(const Event &e, const EvRT &r) {
 }  // namespace
 
 void events_alloc(const Scene &s, std::vector<EvRT> &rt) { rt.assign(s.events.size(), EvRT()); }
+size_t events_bytes(const Scene &s) { return s.events.size() * sizeof(EvRT); }
 
 void events_init(const Scene &s, uint32_t seed, std::vector<EvRT> &rt) {
   for (size_t i = 0; i < s.events.size() && i < rt.size(); i++) {

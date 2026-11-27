@@ -31,6 +31,8 @@ void clips_alloc(const Scene &s, ClipSet &c) {
   c.used = 0;
 }
 
+size_t clips_bytes(const Scene &s) { return s.clips.size() * sizeof(ClipRT) + s.max_clip_bytes; }
+
 void clips_init(const Scene &s, uint32_t seed, ClipSet &c) {
   c.owner = -1;
   c.used = 0;

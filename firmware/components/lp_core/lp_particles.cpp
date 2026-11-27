@@ -314,6 +314,15 @@ void parts_alloc(const Scene &s, PartRT &rt) {
   }
 }
 
+size_t parts_bytes(const Scene &s) {
+  size_t b = s.psrcs.size() * sizeof(SrcRT) + s.surfs.size() * sizeof(SurfRT);
+  for (const PSrc &ps : s.psrcs)
+    b += ps.max_alive * sizeof(Part) + (size_t) s.cw() * sizeof(uint32_t) + ps.planes.size() * sizeof(uint32_t);
+  for (const Surface &sf : s.surfs)
+    b += (size_t) (sf.max_lying + LYING_SLACK) * sizeof(Lying) + ((size_t) s.cw() * s.ch() + 7) / 8;
+  return b;
+}
+
 void parts_init(const Scene &s, uint32_t seed, PartRT &rt) {
   for (size_t i = 0; i < s.psrcs.size(); i++) {
     SrcRT &r = rt.src[i];

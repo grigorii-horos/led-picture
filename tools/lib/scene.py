@@ -43,7 +43,12 @@ MAX_PART_ALIVE, MAX_PLANES, MAX_PART_COLOURS, MAX_LYING = 64, 8, 8, 255
 B_STILL, B_PASS, B_HOVER = 1, 2, 3
 MOTIONS = {"smooth": 0, "snap": 1, "trail": 2}
 BLENDS = {"normal": 0, "light": 1, "shade": 2}
-MAX_OBJS, MAX_SPRITES, MAX_ALIVE = 255, 255, 32
+MAX_ALIVE = 32
+# Caps the core enforces (docs/format.md "Limits"); the writer refuses a scene over one.
+MAX_MARGIN, MAX_CANVAS_PX, MAX_MOD_PIXELS, LINE_SLACK = 8, 16382, 65536, 16
+LIMITS = {"layers": 64, "tints": 64, "brights": 16, "mods": 64, "sprites": 128, "groups": 32, "objs": 128,
+          "lines": 64, "psrcs": 32, "surfaces": 16}
+MAX_OBJS, MAX_SPRITES = LIMITS["objs"], LIMITS["sprites"]
 MOD_FLICKER, MOD_BLINK, MOD_WAVE, MOD_SWAY, MOD_GLOW = 1, 2, 3, 4, 5
 DIRECTIONS = {"right": 0, "left": 1, "down": 2, "up": 3}
 MAX_GLOW_RADIUS, MAX_FLICKER_COLOURS = 4, 8
@@ -295,7 +300,13 @@ class Layer:
 
     def _mod(self, kind, target, *parts):
         s = self.scene
-        self.mods.append((kind, bytes([s.layers.index(self)]) + s._target(target) + b"".join(parts)))
+        if sum(len(l.mods) for l in s.layers) >= LIMITS["mods"]:
+            raise ValueError(f"more than {LIMITS['mods']} modifiers")
+        t = s._target(target)
+        s._mod_px += Scene._target_pixels(t)
+        if s._mod_px > MAX_MOD_PIXELS:
+            raise ValueError(f"more than {MAX_MOD_PIXELS} modifier pixels in all")
+        self.mods.append((kind, bytes([s.layers.index(self)]) + t + b"".join(parts)))
         return self
 
     def flicker(self, pixels, colours=None, strength=None, period_ms=Range(200, 600)):
@@ -368,8 +379,11 @@ class Scene:
             raise ValueError("w and h must be 1..255")
         if not 0 <= seed <= 0xFFFFFFFF:
             raise ValueError(f"seed {seed} does not fit u32 (0..4294967295)")
-        if not 0 <= margin <= 255:
-            raise ValueError(f"margin {margin} out of range 0..255")
+        if not 0 <= margin <= MAX_MARGIN:
+            raise ValueError(f"margin {margin} out of range 0..{MAX_MARGIN}")
+        if (w + 2 * margin) * (h + 2 * margin) > MAX_CANVAS_PX:
+            raise ValueError(f"canvas {w + 2 * margin}x{h + 2 * margin} has more than {MAX_CANVAS_PX} pixels "
+                             "((w+2m) x (h+2m))")
         self.w, self.h, self.seed, self.margin = w, h, seed, margin
         self.cw, self.ch = w + 2 * margin, h + 2 * margin
         self.layers = []
@@ -384,14 +398,15 @@ class Scene:
         self._fades = 0
         self._vars, self._events = [], []   # EVNT: (name, rest q8), event records
         self.clips = []                     # CLIP records
+        self._mod_px = 0                    # targeted pixels of all modifiers (capped)
         self._dyn = set()                   # layer indexes particles and clips draw on (for cost())
 
     def layer(self, name, z=None, when=None, fade_ms=1000, dy=0):
         """New layer. Layers are ordered by z only; z=None: above the layers added so far (0, 1, 2...).
         `when`: the layer fades in/out over fade_ms as the condition changes. `dy`: vertical offset in
         pixels (a number or ByValue; fractional offsets resample linearly)."""
-        if len(self.layers) >= 256:
-            raise ValueError("more than 256 layers (the layer index is u8)")
+        if len(self.layers) >= LIMITS["layers"]:
+            raise ValueError(f"more than {LIMITS['layers']} layers")
         fade_ms = _u16(fade_ms, "fade_ms")
         cond = self._cond(when)    # may raise: validate before touching _next_z
         self._check_param(dy)    # a Range here is refused: it has nothing to be drawn for
@@ -406,12 +421,16 @@ class Scene:
         """A translucent colour veil (linear r,g,b,a; a = strength) at z. It acts only on the layers
         below it (strictly lower z) and fades in/out over fade_ms. No exception masks."""
         fade_ms = _u16(fade_ms, "fade_ms")
+        if len(self.tints) >= LIMITS["tints"]:
+            raise ValueError(f"more than {LIMITS['tints']} tints")
         self.tints.append((int(z), self._cond(when), fade_ms, _rgba(rgba)))
 
     def brightness(self, param):
         """Scene brightness in steps: a number or ByValue('time', {'day': 1, 'night': -1}). Reported
         per frame as Frame.level_shift_q8 (steps * 256); several calls add up."""
         self._check_param(param)
+        if len(self.brights) >= LIMITS["brights"]:
+            raise ValueError(f"more than {LIMITS['brights']} brightness records")
         self.brights.append(param)
 
     # --- objects -----------------------------------------------------------------------------------
@@ -462,8 +481,8 @@ class Scene:
                 raise ValueError(f"group {what} must not be negative")
         if isinstance(max, (int, float)) and isinstance(min, (int, float)) and min > max:
             raise ValueError(f"group min {min} is above its max {max}")
-        if len(self.groups) >= 254:
-            raise ValueError("more than 254 groups")
+        if len(self.groups) >= LIMITS["groups"]:
+            raise ValueError(f"more than {LIMITS['groups']} groups")
         g = Group(len(self.groups), name)
         self.groups.append((name, max, min))
         self._group_objs.append(g)
@@ -479,9 +498,14 @@ class Scene:
     def _anchor(self, a):
         if isinstance(a, Obj):
             a = (a, 0, 0)
+        S = LINE_SLACK
         if isinstance(a, tuple) and len(a) == 3 and isinstance(a[0], Obj):
+            if abs(a[1]) > self.cw + S or abs(a[2]) > self.ch + S:
+                raise ValueError(f"line anchor offset {a[1:]} is further than the canvas size + {S} px")
             return bytes([1, a[0].index]) + struct.pack("<ii", _q8(a[1]), _q8(a[2]))
         if isinstance(a, tuple) and len(a) == 2 and all(isinstance(v, (int, float)) for v in a):
+            if not (-S <= a[0] + self.margin <= self.cw + S and -S <= a[1] + self.margin <= self.ch + S):
+                raise ValueError(f"line anchor {a} is further than {S} px outside the canvas")
             return bytes([0, 0xFF]) + struct.pack("<ii", _q8(a[0] + self.margin), _q8(a[1] + self.margin))
         raise ValueError(f"line anchor {a!r}: an object, (object, dx, dy) or a fixed (x, y)")
 
@@ -586,6 +610,8 @@ class Scene:
         """A straight line (whole pixels, Bresenham) between two anchors, redrawn every frame on `layer`
         under that layer's objects. An anchor: an object (the position of its first live instance, the
         line is not drawn while it has none), (object, dx, dy) or a fixed (x, y) in visible coordinates."""
+        if len(self.lines) >= LIMITS["lines"]:
+            raise ValueError(f"more than {LIMITS['lines']} lines")
         self.lines.append(bytes([self.layers.index(layer)]) + self._anchor(a) + self._anchor(b) + _rgba(rgba))
 
     # --- particles ---------------------------------------------------------------------------------
@@ -636,8 +662,8 @@ class Scene:
         its planes together): beyond that the oldest starts to melt."""
         if not isinstance(max_lying, int) or not 1 <= max_lying <= MAX_LYING:
             raise ValueError(f"max_lying must be an integer 1..{MAX_LYING}")
-        if len(self.surfaces) >= 255:
-            raise ValueError("more than 255 surfaces")
+        if len(self.surfaces) >= LIMITS["surfaces"]:
+            raise ValueError(f"more than {LIMITS['surfaces']} surfaces")
         flags = self._canvas_flags(mask)
         if not any(flags):
             raise ValueError("surface mask selects no cells")
@@ -682,8 +708,8 @@ class Scene:
         ramps from 0 to full over this long (Range: drawn per particle; 0 = at once). max_alive: flying particles of this
         source at once (1..64). blend: normal or light. motion: smooth (bilinear) or snap (whole cells). when:
         spawns only while it holds."""
-        if len(self.psrcs) >= 255:
-            raise ValueError("more than 255 particle sources")
+        if len(self.psrcs) >= LIMITS["psrcs"]:
+            raise ValueError(f"more than {LIMITS['psrcs']} particle sources")
         if not planes or len(planes) > MAX_PLANES or not all(isinstance(pl, Plane) for pl in planes):
             raise ValueError(f"planes: 1..{MAX_PLANES} Plane objects")
         colours = list(colours)

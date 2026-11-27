@@ -26,6 +26,17 @@ enum : uint16_t { NO_COND = 0xFFFF };
 static const size_t HEADER_SIZE = 20;
 static const uint32_t MAX_RAW_SIZE = 1u << 20;  // refuse bigger inflated bodies
 
+// Caps on what a file may ask for (docs/format.md "Limits"): a file over one is refused with an error, before
+// the player allocates anything for it. The canvas cap is what a MAPS record can hold (65535-byte record).
+static const int MAX_MARGIN = 8;
+static const uint32_t MAX_CANVAS_PX = 16382;
+enum : int {
+  MAX_LAYERS = 64, MAX_TINTS = 64, MAX_BRIGHTS = 16, MAX_MODS = 64, MAX_SPRITES = 128, MAX_GROUPS = 32,
+  MAX_OBJS = 128, MAX_LINES = 64, MAX_PSRCS = 32, MAX_SURFS = 16,
+};
+static const uint32_t MAX_MOD_PIXELS = 65536;  // targeted pixels of all modifiers together
+static const int LINE_SLACK = 16;  // line anchors are clamped to the canvas plus this many pixels around it
+
 struct MapState {
   uint16_t cond;
   uint16_t fade_ms;
@@ -186,7 +197,8 @@ struct Scene {
   uint32_t max_clip_bytes = 0;  // the largest unpacked clip: the player's one clip buffer
   uint32_t warmup_ms = 0;  // SCEN: the core steps the scene this long before the first frame
   uint32_t warmup_step_ms = DEFAULT_WARMUP_STEP_MS;  // SCEN kind 2: the size of those steps
-  unsigned warnings = 0;  // skipped records of an unknown kind (OBJS)
+  uint32_t mod_px = 0;    // targeted pixels of all modifiers (capped at MAX_MOD_PIXELS)
+  unsigned warnings = 0;  // skipped: unknown record kinds, section tags, target / variant / anchor kinds
   int cw() const { return w + 2 * margin; }
   int ch() const { return h + 2 * margin; }
 };

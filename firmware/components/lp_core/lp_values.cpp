@@ -146,6 +146,7 @@ int32_t eval_param(const Param &p, const Values &v) {
 
 void Values::init_vars(const std::vector<Var> &vars) {
   var_.clear();
+  var_.reserve(vars.size());   // exact: Player::needed() counts vars.size() entries
   for (auto &x : vars) var_.push_back(x.rest);
 }
 
@@ -161,6 +162,14 @@ bool Values::get_ref_q8(uint8_t ref, int64_t &out) const {
   if (ref == 0xFF || ref - 0x80 >= (int) var_.size()) return false;
   out = var_[ref - 0x80];
   return true;
+}
+
+size_t Values::bytes(const std::vector<std::string> &names, size_t nvars, size_t nfades) {
+  size_t b = names.size() * (sizeof(std::string) + sizeof(Slot)) + nvars * sizeof(int32_t) +
+             nfades * (sizeof(const Param *) + sizeof(Fade));
+  for (const std::string &n : names)
+    if (n.size() > 15) b += n.size() + 1;  // a copy past the small-string buffer (15 chars: libstdc++) is on the heap
+  return b;
 }
 
 void Values::init_fades(const std::vector<const Param *> &params) {

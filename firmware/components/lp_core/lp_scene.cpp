@@ -33,6 +33,106 @@ bool Player::load(const uint8_t *data, size_t len, std::string &err) {
   return true;
 }
 
+// z order: a tint goes below the layers of equal z (it acts on strictly lower ones), a glow right after its own
+// layer; then by layer index, then file order. Every vector is reserved to its exact size (needed() counts them).
+void Player::plan_stack(const Scene &sc, Stack &st) {
+  size_t nglow = 0;
+  for (const Mod &m : sc.mods) nglow += m.kind == MOD_GLOW;
+  st.items.reserve(sc.layers.size() + sc.tints.size() + nglow);
+  for (size_t i = 0; i < sc.layers.size(); i++) st.items.push_back({0, (uint16_t) i});
+  for (size_t i = 0; i < sc.tints.size(); i++) st.items.push_back({1, (uint16_t) i});
+  st.lmods.assign(sc.layers.size(), std::vector<uint16_t>());
+  {
+    std::vector<uint16_t> cnt(sc.layers.size(), 0);
+    for (const Mod &m : sc.mods)
+      if (m.kind != MOD_GLOW) cnt[m.layer]++;
+    for (size_t l = 0; l < sc.layers.size(); l++) st.lmods[l].reserve(cnt[l]);
+  }
+  for (size_t i = 0; i < sc.mods.size(); i++) {
+    if (sc.mods[i].kind == MOD_GLOW) st.items.push_back({2, (uint16_t) i});
+    else st.lmods[sc.mods[i].layer].push_back((uint16_t) i);
+  }
+  auto key = [&](const Item &it, int &z, int &rank) {
+    if (it.kind == 1) { z = sc.tints[it.idx].z; rank = 0; }
+    else if (it.kind == 0) { z = sc.layers[it.idx].z; rank = 1 + 2 * it.idx; }
+    else { int l = sc.mods[it.idx].layer; z = sc.layers[l].z; rank = 2 + 2 * l; }
+  };
+  std::stable_sort(st.items.begin(), st.items.end(), [&](const Item &a, const Item &b) {
+    int za, ra, zb, rb;
+    key(a, za, ra);
+    key(b, zb, rb);
+    return za != zb ? za < zb : ra < rb;
+  });
+  st.lobj.assign(sc.layers.size(), 0);
+  for (const Obj &o : sc.objs) st.lobj[o.layer] = 1;
+  for (const Line &l : sc.lines) st.lobj[l.layer] = 1;
+  for (const PSrc &ps : sc.psrcs)
+    for (const Plane &pl : ps.planes) st.lobj[pl.layer] = 1;
+  for (const Clip &c : sc.clips) st.lobj[c.layer] = 1;
+  auto dynamic = [&](const Item &it) {
+    return it.kind == 2 || (it.kind == 0 && (!st.lmods[it.idx].empty() || st.lobj[it.idx]));
+  };
+  size_t nseg = 0, nrun = 0;
+  for (size_t i = 0; i < st.items.size(); nseg++) {
+    if (dynamic(st.items[i])) { i++; continue; }
+    while (i < st.items.size() && !dynamic(st.items[i])) i++;
+    nrun++;
+  }
+  st.plan.reserve(nseg);
+  st.runs.reserve(nrun);
+  for (size_t i = 0; i < st.items.size();) {
+    if (dynamic(st.items[i])) {
+      st.plan.push_back({st.items[i].kind == 2 ? (uint8_t) 2 : (uint8_t) 1, st.items[i].idx});
+      i++;
+      continue;
+    }
+    size_t j = i;
+    while (j < st.items.size() && !dynamic(st.items[j])) j++;
+    st.runs.push_back({i, j});
+    st.plan.push_back({0, (uint16_t) (st.runs.size() - 1)});
+    i = j;
+  }
+}
+
+Player::Needed Player::needed(const Scene &sc) {
+  Needed n;
+  auto add = [&](size_t b) {
+    n.total += b;
+    n.block = std::max(n.block, b);
+  };
+  Stack st;
+  plan_stack(sc, st);
+  size_t nf = 0;
+  for_each_param(sc, [&](const Param &p) { nf += p.slot >= 0; });
+  add(Values::bytes(sc.vals, sc.vars.size(), nf));
+  add(sc.layers.size() * sizeof(LayerRT));
+  add(sc.tints.size() * sizeof(uint32_t));
+  add(st.items.capacity() * sizeof(Item));
+  add(st.lmods.capacity() * sizeof(std::vector<uint16_t>));
+  for (const auto &v : st.lmods) add(v.capacity() * sizeof(uint16_t));
+  add(st.lobj.capacity());
+  add(st.plan.capacity() * sizeof(Seg));
+  add(st.runs.size() * sizeof(Run));
+  const size_t npx = (size_t) sc.cw() * sc.ch();
+  for (size_t r = 0; r < st.runs.size(); r++) {
+    add(npx * sizeof(uint32_t));      // K
+    add(npx * 3 * sizeof(uint16_t));  // B
+  }
+  add((size_t) sc.cw() * sizeof(uint64_t));      // rowA_
+  add((size_t) sc.cw() * 3 * sizeof(uint64_t));  // rowS_
+  add((size_t) sc.cw() * 4 * sizeof(uint64_t));  // rowT_
+  add(mods_bytes(sc));
+  add(objs_bytes(sc));
+  add(events_bytes(sc));
+  add(clips_bytes(sc) - sc.max_clip_bytes);
+  add(sc.max_clip_bytes);                        // the one clip buffer: a block of its own
+  for (int k = 0; k < 3; k++) add((size_t) sc.w * sc.h * 3 * sizeof(int32_t));  // crosstalk scratch
+  add(parts_bytes(sc));
+  add(npx * 3 * sizeof(uint16_t));               // canvas_
+  add((size_t) sc.w * sc.h * 3 * sizeof(uint16_t));  // the frame the first render sizes
+  return n;
+}
+
 void Player::load_scene(Scene &&s) {
   scene_ = std::move(s);
   seed_ = scene_.seed;
@@ -54,36 +154,12 @@ void Player::load_scene(Scene &&s) {
   inited_ = false;
   rt_.assign(scene_.layers.size(), LayerRT());
   tvis_.assign(scene_.tints.size(), 0);
-  // z order: a tint goes below the layers of equal z (it acts on strictly lower ones), a glow right
-  // after its own layer; then by layer index, then file order
-  items_.clear();
-  for (size_t i = 0; i < scene_.layers.size(); i++) items_.push_back({0, (uint16_t) i});
-  for (size_t i = 0; i < scene_.tints.size(); i++) items_.push_back({1, (uint16_t) i});
-  lmods_.assign(scene_.layers.size(), std::vector<uint16_t>());
-  for (size_t i = 0; i < scene_.mods.size(); i++) {
-    if (scene_.mods[i].kind == MOD_GLOW) items_.push_back({2, (uint16_t) i});
-    else lmods_[scene_.mods[i].layer].push_back((uint16_t) i);
-  }
-  auto key = [&](const Item &it, int &z, int &rank) {
-    if (it.kind == 1) { z = scene_.tints[it.idx].z; rank = 0; }
-    else if (it.kind == 0) { z = scene_.layers[it.idx].z; rank = 1 + 2 * it.idx; }
-    else { int l = scene_.mods[it.idx].layer; z = scene_.layers[l].z; rank = 2 + 2 * l; }
-  };
-  std::stable_sort(items_.begin(), items_.end(), [&](const Item &a, const Item &b) {
-    int za, ra, zb, rb;
-    key(a, za, ra);
-    key(b, zb, rb);
-    return za != zb ? za < zb : ra < rb;
-  });
-  lobj_.assign(scene_.layers.size(), 0);
-  for (const Obj &o : scene_.objs) lobj_[o.layer] = 1;
-  for (const Line &l : scene_.lines) lobj_[l.layer] = 1;
-  for (const PSrc &ps : scene_.psrcs)
-    for (const Plane &pl : ps.planes) lobj_[pl.layer] = 1;
-  for (const Clip &c : scene_.clips) lobj_[c.layer] = 1;
-  auto dynamic = [&](const Item &it) {
-    return it.kind == 2 || (it.kind == 0 && (!lmods_[it.idx].empty() || lobj_[it.idx]));
-  };
+  Stack st;
+  plan_stack(scene_, st);
+  items_ = std::move(st.items);
+  lmods_ = std::move(st.lmods);
+  lobj_ = std::move(st.lobj);
+  plan_ = std::move(st.plan);
   // what the cached runs read: the offset param of every layer that is not drawn dynamically
   cdep_vars_ = 0;
   cdep_fades_ = 0;
@@ -95,27 +171,18 @@ void Player::load_scene(Scene &&s) {
     else if (p.kind == 1 && p.slot >= 0) cdep_fades_ |= 1ull << p.slot;
     else if (p.kind == 1) cdep_vals_ = true;
   }
-  runs_.clear();
-  plan_.clear();
   has_dyn_ = false;
+  for (const Seg &sg : plan_) has_dyn_ |= sg.kind != 0;
   const size_t npx = (size_t) scene_.cw() * scene_.ch();
-  for (size_t i = 0; i < items_.size();) {
-    if (dynamic(items_[i])) {
-      plan_.push_back({items_[i].kind == 2 ? (uint8_t) 2 : (uint8_t) 1, items_[i].idx});
-      has_dyn_ = true;
-      i++;
-      continue;
-    }
-    size_t j = i;
-    while (j < items_.size() && !dynamic(items_[j])) j++;
+  runs_.clear();
+  runs_.reserve(st.runs.size());
+  for (const auto &fl : st.runs) {
     Run r;
-    r.first = i;
-    r.last = j;
+    r.first = fl.first;
+    r.last = fl.second;
     r.K.assign(npx, ONE);
     r.B.assign(npx * 3, 0);
     runs_.push_back(std::move(r));
-    plan_.push_back({0, (uint16_t) (runs_.size() - 1)});
-    i = j;
   }
   rowA_.assign(scene_.cw(), 0);
   rowS_.assign((size_t) scene_.cw() * 3, 0);

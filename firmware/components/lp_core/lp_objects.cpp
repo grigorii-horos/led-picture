@@ -312,6 +312,11 @@ void draw_line(const Scene &s, const std::vector<ObjRT> &rt, const Line &l, uint
   if (!A) return;
   uint64_t S[3] = {A * l.rgba[0], A * l.rgba[1], A * l.rgba[2]};
   int64_t x = rnd(ax), y = rnd(ay), x1 = rnd(bx), y1 = rnd(by);
+  // an object far outside (its path may be anywhere) must not make the line millions of steps long
+  const int64_t sx0 = -(int64_t) s.cw() - LINE_SLACK, sx1 = 2 * (int64_t) s.cw() + LINE_SLACK;
+  const int64_t sy0 = -(int64_t) s.ch() - LINE_SLACK, sy1 = 2 * (int64_t) s.ch() + LINE_SLACK;
+  x = std::max(sx0, std::min(x, sx1)), x1 = std::max(sx0, std::min(x1, sx1));
+  y = std::max(sy0, std::min(y, sy1)), y1 = std::max(sy0, std::min(y1, sy1));
   int64_t dx = std::abs(x1 - x), dy = -std::abs(y1 - y), sx = x < x1 ? 1 : -1, sy = y < y1 ? 1 : -1, err = dx + dy;
   const int cw = s.cw(), ch = s.ch();
   for (;;) {
@@ -336,6 +341,12 @@ unsigned objs_alive(const ObjRT &r) {
 void objs_alloc(const Scene &s, std::vector<ObjRT> &rt) {
   rt.assign(s.objs.size(), ObjRT());
   for (size_t i = 0; i < s.objs.size(); i++) rt[i].inst.assign(s.objs[i].max_alive, ObjInst());
+}
+
+size_t objs_bytes(const Scene &s) {
+  size_t b = s.objs.size() * sizeof(ObjRT);
+  for (const Obj &o : s.objs) b += o.max_alive * sizeof(ObjInst);
+  return b;
 }
 
 void objs_init(const Scene &s, uint32_t seed, const Values &v, uint32_t mask, std::vector<ObjRT> &rt) {

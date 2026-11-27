@@ -36,6 +36,7 @@ struct ObjRT {
 };
 
 void objs_alloc(const Scene &s, std::vector<ObjRT> &rt);  // sizes the pools (the only allocation)
+size_t objs_bytes(const Scene &s);                         // exactly what objs_alloc allocates
 void objs_init(const Scene &s, uint32_t seed, const Values &v, uint32_t mask, std::vector<ObjRT> &rt);
 void objs_step(const Scene &s, const Values &v, uint32_t mask, std::vector<ObjRT> &rt, uint32_t dt_ms);
 // Draw the lines, then the objects of `layer` (record order) over the composed canvas (8.8 RGB, cw x ch);

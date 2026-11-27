@@ -34,6 +34,7 @@ struct ModRT {
 
 // Size all state at load (the only allocation); mods_init then refills it from a seed.
 void mods_alloc(const Scene &s, std::vector<ModRT> &rt);
+size_t mods_bytes(const Scene &s);  // exactly what mods_alloc allocates
 // Redraw the state of every modifier from the scene seed: per pixel from stream(seed, record
 // index, canvas pixel index). `vals` gives ByValue params their initial value (blink starts in a
 // random phase of its duty cycle).

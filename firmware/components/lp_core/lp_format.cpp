@@ -33,6 +33,7 @@ bool parse_layr(const uint8_t *p, size_t n, Scene &s, std::string &err) {
     if (i + len > n) return fail(err, "LAYR record overruns section");
     if (kind == 1) {
       if (len < 4) return fail(err, "LAYR record too short");
+      if (s.layers.size() >= (size_t) MAX_LAYERS) return fail(err, "more than 64 layers");
       Layer l;
       l.z = (int16_t) rd16(p + i);
       l.cond = (uint16_t) rd16(p + i + 2);
@@ -136,6 +137,7 @@ bool parse_fx(const uint8_t *p, size_t n, Scene &s, std::string &err) {
     if (i + len > n) return fail(err, "FX record overruns section");
     if (kind == 1) {  // tint: i16 z, u16 cond, u16 fade_ms, rgba
       if (len != 10) return fail(err, "FX tint size mismatch");
+      if (s.tints.size() >= (size_t) MAX_TINTS) return fail(err, "more than 64 tints");
       Tint t;
       t.z = (int16_t) rd16(p + i);
       t.cond = (uint16_t) rd16(p + i + 2);
@@ -143,6 +145,7 @@ bool parse_fx(const uint8_t *p, size_t n, Scene &s, std::string &err) {
       memcpy(t.rgba, p + i + 6, 4);
       s.tints.push_back(t);
     } else if (kind == 2) {  // scene brightness
+      if (s.brights.size() >= (size_t) MAX_BRIGHTS) return fail(err, "more than 16 brightness records");
       Param pr;
       size_t used = 0;
       if (!parse_param(p + i, len, used, pr, err)) return false;
@@ -202,12 +205,16 @@ bool parse_mods(const uint8_t *p, size_t n, Scene &s, std::string &err) {
       const uint8_t *q = p + i;
       size_t o = 1, used = 0;
       if (len < 2) return fail(err, "MODS record too short");
+      if (s.mods.size() >= (size_t) MAX_MODS) return fail(err, "more than 64 modifiers");
       Mod m;
       m.kind = kind;
       m.layer = q[0];
       if (m.layer >= s.layers.size()) return fail(err, "MODS record names an unknown layer");
       if (!parse_target(q + o, len - o, used, s, m.px, err)) return false;
       o += used;
+      // each target is at most the canvas; all of them together are capped (per-pixel state is sized from this)
+      s.mod_px += (uint32_t) m.px.size();
+      if (s.mod_px > MAX_MOD_PIXELS) return fail(err, "more than 65536 modifier pixels in all");
       auto par = [&](Param &dst) {
         if (o >= len) return fail(err, "MODS record too short");
         if (!parse_param(q + o, len - o, used, dst, err)) return false;
@@ -272,6 +279,7 @@ bool parse_mods(const uint8_t *p, size_t n, Scene &s, std::string &err) {
 bool parse_obj(const uint8_t *q, size_t len, Scene &s, std::string &err) {
   const char *tooshort = "OBJS object too short";
   if (len < 21) return fail(err, tooshort);
+  if (s.objs.size() >= (size_t) MAX_OBJS) return fail(err, "more than 128 objects");
   Obj o;
   o.spr = q[0];
   o.layer = q[1];
@@ -338,12 +346,22 @@ bool parse_obj(const uint8_t *q, size_t len, Scene &s, std::string &err) {
   return true;
 }
 
-bool parse_anchor(const uint8_t *q, Anchor &a, std::string &err) {
+// A fixed anchor is clamped to the canvas plus LINE_SLACK pixels around it, an object offset to the canvas size
+// plus the slack either way: a line is drawn pixel by pixel, so a far anchor must not cost millions of steps.
+bool parse_anchor(const uint8_t *q, const Scene &s, Anchor &a, std::string &err) {
   a.kind = q[0];
   a.obj = q[1];
   a.x = (int32_t) rd32(q + 2);
   a.y = (int32_t) rd32(q + 6);
   if (a.kind > 1) return fail(err, "OBJS line: unknown anchor kind");
+  const int32_t S = LINE_SLACK * 256, cw = s.cw() * 256, ch = s.ch() * 256;
+  if (a.kind == 0) {
+    a.x = std::max(-S, std::min(a.x, cw + S));
+    a.y = std::max(-S, std::min(a.y, ch + S));
+  } else {
+    a.x = std::max(-cw - S, std::min(a.x, cw + S));
+    a.y = std::max(-ch - S, std::min(a.y, ch + S));
+  }
   return true;
 }
 
@@ -363,9 +381,11 @@ bool parse_objs(const uint8_t *p, size_t n, Scene &s, std::string &err) {
       sp.w = q[3];
       sp.h = q[4];
       if (!sp.nph || !sp.w || !sp.h || len != 5u + 4u * sp.nph * sp.w * sp.h) return fail(err, "OBJS sprite size mismatch");
+      if (s.sprites.size() >= (size_t) MAX_SPRITES) return fail(err, "more than 128 sprites");
       sp.rgba.assign(q + 5, q + len);
       s.sprites.push_back(std::move(sp));
     } else if (kind == 2) {  // group: param max
+      if (s.groups.size() >= (size_t) MAX_GROUPS) return fail(err, "more than 32 groups");
       Group g;
       size_t used = 0;
       if (!parse_param(q, len, used, g.max, err)) return false;
@@ -379,9 +399,10 @@ bool parse_objs(const uint8_t *p, size_t n, Scene &s, std::string &err) {
       if (!parse_obj(q, len, s, err)) return false;
     } else if (kind == 4) {  // line: u8 layer, anchor a (10 bytes), anchor b, rgba
       if (len != 1 + 10 + 10 + 4) return fail(err, "OBJS line size mismatch");
+      if (s.lines.size() >= (size_t) MAX_LINES) return fail(err, "more than 64 lines");
       Line l;
       l.layer = q[0];
-      if (!parse_anchor(q + 1, l.a, err) || !parse_anchor(q + 11, l.b, err)) return false;
+      if (!parse_anchor(q + 1, s, l.a, err) || !parse_anchor(q + 11, s, l.b, err)) return false;
       memcpy(l.rgba, q + 21, 4);
       s.lines.push_back(l);
     } else {
@@ -395,6 +416,7 @@ bool parse_objs(const uint8_t *p, size_t n, Scene &s, std::string &err) {
 bool parse_psrc(const uint8_t *q, size_t len, Scene &s, std::string &err) {
   const char *tooshort = "PART source too short";
   if (len < 31) return fail(err, tooshort);
+  if (s.psrcs.size() >= (size_t) MAX_PSRCS) return fail(err, "more than 32 particle sources");
   PSrc o;
   o.area = q[0];
   o.blend = q[1];
@@ -471,7 +493,7 @@ bool parse_part(const uint8_t *p, size_t n, Scene &s, std::string &err) {
       sf.max_lying = (uint16_t) rd16(p + i);
       if (sf.max_lying < 1 || sf.max_lying > MAX_LYING) return fail(err, "PART surface: max_lying 1..255");
       sf.bits.assign(p + i + 2, p + i + 2 + bytes);
-      if (s.surfs.size() >= 255) return fail(err, "more than 255 surfaces");
+      if (s.surfs.size() >= (size_t) MAX_SURFS) return fail(err, "more than 16 surfaces");
       s.surfs.push_back(std::move(sf));
     } else if (kind == 2) {
       if (!parse_psrc(p + i, len, s, err)) return false;
@@ -679,6 +701,8 @@ bool parse_scene(const uint8_t *data, size_t len, Scene &out, std::string &err) 
   uint32_t raw = rd32(data + 12);
   s.margin = data[16];
   if (s.w == 0 || s.h == 0) return fail(err, "zero scene size");
+  if (s.margin > MAX_MARGIN) return fail(err, "margin over 8");
+  if ((uint32_t) s.cw() * s.ch() > MAX_CANVAS_PX) return fail(err, "canvas over 16382 pixels ((w+2m) x (h+2m))");
   if (raw > MAX_RAW_SIZE) return fail(err, "raw size exceeds the 1 MiB limit");
   if (!g_inflate) return fail(err, "no inflate function installed");
   std::vector<uint8_t> body(raw);

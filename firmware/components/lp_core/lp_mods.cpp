@@ -98,6 +98,19 @@ void mods_alloc(const Scene &s, std::vector<ModRT> &rt) {
   }
 }
 
+size_t mods_bytes(const Scene &s) {
+  size_t b = s.mods.size() * sizeof(ModRT);
+  for (const Mod &m : s.mods) {
+    const size_t n = m.px.size();
+    b += ((size_t) s.ch() + 1) * sizeof(uint32_t);
+    if (per_pixel(m)) b += n * sizeof(PixelState);
+    for (int k = 0; k < 3; k++)
+      if (m.p[k].kind == 2) b += (per_pixel(m) ? n : 1) * sizeof(int32_t);
+    if (m.kind == MOD_GLOW) b += n * 3 * sizeof(uint16_t);
+  }
+  return b;
+}
+
 // Draw every pixel's phase, rhythm and Range values from the scene seed (no allocation).
 void mods_init(const Scene &s, uint32_t seed, const Values &vals, std::vector<ModRT> &rt) {
   mods_eval(s, vals, rt);

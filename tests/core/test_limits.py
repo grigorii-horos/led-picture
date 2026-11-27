@@ -1,0 +1,231 @@
+"""Hostile files: parser caps (margin, canvas, record counts, modifier pixels, line anchors), the exact memory a
+scene needs before it is allocated, and forward compatibility (unknown kinds / tags skipped and counted)."""
+import json
+import resource
+import struct
+import subprocess
+import time
+import zlib
+
+import pytest
+
+from scene import Scene, Still, Rect, Mask, Range, ByValue
+from .lpshelper import make_lps, solid
+
+W1 = (255, 255, 255, 255)
+AS_LIMIT = 512 << 20          # the simulator runs under this address-space limit: a huge allocation fails loudly
+
+
+def _limit():
+    resource.setrlimit(resource.RLIMIT_AS, (AS_LIMIT, AS_LIMIT))
+
+
+def run(lpsim, path, *args, timeout=20):
+    return subprocess.run([str(lpsim.exe), str(path), *map(str, args)], capture_output=True, text=True,
+                          preexec_fn=_limit, timeout=timeout)
+
+
+def refused(lpsim, path, words):
+    r = run(lpsim, path)
+    assert r.returncode == 2, (r.returncode, r.stderr)
+    assert words in r.stderr, r.stderr
+    assert "bad_alloc" not in r.stderr and "terminate" not in r.stderr
+
+
+def sections(data):
+    body = zlib.decompress(data[20:])
+    out, i = [], 0
+    while i < len(body):
+        tag, n = body[i], int.from_bytes(body[i + 1:i + 4], "little")
+        out.append([tag, bytearray(body[i + 4:i + 4 + n])])
+        i += 4 + n
+    return out
+
+
+def assemble(data, secs, margin=None):
+    body = b"".join(bytes([t]) + len(p).to_bytes(3, "little") + bytes(p) for t, p in secs)
+    head = bytearray(data[:20])
+    head[12:16] = struct.pack("<I", len(body))
+    if margin is not None:
+        head[16] = margin
+    return bytes(head) + zlib.compress(body)
+
+
+def rec(kind, payload):
+    return bytes([kind]) + struct.pack("<H", len(payload)) + payload
+
+
+def records(p):
+    out, j = [], 0
+    while j < len(p):
+        k, ln = p[j], int.from_bytes(p[j + 1:j + 3], "little")
+        out.append((j, k, ln))
+        j += 3 + ln
+    return out
+
+
+def dot():
+    return [[[W1]]]
+
+
+# --- caps ------------------------------------------------------------------------------------------------
+
+def test_huge_margin_refused(tmp_path, lpsim):
+    sc = Scene(4, 3, seed=1)
+    sc.layer("a").state([W1] * (4 * 3))
+    data = sc.write(tmp_path / "ok.lps")
+    bad = bytearray(data)
+    bad[16] = 200
+    (tmp_path / "m.lps").write_bytes(bytes(bad))
+    refused(lpsim, tmp_path / "m.lps", "margin")
+    with pytest.raises(ValueError, match="margin"):
+        Scene(4, 3, margin=9)
+    Scene(4, 3, margin=8)
+
+
+def test_huge_canvas_refused(tmp_path, lpsim):
+    # no MAPS record checks the canvas here: the header alone asks for 255 x 255
+    data = make_lps(1, 1, [], margin=0)
+    bad = bytearray(data)
+    bad[6] = bad[7] = 255
+    (tmp_path / "c.lps").write_bytes(bytes(bad))
+    refused(lpsim, tmp_path / "c.lps", "canvas")
+    with pytest.raises(ValueError, match="canvas"):
+        Scene(200, 200, margin=0)
+
+
+def test_many_layers_refused(tmp_path, lpsim):
+    layers = [(i, solid(1, 1, (i, 0, 0, 255))) for i in range(65)]
+    (tmp_path / "l.lps").write_bytes(make_lps(1, 1, layers))
+    refused(lpsim, tmp_path / "l.lps", "layers")
+    (tmp_path / "l64.lps").write_bytes(make_lps(1, 1, layers[:64]))
+    assert run(lpsim, tmp_path / "l64.lps").returncode == 0
+    sc = Scene(1, 1)
+    for i in range(64):
+        sc.layer(f"l{i}")
+    with pytest.raises(ValueError, match="layers"):
+        sc.layer("one too many")
+
+
+@pytest.mark.parametrize("what,make,words", [
+    ("tints", lambda sc, i: sc.tint((0, 0, 0, 10)), "tints"),
+    ("mods", lambda sc, i: sc.layers[0].blink((0, 0), 100, 100), "modifiers"),
+    ("sprites", lambda sc, i: sc.sprite(dot()), "sprites"),
+    ("groups", lambda sc, i: sc.group(f"g{i}", 1), "groups"),
+    ("brights", lambda sc, i: sc.brightness(0), "brightness"),
+])
+def test_record_counts_capped_in_the_writer(what, make, words):
+    from scene import LIMITS
+    sc = Scene(2, 2)
+    sc.layer("a").state([W1] * 4)
+    for i in range(LIMITS[what]):
+        make(sc, i)
+    with pytest.raises(ValueError, match=words):
+        make(sc, LIMITS[what])
+
+
+def _dup_records(data, tag, kind, total):
+    """repeat the first record of `kind` in section `tag` until there are `total` of them"""
+    secs = sections(data)
+    for s in secs:
+        if s[0] == tag:
+            for j, k, ln in records(s[1]):
+                if k == kind:
+                    r = bytes(s[1][j:j + 3 + ln])
+                    have = sum(1 for _, kk, _ in records(s[1]) if kk == kind)
+                    s[1] += r * (total - have)
+                    break
+    return assemble(data, secs)
+
+
+@pytest.mark.parametrize("tag,kind,cap,words", [
+    (5, 1, 64, "tints"), (6, 2, 64, "modifiers"), (7, 1, 128, "sprites"), (7, 2, 32, "groups"),
+    (7, 3, 128, "objects"), (7, 4, 64, "lines"), (8, 2, 32, "particle sources"), (8, 1, 16, "surfaces"),
+    (5, 2, 16, "brightness"),
+])
+def test_record_counts_capped_in_the_core(tmp_path, lpsim, tag, kind, cap, words):
+    sc = Scene(4, 3, seed=1)
+    a = sc.layer("a")
+    a.state([W1] * 12)
+    a.blink((0, 0), 100, 100)
+    sc.tint((0, 0, 0, 10))
+    sc.brightness(0)
+    sc.group("g", 1)
+    o = sc.obj(sc.sprite(dot()), a, Still((1, 1)))
+    sc.line(o, (2, 2), W1, a)
+    surf = sc.surface(Rect(0, 2, 4, 1), 4)
+    sc.particles([W1], [sc_plane(a, surf)], rate=1)
+    data = sc.write(tmp_path / "ok.lps")
+    assert run(lpsim, tmp_path / "ok.lps").returncode == 0
+    (tmp_path / "at.lps").write_bytes(_dup_records(data, tag, kind, cap))
+    r = run(lpsim, tmp_path / "at.lps")
+    assert r.returncode == 0, r.stderr
+    (tmp_path / "over.lps").write_bytes(_dup_records(data, tag, kind, cap + 1))
+    refused(lpsim, tmp_path / "over.lps", words)
+
+
+def sc_plane(layer, surf):
+    from scene import Plane
+    return Plane(layer, surface=surf)
+
+
+def test_modifier_pixels_capped(tmp_path, lpsim):
+    # 64 full-canvas masks on a 125 x 125 canvas: about a million targeted pixels, far over the total cap
+    sc = Scene(121, 121, margin=2, seed=1)
+    a = sc.layer("a")
+    a.blink(Mask([True] * (125 * 125)), 100, 100)
+    data = sc.write(tmp_path / "ok.lps")
+    (tmp_path / "many.lps").write_bytes(_dup_records(data, 6, 2, 64))
+    refused(lpsim, tmp_path / "many.lps", "modifier pixels")
+
+
+def test_far_line_anchors_are_clamped(tmp_path, lpsim):
+    sc = Scene(4, 3, seed=1)
+    a = sc.layer("a")
+    sc.line((0, 0), (3, 2), W1, a)
+    data = sc.write(tmp_path / "ok.lps")
+    secs = sections(data)
+    for s in secs:
+        if s[0] == 7:
+            j, k, ln = records(s[1])[0]
+            q = j + 3
+            # anchor b: fixed at (2^31 - 1, 2^31 - 1) q8, about 8 million pixels away
+            s[1][q + 11 + 2:q + 11 + 10] = struct.pack("<ii", 0x7FFFFFFF, 0x7FFFFFFF)
+    (tmp_path / "far.lps").write_bytes(assemble(data, secs))
+    t0 = time.time()
+    r = run(lpsim, tmp_path / "far.lps", "--ms", 2000, "--every", 1, timeout=30)   # unclamped: ~16e9 steps
+    assert r.returncode == 0, r.stderr
+    assert time.time() - t0 < 3
+    with pytest.raises(ValueError, match="anchor"):
+        sc.line((0, 0), (1000, 0), W1, a)
+
+
+# --- the memory a scene needs ----------------------------------------------------------------------------
+
+def needed(lpsim, path):
+    r = run(lpsim, path, "--needed")
+    assert r.returncode == 0, r.stderr
+    return json.loads(r.stdout)
+
+
+def test_needed_bytes_match_what_load_allocates(tmp_path, lpsim):
+    from .parity_scenes import SCENES
+    for name, (make, _) in SCENES.items():
+        p = tmp_path / f"{name}.lps"
+        make().write(p)
+        n = needed(lpsim, p)
+        # measured: bytes the load and the first render allocate (counted by lpsim's allocator hook)
+        assert n["measured"] <= n["needed"] <= n["measured"] * 1.05 + 4096, (name, n)
+        assert 0 < n["block"] <= n["needed"]
+
+
+def test_needed_bytes_known_before_allocation(tmp_path, lpsim):
+    # a legal but heavy scene: big canvas, a full-canvas flicker on many layers. lpsim --needed parses only
+    sc = Scene(121, 121, margin=2, seed=1)
+    for i in range(4):
+        sc.layer(f"l{i}").flicker(Mask([True] * (121 * 121)), strength=0.5)
+    sc.write(tmp_path / "big.lps")
+    r = run(lpsim, tmp_path / "big.lps", "--needed", "--no-load")
+    assert r.returncode == 0, r.stderr
+    n = json.loads(r.stdout)
+    assert n["needed"] > 2 << 20 and "measured" not in n   # MBs: what the firmware compares with its free PSRAM

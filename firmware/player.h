@@ -383,9 +383,11 @@ inline bool check_header(const uint8_t *b, size_t len, std::string &err) {
 // replaces a good one)
 // Memory (2026-11-27): the core allocates with new / std::vector, and with no exceptions running
 // out of memory aborts (a reboot). So what a scene needs is checked before it is allocated, against
-// the PSRAM left (the scene that plays stays alive meanwhile): the header's raw size (the inflated
-// body, one block, plus about as much again for the parsed scene), then, once parsed, the clip
-// buffer (one block, the largest clip unpacked). A scene that does not fit is refused, oom = true.
+// the PSRAM left (the scene that plays stays alive meanwhile): before parsing, the header's raw size
+// (the inflated body, one block, plus about as much again for the parsed scene and the modifier pixel
+// lists it expands, capped by the core); once parsed, the exact bytes the load and the first render
+// allocate (lp::Player::needed: pools, static-run buffers, the clip buffer as its largest block). A
+// scene that does not fit is refused, oom = true.
 static const size_t MEM_MARGIN = 96 * 1024;   // left for Wi-Fi, the web server, the API
 inline bool mem_fits(size_t block, size_t total, std::string &err) {
   const size_t big = heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM);
@@ -408,7 +410,7 @@ inline bool prepare(const uint8_t *b, size_t len, lp::Scene &out, std::string &e
     err = "raw size exceeds the 1 MiB limit";
     return false;
   }
-  if (!mem_fits(raw, 2 * raw, err) || !inflater_ready()) {
+  if (!mem_fits(raw, 2 * raw + 4 * lp::MAX_MOD_PIXELS, err) || !inflater_ready()) {
     if (inflater == nullptr && err.empty())
       err = "not enough memory for the inflater";
     oom = true;
@@ -417,7 +419,8 @@ inline bool prepare(const uint8_t *b, size_t len, lp::Scene &out, std::string &e
   lp::set_inflate(rom_inflate);
   if (!lp::parse_scene(b, len, out, err))
     return false;
-  if (!mem_fits(out.max_clip_bytes, out.max_clip_bytes, err)) {
+  const lp::Player::Needed need = lp::Player::needed(out);
+  if (!mem_fits(need.block, need.total, err)) {
     oom = true;
     return false;
   }
