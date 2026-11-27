@@ -29,7 +29,7 @@ import zlib
 from dataclasses import dataclass, field
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, unquote, urlparse
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tools"))
@@ -170,19 +170,49 @@ def serve(watcher, port=DEFAULT_PORT, host="127.0.0.1"):
     out = watcher.out_dir
     out.mkdir(parents=True, exist_ok=True)
 
-    emu = ROOT / "emulator"
+    emu = (ROOT / "emulator").resolve()
+    out_root = out.resolve()
+
+    def resolve(urlpath):
+        """the file a request path names, or None: only regular files inside emulator/ (/emulator/...) or the output
+        dir, after URL-decoding and resolving `..` and symlinks; a directory gives its index.html or nothing"""
+        u = unquote(urlparse(urlpath).path)
+        if u == "/emulator" or u.startswith("/emulator/"):
+            base, rel = emu, u[len("/emulator"):]
+        else:
+            base, rel = out_root, u
+        rel = rel.lstrip("/")
+        if "\0" in rel or Path(rel).is_absolute():
+            return None
+        p = (base / rel).resolve()
+        if not p.is_relative_to(base):
+            return None
+        if p.is_dir():
+            p = p / "index.html" if (base is emu and p == emu) else None
+        return p if p is not None and p.is_file() else None
 
     class H(SimpleHTTPRequestHandler):
         def __init__(self, *a, **k):
-            super().__init__(*a, directory=str(out), **k)
+            super().__init__(*a, directory=str(out_root), **k)
 
         def translate_path(self, path):
-            # /emulator/... is the emulator itself, so other devices on the LAN open the page from here
-            u = urlparse(path).path
-            if u == "/emulator" or u.startswith("/emulator/"):
-                rel = u[len("/emulator"):].lstrip("/") or "index.html"
-                return str(emu / rel)
-            return super().translate_path(path)
+            # /emulator/... is the emulator itself, so other devices on the LAN open the page from here; anything
+            # outside emulator/ and the output dir (`..`, %2e%2e, absolute paths) maps to nothing, so it is a 404
+            p = resolve(path)
+            return str(p) if p else ""
+
+        def list_directory(self, path):
+            self.send_error(404)
+            return None
+
+        def send_head(self):
+            if not resolve(self.path):
+                self.send_error(404)
+                return None
+            return super().send_head()
+
+        def do_HEAD(self):
+            self.send_error(405)
 
         def end_headers(self):
             self.send_header("Access-Control-Allow-Origin", "*")

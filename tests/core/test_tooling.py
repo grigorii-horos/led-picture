@@ -207,3 +207,48 @@ def test_serve_cors_and_changes(tmp_path, scenes):
         assert time.time() - t0 < 1
     finally:
         srv.shutdown()
+
+
+def test_serve_refuses_paths_outside_its_dirs(tmp_path, scenes):
+    """/emulator/<rel> and the scenes dir must never serve a file outside emulator/ or the output dir: raw `..`,
+    URL-encoded `%2e%2e`, absolute paths and directories all answer 404; only GET of files is served."""
+    import http.client
+    gen, out = gendir(tmp_path)
+    w = scenes.Watcher(gen, out, interval=0.1)
+    w.build_all()
+    (tmp_path / "secret.txt").write_text("secret")
+    srv = scenes.serve(w, 0)
+    port = srv.server_address[1]
+
+    def get(path, method="GET"):
+        c = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+        c.putrequest(method, path, skip_accept_encoding=True)   # sent verbatim: no client-side normalisation
+        c.endheaders()
+        r = c.getresponse()
+        body = r.read()
+        c.close()
+        return r.status, body
+
+    try:
+        bad = ["/emulator/../secrets.example.yaml", "/emulator/../../../../../../etc/passwd",
+               "/emulator/%2e%2e/secrets.example.yaml", "/emulator/%2E%2E/%2e%2e/%2e%2e/etc/passwd",
+               "/emulator/..%2fsecrets.example.yaml", "/emulator//etc/passwd", "/emulator/%2fetc%2fpasswd",
+               "/../secret.txt", "/%2e%2e/secret.txt", "/..%2fsecret.txt", "//etc/passwd", "/%2fetc%2fpasswd",
+               "/4x3/../../secret.txt", "/4x3/", "/4x3", "/emulator/../emulator/../secrets.example.yaml"]
+        for p in bad:
+            status, body = get(p)
+            assert status == 404, (p, status)
+            assert b"secret" not in body and b"root:" not in body, p
+        assert get("/emulator/")[0] == 200
+        assert get("/emulator")[0] == 200
+        status, body = get("/emulator/index.html")
+        assert status == 200 and b"<" in body
+        status, body = get("/emulator/lp.js")
+        assert status == 200
+        status, body = get("/4x3/demo.lps")
+        assert status == 200 and body[:4] == b"LPS2"
+        assert get("/changes?since=-1")[0] == 200
+        assert get("/4x3/demo.lps", "POST")[0] in (404, 405, 501)
+        assert get("/4x3/demo.lps", "PUT")[0] in (404, 405, 501)
+    finally:
+        srv.shutdown()
