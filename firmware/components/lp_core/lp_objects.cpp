@@ -39,12 +39,34 @@ int64_t draw(const Param &p, Rng &r, const Values &v) {
 
 int32_t ms_of(int64_t q8) { return q8 <= 0 ? 0 : (int32_t) std::min<int64_t>(q8 >> 8, 1 << 30); }
 
-bool group_ok(const Scene &s, const std::vector<ObjRT> &rt, const Values &v, const Obj &o) {
-  if (o.group == NO_IDX) return true;
+bool in_group(const Obj &o, uint8_t g) { return o.group == g || o.group2 == g; }
+
+// Live instances (or, with `fresh_only`, those spawned in this step) of group g over all its objects.
+int group_count(const Scene &s, const std::vector<ObjRT> &rt, uint8_t g, bool fresh_only) {
   int n = 0;
-  for (size_t i = 0; i < s.objs.size(); i++)
-    if (s.objs[i].group == o.group) n += (int) objs_alive(rt[i]);
-  return (int64_t) n * 256 < eval_param(s.groups[o.group].max, v);
+  for (size_t i = 0; i < s.objs.size(); i++) {
+    if (!in_group(s.objs[i], g)) continue;
+    if (!fresh_only) n += (int) objs_alive(rt[i]);
+    else for (const ObjInst &in : rt[i].inst) n += in.alive && in.fresh;
+  }
+  return n;
+}
+
+// Room in every group of the object (the object's own groups: o.group, o.group2).
+bool group_ok(const Scene &s, const std::vector<ObjRT> &rt, const Values &v, const Obj &o) {
+  for (uint8_t g : {o.group, o.group2})
+    if (g != NO_IDX && (int64_t) group_count(s, rt, g, false) * 256 >= eval_param(s.groups[g].max, v)) return false;
+  return true;
+}
+
+// A group of the object is below its minimum and has not spawned anything in this step: spawn without the pause.
+bool group_forced(const Scene &s, const std::vector<ObjRT> &rt, const Values &v, const Obj &o) {
+  for (uint8_t g : {o.group, o.group2}) {
+    if (g == NO_IDX) continue;
+    int64_t mn = eval_param(s.groups[g].min, v);
+    if (mn > 0 && (int64_t) group_count(s, rt, g, false) * 256 < mn && !group_count(s, rt, g, true)) return true;
+  }
+  return false;
 }
 
 bool bbox_out(int64_t x, int64_t y, int sw, int sh, int cw, int ch) {
@@ -64,6 +86,7 @@ void pick_variant(const Obj &o, Rng &rng, ObjInst &in) {
 void spawn(const Scene &s, const Obj &o, ObjRT &r, ObjInst &in, const Values &v, uint32_t mask) {
   in = ObjInst();
   in.alive = true;
+  in.fresh = true;
   in.vis = in.mvis = cond_ok(s.conds, o.cond, mask) ? ONE : 0;
   pick_variant(o, r.rng, in);
   in.speed = (int32_t) draw(o.speed, r.rng, v);
@@ -185,7 +208,8 @@ void step_obj(const Scene &s, const Obj &o, std::vector<ObjRT> &rt, size_t oi, c
       if (o.behav != B_PASS) continue;
       in.wait = (int32_t) std::max<int64_t>(0, (int64_t) in.wait - dt);  // clamped: a long block must not wrap
       bool moves = o.speed.kind == 2 ? o.speed.hi > 0 : eval_param(o.speed, v) > 0;  // speed 0: no spawn
-      if (in.wait <= 0 && cond && moves && group_ok(s, rt, v, o)) spawn(s, o, r, in, v, mask);
+      if (cond && moves && group_ok(s, rt, v, o) && (in.wait <= 0 || group_forced(s, rt, v, o)))
+        spawn(s, o, r, in, v, mask);
       continue;
     }
     in.age_ms += dt;
@@ -329,6 +353,8 @@ void objs_init(const Scene &s, uint32_t seed, const Values &v, uint32_t mask, st
 }
 
 void objs_step(const Scene &s, const Values &v, uint32_t mask, std::vector<ObjRT> &rt, uint32_t dt_ms) {
+  for (ObjRT &r : rt)
+    for (ObjInst &in : r.inst) in.fresh = false;
   for (size_t i = 0; i < s.objs.size(); i++) {
     const Obj &o = s.objs[i];
     if (o.behav == B_NONE) continue;  // unknown behaviour kind (also for a follower): never spawns

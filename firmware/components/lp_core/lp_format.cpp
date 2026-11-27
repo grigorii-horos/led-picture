@@ -308,12 +308,14 @@ bool parse_obj(const uint8_t *q, size_t len, Scene &s, std::string &err) {
   auto pts = [&](size_t min) {
     if (i >= len) return fail(err, tooshort);
     size_t n = q[i++];
-    if (n < min || i + 8 * n != len) return fail(err, "OBJS object: bad point list");
+    if (n < min || i + 8 * n > len || len - i - 8 * n > 1) return fail(err, "OBJS object: bad point list");
+    if (len - i - 8 * n == 1) o.group2 = q[len - 1];  // optional trailing byte: the second group
     for (size_t k = 0; k < n; k++, i += 8) o.pts.push_back({(int32_t) rd32(q + i), (int32_t) rd32(q + i + 4)});
     return true;
   };
   if (bk == B_STILL) {
-    if (i + 8 != len) return fail(err, "OBJS Still size mismatch");
+    if (i + 8 != len && i + 9 != len) return fail(err, "OBJS Still size mismatch");
+    if (i + 9 == len) o.group2 = q[len - 1];
     o.pts.push_back({(int32_t) rd32(q + i), (int32_t) rd32(q + i + 4)});
     o.behav = B_STILL;
   } else if (bk == B_PASS) {
@@ -367,6 +369,11 @@ bool parse_objs(const uint8_t *p, size_t n, Scene &s, std::string &err) {
       Group g;
       size_t used = 0;
       if (!parse_param(q, len, used, g.max, err)) return false;
+      if (used < len) {  // optional second param: the minimum (an old file has none: 0)
+        size_t u2 = 0;
+        if (!parse_param(q + used, len - used, u2, g.min, err)) return false;
+        if (used + u2 != len) return fail(err, "OBJS group size mismatch");
+      }
       s.groups.push_back(std::move(g));
     } else if (kind == 3) {
       if (!parse_obj(q, len, s, err)) return false;
@@ -583,7 +590,7 @@ bool check_refs(Scene &s, std::string &err) {
     for (auto &p : m.p)
       if (badp(p)) return fail(err, "modifier param names an unknown value");
   for (auto &g : s.groups)
-    if (badp(g.max)) return fail(err, "group param names an unknown value");
+    if (badp(g.max) || badp(g.min)) return fail(err, "group param names an unknown value");
   for (size_t oi = 0; oi < s.objs.size(); oi++) {
     const Obj &o = s.objs[oi];
     if (o.spr >= s.sprites.size()) return fail(err, "object names an unknown sprite");
@@ -591,6 +598,8 @@ bool check_refs(Scene &s, std::string &err) {
     if (bad(o.cond)) return fail(err, "object names an unknown condition");
     if (o.motion > MOTION_TRAIL || o.blend > BLEND_SHADE) return fail(err, "object: unknown motion or blend");
     if (o.group != NO_IDX && o.group >= s.groups.size()) return fail(err, "object names an unknown group");
+    if (o.group2 != NO_IDX && (o.group == NO_IDX || o.group2 >= s.groups.size() || o.group2 == o.group))
+      return fail(err, "object names a second group that is unknown, the same, or has no first");
     for (auto &v : o.variants)
       if (v.kind == 0 && v.spr >= s.sprites.size()) return fail(err, "object variant names an unknown sprite");
     if (o.follow_mode > FOLLOW_LINK) return fail(err, "object: unknown follow mode");

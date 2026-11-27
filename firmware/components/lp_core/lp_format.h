@@ -73,7 +73,7 @@ struct Sprite {
   std::vector<uint8_t> rgba;  // nph * w * h * 4
 };
 
-struct Group { Param max; };
+struct Group { Param max, min; };  // min: constant 0 unless the record carries one
 
 struct Variant { uint8_t kind = 0, spr = 0, rgba[4] = {255, 255, 255, 255}; };  // kind 0 sprite, 1 tint
 
@@ -87,7 +87,7 @@ enum : uint8_t { NO_IDX = 0xFF };
 enum : int { MAX_ALIVE = 32 };
 
 struct Obj {
-  uint8_t spr = 0, layer = 0, motion = 0, blend = 0, group = NO_IDX, max_alive = 1;
+  uint8_t spr = 0, layer = 0, motion = 0, blend = 0, group = NO_IDX, group2 = NO_IDX, max_alive = 1;
   uint8_t follow = NO_IDX, follow_mode = FOLLOW_NONE;
   uint16_t cond = NO_COND, fade_ms = 1000;
   int32_t dx = 0, dy = 0;  // attach offset (q8 px)
@@ -195,7 +195,10 @@ void for_each_param(S &s, F f) {
   for (auto &b : s.brights) f(b);
   for (auto &m : s.mods)
     for (auto &p : m.p) f(p);
-  for (auto &g : s.groups) f(g.max);
+  for (auto &g : s.groups) {
+    f(g.max);
+    f(g.min);
+  }
   for (auto &o : s.objs)
     for (auto *p : {&o.speed, &o.pause, &o.dwell, &o.leave, &o.away}) f(*p);
   for (auto &o : s.psrcs)

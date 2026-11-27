@@ -16,6 +16,7 @@ namespace lp {
 
 struct ObjInst {
   bool alive = false, mirror = false, seen = false, ended = false, has_trail = false;
+  bool fresh = false;               // spawned in the current step (group minimums: one forced spawn per step)
   uint8_t spr = 0, tint[4] = {255, 255, 255, 255};
   uint8_t seg = 0, hstate = 0, tgt = 0;
   bool rev = false;

@@ -369,7 +369,8 @@ class Scene:
         self.layers = []
         self.tints = []      # (z, cond, fade_ms, rgba bytes)
         self.brights = []
-        self.sprites, self.groups, self.objs, self.lines = [], [], [], []   # objects (OBJS)
+        self.sprites, self.groups, self.objs, self.lines = [], [], [], []
+        self._group_objs = []   # objects (OBJS)
         self.surfaces, self.psrcs, self.warmup_ms = [], [], 0   # PART surfaces and sources, SCEN warmup
         self._next_z = 0
         self._vals, self._lits, self._lit_recs, self._conds = [], [], [], []
@@ -441,14 +442,24 @@ class Scene:
         self.sprites.append(sp)
         return sp
 
-    def group(self, name, max):
+    def group(self, name, max, min=0):
         """A group: objects made with group=it spawn only while fewer than `max` (a number or ByValue)
-        instances of the group are alive."""
+        instances of the group are alive. `min` (default 0, a number or ByValue): while fewer than `min` are
+        alive, a member that could spawn (its `when` holds, every group of it has room) spawns without waiting
+        for its pause, one per step; never above `max`. Only Pass members wait for a pause, so only they are
+        forced."""
         self._check_param(max)
+        self._check_param(min)
+        for what, p in (("max", max), ("min", min)):
+            if isinstance(p, (int, float)) and p < 0:
+                raise ValueError(f"group {what} must not be negative")
+        if isinstance(max, (int, float)) and isinstance(min, (int, float)) and min > max:
+            raise ValueError(f"group min {min} is above its max {max}")
         if len(self.groups) >= 254:
             raise ValueError("more than 254 groups")
         g = Group(len(self.groups), name)
-        self.groups.append((name, max))
+        self.groups.append((name, max, min))
+        self._group_objs.append(g)
         return g
 
     def _visible_off(self, sp, p, what):
@@ -549,11 +560,19 @@ class Scene:
         else:
             raise ValueError(f"behaviour {beh!r}: Still, Pass or Hover")
         li = self.layers.index(layer)
-        gi = 0xFF if group is None else group.index
+        gs = () if group is None else tuple(group) if isinstance(group, (tuple, list)) else (group,)
+        if len(gs) > 2:
+            raise ValueError("an object belongs to at most two groups")
+        if not all(any(g is h for h in self._group_objs) for g in gs):
+            raise ValueError("group= takes a group of this scene (Scene.group) or a tuple of two")
+        if len(gs) == 2 and gs[0] is gs[1]:
+            raise ValueError("an object names the same group twice")
+        gi = 0xFF if not gs else gs[0].index
+        g2 = bytes([gs[1].index]) if len(gs) == 2 else b""     # trailing optional byte after the behaviour
         head = struct.pack("<BBHHBBBBBBii", sprite.index, li, cond, fade_ms, MOTIONS[motion], BLENDS[blend], gi,
                            max_alive, follow, mode, dx, dy) + bytes([len(variants or [])]) + vrecs
         o = Obj(len(self.objs), sprite, layer, max_alive)
-        self.objs.append(head + bt)
+        self.objs.append(head + bt + g2)
         return o
 
     def line(self, a, b, rgba, layer):
@@ -930,7 +949,8 @@ class Scene:
         mods = b"".join(self._record(kind, payload) for layer in self.layers for kind, payload in layer.mods)
         objs = b"".join(self._record(1, bytes([len(sp.frames)]) + struct.pack("<HBB", sp.phase_ms, sp.w, sp.h)
                                      + b"".join(sp.frames)) for sp in self.sprites)
-        objs += b"".join(self._record(2, self._param(mx)) for _, mx in self.groups)
+        objs += b"".join(self._record(2, self._param(mx) + (b"" if isinstance(mn, (int, float)) and mn == 0
+                                                             else self._param(mn))) for _, mx, mn in self.groups)
         objs += b"".join(self._record(3, o) for o in self.objs) + b"".join(self._record(4, l) for l in self.lines)
         part = b"".join(self._record(1, sf) for sf in self.surfaces) + b"".join(self._record(2, ps) for ps in self.psrcs)
         evnt = b"".join(self._record(1, struct.pack("<i", r) + n.encode()) for n, r in self._vars) + \

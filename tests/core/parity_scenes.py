@@ -56,6 +56,18 @@ def objects():
     return sc
 
 
+def groups():
+    """Group minimum (by value) and objects in two groups."""
+    sc = Scene(W, H, seed=8)
+    sc.layer("bg").state([(0, 0, 30, 255)] * (CW * CH))
+    top = sc.layer("fx", z=4)
+    ga, gb = sc.group("a", 2, min=ByValue("n", {0: 1, 2: 2})), sc.group("b", 2)
+    sp = sc.sprite([[[WHITE, RED]]], 100)
+    for g in ((ga, gb), ga, gb):
+        sc.obj(sp, top, Pass([(-3, 3), (W + 3, 3)], speed=3, dir="fwd", pause=Range(2000, 9000)), group=g, max_alive=2)
+    return sc
+
+
 def particles():
     sc = Scene(W, H, seed=7)
     sc.layer("sky").state([(0, 0, 10, 255)] * (CW * CH))
@@ -107,6 +119,7 @@ SCENES = {
     "values": (values, VALUES_SETS),
     "modifiers": (modifiers, []),
     "objects": (objects, []),
+    "groups": (groups, ["--set", "n=0", "--set-at", "3000:n=2"]),
     "particles": (particles, []),
     "events": (events, []),
     "var_conds": (var_conds, []),

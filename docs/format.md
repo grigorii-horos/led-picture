@@ -231,14 +231,18 @@ coordinates (fractions allowed). An object's position is its sprite's **top-left
 - **sprite (1)**: `u8 phases, u16 phase_ms, u8 w, u8 h, RGBA8 x phases*w*h`. Phase = `(age / phase_ms) mod phases`.
   A record is at most 65535 bytes. `scene.sprite(phases, phase_ms=200, legend=None)`: phases = list of
   frames, a frame = list of rows, a row = list of colour tuples (or a string with `legend`).
-- **group (2)**: `param max`. `scene.group(name, max=Param)`.
+- **group (2)**: `param max [, param min]`. `scene.group(name, max=Param, min=Param=0)`. The `min` param is
+  optional and written only when it is not the constant 0, so a file without it (an older one) reads as min 0.
 - **object (3)**: `u8 sprite, u8 layer, u16 cond, u16 fade_ms, u8 motion (0 smooth, 1 snap, 2 trail),
   u8 blend (0 normal, 1 light, 2 shade), u8 group (0xFF none), u8 max_alive (1..32), u8 follow (0xFF none),
   u8 follow_mode (0 none, 1 attach, 2 link), i32 dx, i32 dy, u8 nvariants, nvariants x (u8 kind, u8 sprite,
   rgba), u8 behaviour kind, behaviour fields`. Behaviours: `1 Still`: `i32 x, i32 y`; `2 Pass`:
   `u8 flags (bit0 dir any, bit1 flip, bit2 speed at spawn), param speed, param pause, u8 n, n x (i32 x, i32 y)`; `3 Hover`:
   `param speed, param dwell, param leave_chance, param away, u8 n, n x (i32 x, i32 y)`. An **unknown
-  behaviour kind** keeps the object's index but it never spawns (counted warning).
+  behaviour kind** keeps the object's index but it never spawns (counted warning). After the behaviour fields
+  an object may carry **one optional trailing byte: its second group** (`u8 group2`, an object is in at most two
+  groups: `u8 group` is the first; absent = only the first; it needs a first group and differs from it).
+  `group=` takes a group or a tuple of two.
 - **line (4)**: `u8 layer, anchor a, anchor b, rgba`; anchor = `u8 kind (0 fixed, 1 object), u8 object,
   i32 x, i32 y` (fixed point, or offset from the object).
 
@@ -274,7 +278,16 @@ max_alive=1)`; `scene.line(a, b, rgba, layer)` (a, b: an object, `(object, dx, d
 - **Instances**: a pool of `max_alive` per object, sized at load; no allocation after. **Groups**: an
   object with a group spawns only while the number of live instances in the group (all its objects, away
   hovers included) times 256 is below the group's `max` (q8, may be `ByValue`); a max that falls does not
-  remove instances, it only stops new ones.
+  remove instances, it only stops new ones. An object in **two groups** counts in both and spawns only with room
+  in **every** one of them. **Minimum**: a Pass member whose `when` holds and whose groups all have room spawns
+  without waiting for its pause while the live instances of any of its groups, times 256, are below that group's
+  `min` (q8, may be `ByValue`); at most one such forced spawn per group per step (the objects are tried in record
+  order, and a spawn of any member of the group in the same step counts), so a minimum of 2 fills over two
+  steps; one spawn of an object in both groups serves both minimums. It never goes above `max` (room is
+  required first). The forced spawn is an ordinary one (same stream draws); the pause of the dead slot is simply
+  not waited for. Still and Hover members spawn at load and never wait, so a minimum does not concern them. Only
+  objects are counted: particle sources are not in groups (a live-particle count would need the particle
+  pools while objects step first, and a source is counted in particles, not in the old unit, a bubble column).
 - **attach=(parent, dx, dy)**: the child's instance k exists exactly while the parent's instance k
   does; its position is the parent's plus the offset; when the parent instance is mirrored (`flip`) the offset is mirrored (`parent width - dx - child width`) and so is the child's sprite (smoke stays on the chimney of a train running left); its fade is its own `when` times the
   parent's, so it fades with the parent's `when` and is gone when the parent is dropped. **link=other**:
