@@ -4,8 +4,9 @@ right edge. The old drawing is kept pixel for pixel (map states by season, the e
 the motion is redone with the scene model:
 
 - the kite (a 5-px diamond on whole pixels) hovers about the sky, drifting from spot to spot and stopping a moment,
-  faster in a breeze (weather 1); its tail flutters below it, leaning away from the wind (further in a breeze); a
-  faint string runs from the kid's hand to it (a line to the object);
+  in a breeze (weather 1) faster, wider and higher (a second kite with its own spots crossfades in); its tail
+  flutters below it, leaning away from the wind (further in a breeze); a faint string runs from the kid's hand to
+  it (a line to the object);
 - the kid and the kite are out only while it is light and dry;
 - the shared outdoor pieces (outdoors.py): sky by time and weather with twinkling stars, clouds, birds, the moon by
   its phase, rain clouds, rain / snow at three depths (snow lies on the hill and the tree), lightning by events,
@@ -17,7 +18,7 @@ import sys
 from pathlib import Path as _P
 sys.path.insert(0, str(_P(__file__).resolve().parents[2] / "tools" / "lib"))
 from ledlib import mix                                                   # noqa: E402
-from scene import Scene, ByValue, Hover                                  # noqa: E402
+from scene import Scene, Range, Hover                                    # noqa: E402
 import outdoors as od                                                    # noqa: E402
 
 W, H = 13, 11
@@ -56,9 +57,11 @@ HAND = (4, 6)
 KID = {(3, 6): (255, 190, 140), (3, 7): (40, 90, 255)}       # head, shirt (stands on the hilltop)
 KITE = {(0, -1): (255, 40, 40), (-1, 0): (255, 40, 40), (0, 0): (255, 220, 0), (1, 0): (40, 120, 255),
         (0, 1): (255, 40, 40)}
-# the kite's top-left pixel wanders over these spots (the old swing: calm x 6.4..8.6, y 1.2..2; a breeze wider,
-# x 5..9.6, y .4..1.6)
-SPOTS = [(7, 2), (8, 1), (7, 1), (9, 2), (8, 2), (9, 1), (6, 1), (8, 0), (6, 2)]
+# where the kite's top-left pixel wanders (the old swing): calm x 6.4..8.6, y 1.2..2; a breeze (weather 1) wider and
+# higher, x 5..9.6, y .4..1.6. One kite per look (speed px/s, dwell ms, spots, tail lean px per px)
+KITES = {"calm": ("!weather>=1", .7, 1800, [(7, 2), (8, 1), (7, 1), (8, 2), (6, 2), (9, 2), (6, 1), (9, 1)], .4),
+         "breeze": ("weather>=1", 1.5, 600, [(5, 1), (6, 0), (7, 1), (8, 0), (9, 1), (5, 0), (9, 0), (7, 0), (6, 1),
+                                            (8, 1)], .9)}
 TAIL_X, TAIL_Y, TAIL_W, TAIL_H = -4, 3, 6, 4      # the tail's box from the kite's top-left
 
 
@@ -89,19 +92,20 @@ def scene():
     # --- the hill and the tree (z 6), the evening / night shade (z 7)
     _, _, day = od.ground(sc, ground, z=6)
 
-    # --- the kid and the kite, while it is light and dry
-    kite = sc.layer("kite", z=8, when=od.OUTDOORS, fade_ms=2000)
+    # --- the kid and the kite, while it is light and dry; calm and breeze are two kites (own spots, speed, tail lean,
+    # string) on two layers that crossfade when the weather changes
+    kid_layer = sc.layer("kid", z=8, when=od.OUTDOORS, fade_ms=2000)
     kid = [(0, 0, 0, 0)] * (W * H)
     for (x, y), c in KID.items():
         kid[y * W + x] = od.lc(c)
-    kite.state(kid)
+    kid_layer.state(kid)
     body = sc.sprite([[[od.lc(KITE[(x - 1, y - 1)]) if (x - 1, y - 1) in KITE else (0, 0, 0, 0) for x in range(3)]
                        for y in range(3)]])
-    k = sc.obj(body, kite, Hover(SPOTS, speed=ByValue("weather", {0: .7, 1: 1.5}),
-                                 dwell=ByValue("weather", {0: 1800, 1: 600})), motion="snap")
-    sc.obj(tail_sprite(sc, .4), kite, attach=(k, TAIL_X, TAIL_Y), when="!weather>=1", fade_ms=800, motion="snap")
-    sc.obj(tail_sprite(sc, .9), kite, attach=(k, TAIL_X, TAIL_Y), when="weather>=1", fade_ms=800, motion="snap")
-    sc.line(HAND, (k, 1, 2), od.lc((235, 235, 240), .45, floor=0), kite)
+    for name, (cond, speed, dwell, spots, lean) in KITES.items():
+        layer = sc.layer(f"kite-{name}", z=8, when=od.OUTDOORS + "+" + cond, fade_ms=1500)
+        k = sc.obj(body, layer, Hover(spots, speed=speed, dwell=Range(dwell * .7, dwell * 1.3)), motion="snap")
+        sc.obj(tail_sprite(sc, lean), layer, attach=(k, TAIL_X, TAIL_Y), motion="snap")
+        sc.line(HAND, (k, 1, 2), od.lc((235, 235, 240), .45, floor=0), layer)
 
     # --- birds, rain / snow in front (snow lies on the hill and the tree), lightning, brightness
     od.birds(sc, sc.layer("birds", z=9), rows=(0, 1, 2), seed=31)

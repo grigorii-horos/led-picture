@@ -63,3 +63,22 @@ def test_runs_60s_at_every_value_combination(py, built, lpsim):
         last = json.loads(res.stdout.splitlines()[-1])
         assert last["t"] == 60000
         assert last["warnings"] == 0 and last["ignored"] == 0, (sets, last["warnings"], last["ignored"])
+
+
+def test_village_laundry_shows_with_wash(built, lpsim, tmp_path):
+    """bare flags are not in the value combinations: wash=true must draw the laundry (the line and the cloth by the
+    house, rows 7-8, x 1-3), and nothing there without it"""
+    from PIL import Image
+    if "village" not in built:
+        pytest.skip("no village generator")
+    frames = {}
+    for tag, sets in (("off", []), ("on", ["--set", "wash=true"])):
+        out = tmp_path / tag
+        out.mkdir()
+        lpsim(built["village"].path, "--ms", 3000, "--every", 3000, "--step", 40, "--seed", 1, "--out", out, *sets)
+        frames[tag] = Image.open(sorted(out.glob("frame_*.ppm"))[-1]).convert("RGB")
+    cells = [(1, 7), (2, 7), (3, 7), (2, 8), (3, 8)]
+    changed = [p for p in cells if frames["on"].getpixel(p) != frames["off"].getpixel(p)]
+    assert len(changed) == len(cells), changed
+    rest = [(x, y) for x in range(13) for y in range(11) if (x, y) not in cells and y >= 9]
+    assert all(frames["on"].getpixel(p) == frames["off"].getpixel(p) for p in rest)
