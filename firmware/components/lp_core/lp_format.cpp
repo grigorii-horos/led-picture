@@ -43,7 +43,9 @@ bool parse_layr(const uint8_t *p, size_t n, Scene &s, std::string &err) {
         if (!parse_param(p + i + 6, len - 6, used, l.dy, err)) return false;
       }
       s.layers.push_back(std::move(l));
-    }  // unknown kind: skipped (newer format)
+    } else {
+      s.warnings++;  // unknown record kind (a newer format): skipped, counted
+    }
     i += len;
   }
   return true;
@@ -67,6 +69,8 @@ bool parse_maps(const uint8_t *p, size_t n, Scene &s, std::string &err) {
       m.rgba.assign(p + i + 5, p + i + 5 + want);
       if (s.layers[li].states.size() >= MAX_STATES) return fail(err, "a layer has more than 8 map states");
       s.layers[li].states.push_back(std::move(m));
+    } else {
+      s.warnings++;
     }
     i += len;
   }
@@ -83,6 +87,8 @@ bool parse_vals(const uint8_t *p, size_t n, Scene &s, std::string &err) {
     if (kind == 1) {
       if (s.vals.size() >= (size_t) MAX_VALS) return fail(err, "more than 64 values");
       s.vals.emplace_back((const char *) p + i, len);
+    } else {
+      s.warnings++;
     }
     i += len;
   }
@@ -122,6 +128,8 @@ bool parse_cond(const uint8_t *p, size_t n, Scene &s, std::string &err) {
           return fail(err, "COND condition uses an unknown literal");
       }
       s.conds.push_back(c);
+    } else {
+      s.warnings++;
     }
     i += len;
   }
@@ -150,6 +158,8 @@ bool parse_fx(const uint8_t *p, size_t n, Scene &s, std::string &err) {
       size_t used = 0;
       if (!parse_param(p + i, len, used, pr, err)) return false;
       s.brights.push_back(std::move(pr));
+    } else {
+      s.warnings++;
     }
     i += len;
   }
@@ -157,9 +167,11 @@ bool parse_fx(const uint8_t *p, size_t n, Scene &s, std::string &err) {
 }
 
 // Target: u8 kind, 0 list (u16 n, n x (u16 x, u16 y)), 1 rect (u16 x, y, w, h), 2 mask (bitset over the
-// canvas). All canvas coordinates; resolved to sorted unique pixel indices.
+// canvas). All canvas coordinates; resolved to sorted unique pixel indices. An unknown kind (a newer format)
+// sets `unknown`: the caller skips the whole record.
 bool parse_target(const uint8_t *p, size_t n, size_t &used, const Scene &s, std::vector<uint32_t> &px,
-                  std::string &err) {
+                  bool &unknown, std::string &err) {
+  unknown = false;
   if (n < 1) return fail(err, "MODS target missing");
   const uint32_t cw = s.cw(), ch = s.ch();
   if (p[0] == 0) {
@@ -186,7 +198,8 @@ bool parse_target(const uint8_t *p, size_t n, size_t &used, const Scene &s, std:
       if (p[1 + (i >> 3)] & (1u << (i & 7))) px.push_back((uint32_t) i);
     used = 1 + bytes;
   } else {
-    return fail(err, "MODS unknown target kind");
+    unknown = true;
+    return true;
   }
   std::sort(px.begin(), px.end());
   px.erase(std::unique(px.begin(), px.end()), px.end());
@@ -210,7 +223,13 @@ bool parse_mods(const uint8_t *p, size_t n, Scene &s, std::string &err) {
       m.kind = kind;
       m.layer = q[0];
       if (m.layer >= s.layers.size()) return fail(err, "MODS record names an unknown layer");
-      if (!parse_target(q + o, len - o, used, s, m.px, err)) return false;
+      bool unknown = false;
+      if (!parse_target(q + o, len - o, used, s, m.px, unknown, err)) return false;
+      if (unknown) {  // a target kind of a newer format: the modifier is skipped, counted
+        s.warnings++;
+        i += len;
+        continue;
+      }
       o += used;
       // each target is at most the canvas; all of them together are capped (per-pixel state is sized from this)
       s.mod_px += (uint32_t) m.px.size();
@@ -269,7 +288,9 @@ bool parse_mods(const uint8_t *p, size_t n, Scene &s, std::string &err) {
       }
       if (o != len) return fail(err, "MODS record size mismatch");
       s.mods.push_back(std::move(m));
-    }  // unknown kind: skipped (newer format)
+    } else {
+      s.warnings++;  // unknown kind (newer format): skipped, counted
+    }
     i += len;
   }
   return true;
@@ -298,11 +319,14 @@ bool parse_obj(const uint8_t *q, size_t len, Scene &s, std::string &err) {
     if (i + 6 > len) return fail(err, tooshort);
     Variant v;
     v.kind = q[i];
-    if (v.kind == 0) v.spr = q[i + 1];
-    else if (v.kind == 1) memcpy(v.rgba, q + i + 2, 4);
-    else return fail(err, "OBJS object: unknown variant kind");
-    o.variants.push_back(v);
     i += 6;
+    if (v.kind == 0) v.spr = q[i - 5];
+    else if (v.kind == 1) memcpy(v.rgba, q + i - 4, 4);
+    else {
+      s.warnings++;  // a variant kind of a newer format: left out, the object keeps the others
+      continue;
+    }
+    o.variants.push_back(v);
   }
   if (i >= len) return fail(err, tooshort);
   uint8_t bk = q[i++];
@@ -348,12 +372,12 @@ bool parse_obj(const uint8_t *q, size_t len, Scene &s, std::string &err) {
 
 // A fixed anchor is clamped to the canvas plus LINE_SLACK pixels around it, an object offset to the canvas size
 // plus the slack either way: a line is drawn pixel by pixel, so a far anchor must not cost millions of steps.
-bool parse_anchor(const uint8_t *q, const Scene &s, Anchor &a, std::string &err) {
+void parse_anchor(const uint8_t *q, const Scene &s, Anchor &a) {
   a.kind = q[0];
   a.obj = q[1];
   a.x = (int32_t) rd32(q + 2);
   a.y = (int32_t) rd32(q + 6);
-  if (a.kind > 1) return fail(err, "OBJS line: unknown anchor kind");
+  if (a.kind > 1) return;  // a newer anchor kind: the caller skips the line
   const int32_t S = LINE_SLACK * 256, cw = s.cw() * 256, ch = s.ch() * 256;
   if (a.kind == 0) {
     a.x = std::max(-S, std::min(a.x, cw + S));
@@ -362,7 +386,6 @@ bool parse_anchor(const uint8_t *q, const Scene &s, Anchor &a, std::string &err)
     a.x = std::max(-cw - S, std::min(a.x, cw + S));
     a.y = std::max(-ch - S, std::min(a.y, ch + S));
   }
-  return true;
 }
 
 bool parse_objs(const uint8_t *p, size_t n, Scene &s, std::string &err) {
@@ -402,9 +425,11 @@ bool parse_objs(const uint8_t *p, size_t n, Scene &s, std::string &err) {
       if (s.lines.size() >= (size_t) MAX_LINES) return fail(err, "more than 64 lines");
       Line l;
       l.layer = q[0];
-      if (!parse_anchor(q + 1, s, l.a, err) || !parse_anchor(q + 11, s, l.b, err)) return false;
+      parse_anchor(q + 1, s, l.a);
+      parse_anchor(q + 11, s, l.b);
       memcpy(l.rgba, q + 21, 4);
-      s.lines.push_back(l);
+      if (l.a.kind > 1 || l.b.kind > 1) s.warnings++;  // a newer anchor kind: the line is skipped, counted
+      else s.lines.push_back(l);
     } else {
       s.warnings++;  // unknown record kind: skipped, counted
     }
@@ -739,7 +764,9 @@ bool parse_scene(const uint8_t *data, size_t len, Scene &out, std::string &err) 
       if (!parse_layr(&body[i], n, s, err)) return false;
     } else if (tag == TAG_MAPS) {
       if (!parse_maps(&body[i], n, s, err)) return false;
-    }  // other tags: later tasks; unknown tags: skipped
+    } else {
+      s.warnings++;  // a section of a newer format: skipped, counted
+    }
     i += n;
   }
   if (!check_refs(s, err)) return false;

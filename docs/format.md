@@ -54,7 +54,7 @@ loading (`not enough memory: ...`); `lpsim scene.lps --needed` prints it (and th
 
 ## Sections
 
-`u8 tag, u24 length, payload`. Unknown tag: skipped. A trailing partial section header
+`u8 tag, u24 length, payload`. Unknown tag: skipped and counted in `warnings()` (`"warnings"` in the lpsim trace). A trailing partial section header
 (1..3 bytes left at the end of the body) is an error, as is a section that overruns the body.
 
 | tag | name | state |
@@ -150,7 +150,11 @@ string keys select), `ByVar('wind', scale=10)`.
 
 ## Records
 
-Inside a section: `u8 kind, u16 length, payload`. Unknown kind: skipped. The length is u16, so a
+Inside a section: `u8 kind, u16 length, payload`. **Forward compatibility:** a record of an unknown kind, in
+any section, is skipped and counted in `warnings()`; so is a modifier with an unknown target kind, a line with
+an unknown anchor kind (the whole record is skipped) and an object variant of an unknown kind (left out, the
+object keeps its other variants). An older player thus loads a newer file and leaves out what it does not
+know. The length is u16, so a
 record is at most 65535 bytes. A map record is 5 + 4*(w+2m)*(h+2m) bytes, so the canvas holds at most
 16382 pixels (about 125x125 with margin 2, 128x128 without); `scene.py` refuses a bigger one.
 
@@ -196,7 +200,8 @@ payload = `u8 layer, target, kind fields`. The record index (file order) feeds t
 **Target** (canvas coordinates in the file): `u8 0, u16 n, n x (u16 x, u16 y)` a list; `u8 1, u16 x, y,
 w, h` a rectangle; `u8 2` + a bitset over the whole canvas (row-major, bit i = byte i/8, LSB first)
 a mask. The core resolves every form to a sorted, unique list of canvas pixels; a pixel outside the
-canvas, an empty target, an unknown layer or a size mismatch is an error (lpsim exit 2).
+canvas, an empty target, an unknown layer or a size mismatch is an error (lpsim exit 2); an unknown target
+kind skips the modifier (counted warning).
 **`scene.py` takes visible coordinates**: (0, 0) is the top-left LED, negatives and `x >= w`, `y >= h`
 reach into the margin (`-m .. w+m-1`) and are shifted by the margin when written; outside the canvas is
 a `ValueError`. Forms: `(x, y)`, a list of them, `Rect(x, y, w, h)`, `Mask(flags)` (visible w*h flags or

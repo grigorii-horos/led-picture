@@ -229,3 +229,115 @@ def test_needed_bytes_known_before_allocation(tmp_path, lpsim):
     assert r.returncode == 0, r.stderr
     n = json.loads(r.stdout)
     assert n["needed"] > 2 << 20 and "measured" not in n   # MBs: what the firmware compares with its free PSRAM
+
+
+# --- forward compatibility: unknown kinds and tags are skipped and counted ---------------------------------
+
+def every_section(tmp_path):
+    """a scene that writes all eleven sections"""
+    from scene import Plane
+    sc = Scene(4, 3, seed=5)
+    bg = sc.layer("bg")
+    bg.state([(10, 20, 30, 255)] * 12)
+    bg.state([(40, 0, 0, 255)] * 12, when="season=winter")
+    a = sc.layer("a")
+    a.state([(0, 0, 0, 0)] * 12)
+    a.blink((1, 1), 300, 300)
+    sc.tint((0, 0, 40, 60), when="time=night")
+    sc.brightness(0)
+    o = sc.obj(sc.sprite(dot()), a, Still((2, 1)), variants=[(255, 0, 0)])
+    sc.line(o, (0, 2), (0, 255, 0, 255), a)
+    surf = sc.surface(Rect(0, 2, 4, 1), 4)
+    sc.particles([W1], [Plane(a, surface=surf)], rate=2)
+    sc.warmup(500)
+    sc.var("v", 0)
+    sc.event(every_ms=700, var="v", to=1, rise_ms=50, hold=100, fall_ms=50)
+    fx = sc.layer("fx", z=9)
+    sc.clip([[(255, 0, 0, 255) if i == k else (0, 0, 0, 0) for i in range(12)] for k in range(2)], 100, fx,
+            loop=True)
+    p = tmp_path / "all.lps"
+    data = sc.write(p)
+    assert sorted(t for t, _ in sections(data)) == list(range(1, 12))
+    return data
+
+
+def frames(lpsim, path):
+    r = run(lpsim, path, "--ms", 2000, "--every", 100, "--trace")
+    assert r.returncode == 0, r.stderr
+    tr = [json.loads(l) for l in r.stdout.splitlines()]
+    return tr, [(f["px"], f["level"], f["objs"], f["vars"]) for f in tr]
+
+
+@pytest.mark.parametrize("tag", range(1, 12))
+def test_unknown_record_kind_skipped_and_counted(tmp_path, lpsim, tag):
+    data = every_section(tmp_path)
+    clean, want = frames(lpsim, tmp_path / "all.lps")
+    assert clean[0]["warnings"] == 0
+    secs = sections(data)
+    for s in secs:
+        if s[0] == tag:
+            s[1] += rec(99, b"future")
+    (tmp_path / "x.lps").write_bytes(assemble(data, secs))
+    tr, got = frames(lpsim, tmp_path / "x.lps")
+    assert tr[0]["warnings"] == 1
+    assert got == want
+
+
+def test_unknown_section_tag_skipped_and_counted(tmp_path, lpsim):
+    data = every_section(tmp_path)
+    _, want = frames(lpsim, tmp_path / "all.lps")
+    secs = sections(data)
+    secs.insert(3, [200, bytearray(rec(1, b"from the future"))])
+    secs.append([77, bytearray(b"")])
+    (tmp_path / "x.lps").write_bytes(assemble(data, secs))
+    tr, got = frames(lpsim, tmp_path / "x.lps")
+    assert tr[0]["warnings"] == 2
+    assert got == want
+
+
+def _patch_first(data, tag, kind, fn):
+    secs = sections(data)
+    for s in secs:
+        if s[0] == tag:
+            for j, k, ln in records(s[1]):
+                if k == kind:
+                    fn(s[1], j + 3, ln)
+                    break
+    return assemble(data, secs)
+
+
+def test_unknown_variant_kind_skipped(tmp_path, lpsim):
+    sc = Scene(4, 1, seed=1)
+    a = sc.layer("a")
+    sc.obj(sc.sprite(dot()), a, Still((1, 0)), variants=[(255, 0, 0), (0, 0, 255)])
+    data = sc.write(tmp_path / "v.lps")
+
+    def bad_variant(b, q, ln):
+        b[q + 21] = 9                     # the first variant's kind (after the 21-byte object head)
+    (tmp_path / "x.lps").write_bytes(_patch_first(data, 7, 3, bad_variant))
+    tr, _ = frames(lpsim, tmp_path / "x.lps")
+    assert tr[0]["warnings"] == 1
+    px = tr[-1]["px"]
+    assert px[3:6] == [0, 0, 255 * 256]   # only the known (blue) variant is left
+
+
+def test_unknown_target_and_anchor_kind_skip_their_record(tmp_path, lpsim):
+    sc = Scene(4, 3, seed=1)
+    a = sc.layer("a")
+    a.state([W1] * 12)
+    a.blink((1, 1), 300, 300)
+    o = sc.obj(sc.sprite(dot()), a, Still((2, 1)))
+    sc.line(o, (0, 2), (0, 255, 0, 255), a)
+    data = sc.write(tmp_path / "t.lps")
+
+    def bad_target(b, q, ln):
+        b[q + 1] = 9                      # after u8 layer: the target kind
+    (tmp_path / "x.lps").write_bytes(_patch_first(data, 6, 2, bad_target))
+    tr, _ = frames(lpsim, tmp_path / "x.lps")
+    assert tr[0]["warnings"] == 1
+
+    def bad_anchor(b, q, ln):
+        b[q + 1] = 9                      # after u8 layer: anchor a's kind
+    (tmp_path / "y.lps").write_bytes(_patch_first(data, 7, 4, bad_anchor))
+    tr, _ = frames(lpsim, tmp_path / "y.lps")
+    assert tr[0]["warnings"] == 1
