@@ -321,6 +321,23 @@ def sky(sc, horizon, z=0, stars=None):
     return L
 
 
+def over(d, t):
+    """the RGBA that, laid over d, gives t (both opaque); (0, 0, 0, 0) where nothing is needed (a veil solved per
+    pixel, so a static picture under it gives exactly the target)"""
+    if d[3] < 255 or t[3] < 255:
+        return (0, 0, 0, 0) if d == t else t
+    need = 0.0
+    for dv, tv in zip(d[:3], t[:3]):
+        if tv < dv:
+            need = max(need, (dv - tv) / dv)
+        elif tv > dv:
+            need = max(need, (tv - dv) / (255 - dv))
+    a8 = min(255, math.ceil(need * 255 - 1e-9))
+    if a8 <= 0:
+        return (0, 0, 0, 0)
+    return (*(max(0, min(255, round(dv + (tv - dv) * 255 / a8))) for dv, tv in zip(d[:3], t[:3])), a8)
+
+
 def ground(sc, draw, z, name="ground"):
     """The ground (scenery.ground): draw(season, x, y[, light]) -> a screen colour, None (sky) or (colour, 'lit')
     (not shaded: a lamp, snow catching the moonlight). Layer `name` at z holds a map state per season (the day
@@ -340,21 +357,6 @@ def ground(sc, draw, z, name="ground"):
                 return (c[0], 1.0)
             return (mix(c, sh[0], sh[1]) if sh else c, 1.0)
         return frame_px(render_overlay(smp))
-
-    def over(d, t):
-        """the RGBA that, laid over d, gives t (both opaque); (0, 0, 0, 0) where nothing is needed"""
-        if d[3] < 255 or t[3] < 255:
-            return (0, 0, 0, 0) if d == t else t
-        need = 0.0
-        for dv, tv in zip(d[:3], t[:3]):
-            if tv < dv:
-                need = max(need, (dv - tv) / dv)
-            elif tv > dv:
-                need = max(need, (tv - dv) / (255 - dv))
-        a8 = min(255, math.ceil(need * 255 - 1e-9))
-        if a8 <= 0:
-            return (0, 0, 0, 0)
-        return (*(max(0, min(255, round(dv + (tv - dv) * 255 / a8))) for dv, tv in zip(d[:3], t[:3])), a8)
 
     def group(frames):
         """{season: frame} -> [(frame, seasons)] with equal frames merged"""
