@@ -15,6 +15,19 @@ from ledlib import srgb, led, mix  # re-exported colour helpers
 __all__ = ["Scene", "Layer", "ByValue", "ByVar", "Range", "Rect", "Mask", "Still", "Pass", "Hover", "Sprite", "Obj", "Group", "Plane", "Opaque", "Surface",
            "parse_when", "chars", "srgb", "led", "mix"]
 
+# --- lint thresholds (docs/drawing.md) and the cost table (a first guess, calibrated on the board in Task 13) ---
+LINT_PART_ALIVE, LINT_OBJ_ALIVE = 64, 16
+LINT_WHITE_MIN, LINT_DARK_MAX = 250, 40
+COST_US = {
+    "pixel_layer": 0.04,      # per visible pixel per layer composed
+    "dynamic_layer": 12.0,    # per layer that has modifiers, objects, particles or clips (extra bookkeeping)
+    "mod_pixel": 0.9,         # per pixel a modifier targets
+    "obj_pixel": 0.5,         # per sprite pixel of every possible instance (max_alive x w x h)
+    "particle": 3.0,          # per particle of every source (max_alive)
+    "xt_pass": 0.05,          # per visible pixel per crosstalk pass (two passes: near and reflected)
+}
+XT_PASSES = 2
+
 NO_COND = 0xFFFF
 TAG_VALS, TAG_COND, TAG_LAYR, TAG_MAPS, TAG_FX, TAG_MODS, TAG_OBJS, TAG_PART, TAG_SCEN, TAG_EVNT, TAG_CLIP = 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11
 MAX_CLIPS, MAX_CLIP_BYTES = 16, 1 << 20
@@ -358,6 +371,7 @@ class Scene:
         self._fades = 0
         self._vars, self._events = [], []   # EVNT: (name, rest q8), event records
         self.clips = []                     # CLIP records
+        self._dyn = set()                   # layer indexes particles and clips draw on (for cost())
 
     def layer(self, name, z=None, when=None, fade_ms=1000, dy=0):
         """New layer. Layers are ordered by z only; z=None: above the layers added so far (0, 1, 2...).
@@ -676,6 +690,7 @@ class Scene:
                 raise ValueError("Plane: a layer of this scene")
             if pl.surface is not None and not isinstance(pl.surface, Surface):
                 raise ValueError("Plane: surface made by Scene.surface()")
+            self._dyn.add(self.layers.index(pl.layer))
             recs += struct.pack("<BHBBiii", self.layers.index(pl.layer), max(1, round(pl.share / total * 65535)),
                                 0xFF if pl.surface is None else pl.surface.index, 1 if pl.land == "scatter" else 0,
                                 _q8(pl.size), _q8(pl.speed), _q8(pl.bright))
@@ -730,6 +745,7 @@ class Scene:
             prev = cur
         if len(data) > MAX_CLIP_BYTES:
             raise ValueError(f"clip: {len(data)} bytes unpacked exceeds the 1 MiB limit")
+        self._dyn.add(self.layers.index(layer))
         self.clips.append(struct.pack("<BHBIIHHI", self.layers.index(layer), cond, mode, lo, hi, frame_ms, len(frames),
                                       len(data)) + zlib.compress(bytes(data), 9))
 
@@ -914,6 +930,117 @@ class Scene:
         data = head + zlib.compress(body, 9)
         Path(path).write_bytes(data)
         return data
+
+    # --- lint and cost -----------------------------------------------------------------------------------
+
+    def _state_px(self, rgba):
+        """canvas bytes -> list of (r, g, b, a) rows per canvas row"""
+        return [[tuple(rgba[4 * (y * self.cw + x):4 * (y * self.cw + x) + 4]) for x in range(self.cw)]
+                for y in range(self.ch)]
+
+    def lint(self):
+        """Style warnings from docs/drawing.md: a list of (code, message, where). Codes: white (all channels >= 250,
+        opaque, in a map state or sprite), dark (a fully opaque visible map pixel with max channel < 40), halfpixel (a
+        static detail on a line between two columns or rows: two neighbouring half-transparent pixels of one colour, at
+        least two long, with nothing beside them), partpool (a particle source with max_alive > 64), objpool (an object
+        with more than 16 instances)."""
+        out, m = [], self.margin
+        for layer in self.layers:
+            for si, (_, _, rgba) in enumerate(layer.states):
+                where = f"layer {layer.name!r} state {si}"
+                grid = self._state_px(rgba)
+                white = dark = None
+                nw = nd = 0
+                for y in range(self.h):
+                    for x in range(self.w):
+                        r, g, b, a = grid[y + m][x + m]
+                        if a == 255 and min(r, g, b) >= LINT_WHITE_MIN:
+                            nw += 1
+                            white = white or (x, y)
+                        if a == 255 and max(r, g, b) < LINT_DARK_MAX:
+                            nd += 1
+                            dark = dark or (x, y)
+                if nw:
+                    out.append(("white", f"{nw} pure white pixel(s) (bluish and the brightest: use a warm tone), first at {white}", where))
+                if nd:
+                    out.append(("dark", f"{nd} opaque pixel(s) with max channel < {LINT_DARK_MAX} (every LED a little lit), first at {dark}", where))
+                for (x, y, axis) in self._half_lines(grid):
+                    kind = "columns" if axis == "v" else "rows"
+                    out.append(("halfpixel", f"a line between two {kind} at ({x}, {y}): it splits 50/50 and fades; use whole pixels", where))
+        for si, sp in enumerate(self.sprites):
+            for fi, fr in enumerate(sp.frames):
+                for i in range(0, len(fr), 4):
+                    r, g, b, a = fr[i:i + 4]
+                    if a == 255 and min(r, g, b) >= LINT_WHITE_MIN:
+                        out.append(("white", "pure white pixel (bluish and the brightest: use a warm tone)", f"sprite {si} phase {fi}"))
+                        break
+        for i, ps in enumerate(self.psrcs):
+            if ps[3] > LINT_PART_ALIVE:
+                out.append(("partpool", f"max_alive {ps[3]} > {LINT_PART_ALIVE} is more than looks useful", f"particle source {i}"))
+        for i, o in enumerate(self.objs):
+            if o[9] > LINT_OBJ_ALIVE:
+                out.append(("objpool", f"max_alive {o[9]} > {LINT_OBJ_ALIVE} instances is more than looks useful", f"object {i}"))
+        return out
+
+    def _half_lines(self, grid):
+        """(x, y, 'v'|'h') of the first pixel of each half-pixel line run (visible coordinates)"""
+        def half(p):
+            return 96 <= p[3] <= 160
+
+        def same(p, q):
+            return all(abs(p[i] - q[i]) <= 24 for i in range(3))
+
+        def empty(x, y):
+            return not (0 <= x < self.cw and 0 <= y < self.ch) or grid[y][x][3] < 48
+        m, found = self.margin, []
+        for axis in ("v", "h"):
+            n_main, n_cross = (self.cw, self.ch) if axis == "v" else (self.ch, self.cw)
+            for main in range(n_main - 1):
+                run = 0
+                for cross in range(n_cross + 1):
+                    x, y = (main, cross) if axis == "v" else (cross, main)
+                    x2, y2 = (x + 1, y) if axis == "v" else (x, y + 1)
+                    ok = cross < n_cross and half(grid[y][x]) and half(grid[y2][x2]) and same(grid[y][x], grid[y2][x2])
+                    if ok:
+                        bx, by = (x - 1, y) if axis == "v" else (x, y - 1)
+                        ax, ay = (x2 + 1, y2) if axis == "v" else (x2, y2 + 1)
+                        ok = empty(bx, by) and empty(ax, ay)
+                    if ok:
+                        run += 1
+                    else:
+                        if run >= 2:
+                            sx, sy = (main, cross - run) if axis == "v" else (cross - run, main)
+                            found.append((sx - m, sy - m, axis))
+                        run = 0
+        return found
+
+    def cost(self, crosstalk=False):
+        """Estimated microseconds per frame on the board, from the per-feature table COST_US (a first guess, calibrated in
+        Task 13): visible pixels x layers composed, dynamic layers, modifier pixels, object instance pixels (max_alive
+        x sprite size), particles (max_alive of every source), crosstalk passes (when on)."""
+        c, t = self.w * self.h, COST_US
+        us = c * len(self.layers) * t["pixel_layer"]
+        dyn = {self.layers.index(l) for l in self.layers if l.mods} | {o[1] for o in self.objs} | self._dyn
+        for ps in self.psrcs:
+            us += ps[3] * t["particle"]
+        for i, o in enumerate(self.objs):
+            sp = self.sprites[o[0]]
+            us += o[9] * sp.w * sp.h * t["obj_pixel"]
+        for layer in self.layers:
+            for _, payload in layer.mods:
+                us += self._target_pixels(payload[1:]) * t["mod_pixel"]
+        us += len(dyn) * t["dynamic_layer"]
+        if crosstalk:
+            us += c * XT_PASSES * t["xt_pass"]
+        return us
+
+    @staticmethod
+    def _target_pixels(b):
+        if b[0] == 0:
+            return struct.unpack_from("<H", b, 1)[0]
+        if b[0] == 1:
+            return struct.unpack_from("<HHHH", b, 1)[2] * struct.unpack_from("<HHHH", b, 1)[3]
+        return sum(bin(v).count("1") for v in b[1:])
 
     @staticmethod
     def _section(tag, payload):

@@ -60,6 +60,11 @@
     </div>
     <div id="drop">Drop <code>.lps</code> files here or <label style="cursor:pointer;color:var(--acc)">choose them<input id="pick" type="file" accept=".lps" multiple hidden></label></div>
     <div id="files" class="row"></div>
+    <div class="row" title="Polls tools/scenes.py build --serve; reloads the open scene when it is rebuilt">
+      <label><input type="checkbox" id="live"> live</label>
+      <input id="livehost" value="127.0.0.1:8765" size="16" spellcheck="false">
+      <span id="livest" style="color:var(--dim);font-size:12px"></span>
+    </div>
     <div id="err"></div>
   </section>
   <aside class="panel">
@@ -325,6 +330,39 @@ window.lpReady = (typeof createLP === "function" ? createLP() : Promise.reject(n
     $("err").textContent = "wasm core failed to load: " + e;
     throw e;
   });
+
+// live reload: poll `tools/scenes.py build --serve` (GET /changes?since=N long-polls); when the open scene was rebuilt
+// fetch its .lps and reload it through loadSceneBytes (values the user set are kept)
+let liveGen = 0;
+function liveStatus(t) { $("livest").textContent = t; }
+async function livePoll() {
+  const gen = ++liveGen;
+  let since = -1, seen = {};
+  liveStatus("connecting...");
+  while ($("live").checked && gen === liveGen) {
+    const host = $("livehost").value.trim() || "127.0.0.1:8765";
+    try {
+      const r = await fetch(`http://${host}/changes?since=${since}`, {cache: "no-store"});
+      const j = await r.json();
+      since = j.version;
+      liveStatus(`connected, version ${j.version}`);
+      const key = Object.keys(j.scenes).find(k => k.endsWith("/" + curName));
+      if (key && curName && seen[key] !== j.scenes[key]) {
+        const first = !(key in seen);
+        seen[key] = j.scenes[key];
+        if (!first || j.scenes[key] > 0) {
+          const b = await (await fetch(`http://${host}/${key}.lps`, {cache: "no-store"})).arrayBuffer();
+          if (gen === liveGen && loadSceneBytes(curName, new Uint8Array(b))) liveStatus(`reloaded ${curName} (version ${j.version})`);
+        }
+      }
+    } catch (e) {
+      liveStatus("no server, retrying...");
+      await new Promise(r => setTimeout(r, 2000));
+    }
+  }
+  if (gen === liveGen) liveStatus("");
+}
+$("live").onchange = () => { liveGen++; if ($("live").checked) livePoll(); else liveStatus(""); };
 window.lpAdvance = advance;
 window.loadSceneBytes = loadSceneBytes;
 requestAnimationFrame(tick);
