@@ -1,0 +1,112 @@
+// lpsim: host simulator for the LPS2 scene core (same sources as the firmware).
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <zlib.h>
+
+#include <algorithm>
+#include <string>
+#include <vector>
+
+#include "lp_scene.h"
+
+static bool host_inflate(const uint8_t *src, size_t n, uint8_t *dst, size_t dst_len) {
+  uLongf out = dst_len;
+  return uncompress(dst, &out, src, n) == Z_OK && out == dst_len;
+}
+
+static void usage(FILE *f) {
+  fprintf(f,
+          "Usage: lpsim scene.lps [--seed N] [--set k=v ...] [--set-at MS:k=v ...] [--ms T]\n"
+          "             [--every MS] [--out DIR] [--trace] [--no-cache]\n"
+          "       lpsim --rng SEED INDEX PURPOSE N\n");
+}
+
+struct SetAt { uint32_t t; std::string k, v; bool applied; };
+
+int main(int argc, char **argv) {
+  if (argc >= 6 && !strcmp(argv[1], "--rng")) {
+    lp::Rng r = lp::stream(strtoul(argv[2], 0, 0), strtoul(argv[3], 0, 0), strtoul(argv[4], 0, 0));
+    for (long i = 0, n = atol(argv[5]); i < n; i++) printf("%u\n", r.next());
+    return 0;
+  }
+  const char *path = nullptr, *outdir = nullptr;
+  bool have_seed = false, trace = false, cache = true;
+  uint32_t seed = 0, total = 0, every = 40;
+  std::vector<std::pair<std::string, std::string>> sets;
+  std::vector<SetAt> sets_at;
+  for (int i = 1; i < argc; i++) {
+    std::string a = argv[i];
+    auto need = [&]() -> const char * {
+      if (i + 1 >= argc) { usage(stderr); exit(2); }
+      return argv[++i];
+    };
+    if (a == "-h") { usage(stdout); return 0; }
+    else if (a == "--seed") { seed = strtoul(need(), 0, 0); have_seed = true; }
+    else if (a == "--ms") total = strtoul(need(), 0, 0);
+    else if (a == "--every") every = std::max(1ul, strtoul(need(), 0, 0));
+    else if (a == "--out") outdir = need();
+    else if (a == "--trace") trace = true;
+    else if (a == "--no-cache") cache = false;
+    else if (a == "--set" || a == "--set-at") {
+      std::string kv = need();
+      uint32_t t = 0;
+      if (a == "--set-at") {
+        size_t c = kv.find(':');
+        if (c == std::string::npos) { usage(stderr); return 2; }
+        t = strtoul(kv.substr(0, c).c_str(), 0, 0);
+        kv = kv.substr(c + 1);
+      }
+      size_t e = kv.find('=');
+      if (e == std::string::npos) { usage(stderr); return 2; }
+      if (a == "--set") sets.push_back({kv.substr(0, e), kv.substr(e + 1)});
+      else sets_at.push_back({t, kv.substr(0, e), kv.substr(e + 1), false});
+    } else if (a[0] != '-' && !path) path = argv[i];
+    else { fprintf(stderr, "lpsim: unknown argument '%s'\n", argv[i]); usage(stderr); return 2; }
+  }
+  if (!path) { usage(stderr); return 2; }
+  if (!outdir) trace = true;
+
+  FILE *f = fopen(path, "rb");
+  if (!f) { fprintf(stderr, "lpsim: cannot open %s\n", path); return 2; }
+  std::vector<uint8_t> data;
+  uint8_t buf[4096];
+  size_t n;
+  while ((n = fread(buf, 1, sizeof buf, f)) > 0) data.insert(data.end(), buf, buf + n);
+  fclose(f);
+
+  lp::set_inflate(host_inflate);
+  lp::Player p;
+  std::string err;
+  if (!p.load(data.data(), data.size(), err)) {
+    fprintf(stderr, "lpsim: %s: %s\n", path, err.c_str());
+    return 2;
+  }
+  if (have_seed) p.reseed(seed);
+  p.set_cache_enabled(cache);
+  for (auto &kv : sets) p.set_value(kv.first, kv.second);
+
+  lp::Frame fr;
+  int idx = 0;
+  for (uint32_t t = 0; t <= total; t += every, idx++) {
+    for (auto &s : sets_at)
+      if (!s.applied && s.t <= t) { p.set_value(s.k, s.v); s.applied = true; }
+    p.render(fr);
+    if (trace) {
+      printf("{\"t\":%u,\"rebuilds\":%u,\"px\":[", t, p.cache_rebuilds());
+      for (size_t i = 0; i < fr.px.size(); i++) printf(i ? ",%u" : "%u", fr.px[i]);
+      printf("]}\n");
+    }
+    if (outdir) {
+      char name[512];
+      snprintf(name, sizeof name, "%s/frame_%05d.ppm", outdir, idx);
+      FILE *o = fopen(name, "wb");
+      if (!o) { fprintf(stderr, "lpsim: cannot write %s\n", name); return 2; }
+      fprintf(o, "P6\n%d %d\n255\n", fr.w, fr.h);
+      for (uint16_t v : fr.px) fputc(std::min(255, (v + 128) >> 8), o);
+      fclose(o);
+    }
+    p.step(every);
+  }
+  return 0;
+}
