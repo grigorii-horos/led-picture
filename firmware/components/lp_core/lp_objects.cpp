@@ -1,0 +1,350 @@
+#include "lp_objects.h"
+
+#include <algorithm>
+
+namespace lp {
+
+namespace {
+
+const uint32_t ONE = 65536;
+const uint64_t DEN = 255ull * ONE;
+
+uint32_t rate(uint32_t dt, uint32_t fade_ms) {
+  if (!fade_ms) return ONE;
+  uint64_t r = ((uint64_t) dt * ONE + fade_ms - 1) / fade_ms;
+  return r > ONE ? ONE : (uint32_t) r;
+}
+
+void approach(uint32_t &v, uint32_t target, uint32_t r) {
+  if (v < target) v = std::min(target, v + r);
+  else if (v > target) v = v > target + r ? v - r : target;
+}
+
+int64_t isqrt(int64_t v) {
+  if (v <= 0) return 0;
+  int64_t r = v, x = (r + 1) / 2;
+  while (x < r) { r = x; x = (r + v / r) / 2; }
+  return r;
+}
+
+int64_t rnd(int64_t q8) { return (q8 + 128) >> 8; }
+
+// a Range is drawn from the object's stream, anything else is evaluated now (q8)
+int64_t draw(const Param &p, Rng &r, const Values &v) {
+  if (p.kind == 2) return p.lo + (int64_t) r.range(0, (uint32_t) (p.hi - p.lo));
+  return eval_param(p, v);
+}
+
+int32_t ms_of(int64_t q8) { return q8 <= 0 ? 0 : (int32_t) std::min<int64_t>(q8 >> 8, 1 << 30); }
+
+bool group_ok(const Scene &s, const std::vector<ObjRT> &rt, const Values &v, const Obj &o) {
+  if (o.group == NO_IDX) return true;
+  int n = 0;
+  for (size_t i = 0; i < s.objs.size(); i++)
+    if (s.objs[i].group == o.group) n += (int) objs_alive(rt[i]);
+  return (int64_t) n * 256 < eval_param(s.groups[o.group].max, v);
+}
+
+bool bbox_out(int64_t x, int64_t y, int sw, int sh, int cw, int ch) {
+  int64_t xl = x >> 8, xh = ((x + 255) >> 8) + sw - 1, yl = y >> 8, yh = ((y + 255) >> 8) + sh - 1;
+  return xh < 0 || xl >= cw || yh < 0 || yl >= ch;
+}
+
+void pick_variant(const Obj &o, Rng &rng, ObjInst &in) {
+  in.spr = o.spr;
+  for (int c = 0; c < 4; c++) in.tint[c] = 255;
+  if (o.variants.empty()) return;
+  const Variant &v = o.variants[rng.range(0, (uint32_t) o.variants.size() - 1)];
+  if (v.kind == 0) in.spr = v.spr;
+  else for (int c = 0; c < 4; c++) in.tint[c] = v.rgba[c];
+}
+
+void spawn(const Scene &s, const Obj &o, ObjRT &r, ObjInst &in, const Values &v, uint32_t mask) {
+  in = ObjInst();
+  in.alive = true;
+  in.vis = in.mvis = cond_ok(s.conds, o.cond, mask) ? ONE : 0;
+  pick_variant(o, r.rng, in);
+  in.speed = (int32_t) draw(o.speed, r.rng, v);
+  size_t n = o.pts.size();
+  if (o.behav == B_PASS) {
+    in.rev = o.dir_any && (r.rng.next() >> 7 & 1);
+    const Pt2 &a = o.pts[in.rev ? n - 1 : 0], &b = o.pts[in.rev ? 0 : n - 1];
+    in.x = a.x;
+    in.y = a.y;
+    in.mirror = o.flip && b.x < a.x;
+  } else {
+    in.x = o.pts[0].x;
+    in.y = o.pts[0].y;
+    if (o.behav == B_HOVER) {
+      in.hstate = 1;
+      in.timer = ms_of(draw(o.dwell, r.rng, v));
+    }
+  }
+  in.snx = (int32_t) rnd(in.x);
+  in.sny = (int32_t) rnd(in.y);
+}
+
+bool move_to(ObjInst &in, int64_t tx, int64_t ty, int64_t step) {
+  int64_t dx = tx - in.x, dy = ty - in.y, d = isqrt(dx * dx + dy * dy);
+  if (step >= d) { in.x = tx; in.y = ty; return true; }
+  in.x += dx * step / d;
+  in.y += dy * step / d;
+  return false;
+}
+
+void move_pass(const Obj &o, ObjInst &in, int64_t adv) {
+  int n = (int) o.pts.size();
+  in.seg_t += adv;
+  int64_t len;
+  const Pt2 *a, *b;
+  for (;;) {
+    a = &o.pts[in.rev ? n - 1 - in.seg : in.seg];
+    b = &o.pts[in.rev ? n - 2 - in.seg : in.seg + 1];
+    int64_t dx = b->x - a->x, dy = b->y - a->y;
+    len = isqrt(dx * dx + dy * dy);
+    if (in.seg_t >= len && in.seg < n - 2) { in.seg_t -= len; in.seg++; continue; }
+    break;
+  }
+  in.ended = in.seg == n - 2 && in.seg_t >= len;
+  if (!len) { in.x = b->x; in.y = b->y; return; }
+  in.x = a->x + (int64_t) (b->x - a->x) * in.seg_t / len;  // past the end it goes on straight
+  in.y = a->y + (int64_t) (b->y - a->y) * in.seg_t / len;
+}
+
+void move_hover(const Scene &s, const Obj &o, ObjRT &r, ObjInst &in, const Values &v, int64_t adv, uint32_t dt) {
+  const Sprite &sp = s.sprites[in.spr];
+  size_t n = o.pts.size();
+  if (in.hstate == 0 || in.hstate == 2) {
+    int64_t tx = in.hstate == 0 ? o.pts[in.tgt].x : in.ex, ty = in.hstate == 0 ? o.pts[in.tgt].y : in.ey;
+    if (move_to(in, tx, ty, adv)) {
+      if (in.hstate == 0) { in.hstate = 1; in.timer = ms_of(draw(o.dwell, r.rng, v)); }
+      else { in.hstate = 3; in.timer = ms_of(draw(o.away, r.rng, v)); }
+    }
+  } else if (in.hstate == 1) {
+    in.timer -= (int32_t) dt;
+    if (in.timer > 0) return;
+    int64_t chance = std::max<int64_t>(0, std::min<int64_t>(256, eval_param(o.leave, v)));
+    if ((int64_t) (r.rng.next() & 255) < chance) {
+      int64_t cw = s.cw() * 256, ch = s.ch() * 256, dl = in.x, dr = cw - in.x, dtp = in.y, db = ch - in.y;
+      int64_t m = std::min(std::min(dl, dr), std::min(dtp, db));
+      in.ex = in.x;
+      in.ey = in.y;
+      if (m == dl) in.ex = -(int64_t) (sp.w + 2) * 256;
+      else if (m == dr) in.ex = cw + 2 * 256;
+      else if (m == dtp) in.ey = -(int64_t) (sp.h + 2) * 256;
+      else in.ey = ch + 2 * 256;
+      in.hstate = 2;
+    } else {
+      if (n > 1) in.tgt = (uint8_t) ((in.tgt + 1 + r.rng.range(0, (uint32_t) n - 2)) % n);
+      in.hstate = 0;
+    }
+  } else {
+    in.timer -= (int32_t) dt;
+    if (in.timer <= 0) {
+      in.tgt = (uint8_t) r.rng.range(0, (uint32_t) n - 1);
+      in.hstate = 0;
+    }
+  }
+}
+
+void step_follower(const Scene &s, const Obj &o, ObjRT &r, const ObjRT &m, const Values &v, uint32_t mask,
+                   uint32_t dt) {
+  for (size_t k = 0; k < r.inst.size(); k++) {
+    ObjInst &in = r.inst[k];
+    const ObjInst &p = m.inst[k];
+    if (!p.alive) { in.alive = false; continue; }
+    if (!in.alive) {
+      in = ObjInst();
+      in.alive = true;
+      in.vis = cond_ok(s.conds, o.cond, mask) ? ONE : 0;
+      pick_variant(o, r.rng, in);
+    }
+    in.age_ms = p.age_ms;
+    if (o.follow_mode == FOLLOW_ATTACH) { in.x = p.x + o.dx; in.y = p.y + o.dy; }
+    else { in.x = o.pts[0].x; in.y = o.pts[0].y; }
+    approach(in.vis, cond_ok(s.conds, o.cond, mask) ? ONE : 0, rate(dt, o.fade_ms));
+    in.mvis = (uint32_t) ((uint64_t) in.vis * p.mvis / ONE);
+  }
+  (void) v;
+}
+
+void step_obj(const Scene &s, const Obj &o, std::vector<ObjRT> &rt, size_t oi, const Values &v, uint32_t mask,
+              uint32_t dt) {
+  ObjRT &r = rt[oi];
+  bool cond = cond_ok(s.conds, o.cond, mask);
+  for (ObjInst &in : r.inst) {
+    if (!in.alive) {
+      if (o.behav != B_PASS) continue;
+      in.wait -= (int32_t) dt;
+      if (in.wait <= 0 && cond && group_ok(s, rt, v, o)) spawn(s, o, r, in, v, mask);
+      continue;
+    }
+    in.age_ms += dt;
+    approach(in.vis, cond ? ONE : 0, rate(dt, o.fade_ms));
+    in.mvis = in.vis;
+    if (o.behav == B_STILL) continue;
+    int64_t sp = o.speed.kind == 2 ? in.speed : eval_param(o.speed, v);
+    int64_t tot = (sp > 0 ? sp * dt : 0) + in.carry, adv = tot / 1000;  // the remainder carries over
+    in.carry = (int32_t) (tot % 1000);
+    if (o.behav == B_PASS) move_pass(o, in, adv);
+    else move_hover(s, o, r, in, v, adv, dt);
+    if (o.motion == MOTION_TRAIL) {
+      int32_t sx = (int32_t) rnd(in.x), sy = (int32_t) rnd(in.y);
+      if (sx != in.snx || sy != in.sny) {
+        in.has_trail = true;
+        in.tx = in.snx;
+        in.ty = in.sny;
+        in.trail_age = 0;
+        int64_t step_ms = sp > 0 ? 1000 * 256 / sp : 200;
+        in.trail_ms = (uint32_t) std::max<int64_t>(1, std::min<int64_t>(200, step_ms * 6 / 10));
+        in.snx = sx;
+        in.sny = sy;
+      } else if (in.has_trail) {
+        in.trail_age += dt;
+        if (in.trail_age >= in.trail_ms) in.has_trail = false;
+      }
+    }
+    if (o.behav == B_PASS) {
+      const Sprite &spr = s.sprites[in.spr];
+      bool out = bbox_out(in.x, in.y, spr.w, spr.h, s.cw(), s.ch());
+      if (!out) in.seen = true;
+      if (out && (in.seen || in.ended) && !in.has_trail) {
+        in.alive = false;
+        in.wait = ms_of(draw(o.pause, r.rng, v));
+      }
+    }
+  }
+}
+
+// One blended contribution to a canvas pixel: A = sum of weight * alpha (scale 255 * 65536), S = the same
+// times colour (0..255).
+void blend_px(uint16_t *d, uint64_t A, const uint64_t *S, uint8_t mode) {
+  if (A > DEN) A = DEN;
+  for (int c = 0; c < 3; c++) {
+    uint64_t dc = d[c], v;
+    if (mode == BLEND_LIGHT) v = std::min<uint64_t>(65535, dc + (S[c] * 256 + DEN / 2) / DEN);
+    else if (mode == BLEND_SHADE) v = (dc * (DEN * 255 - A * 255 + S[c]) + DEN * 255 / 2) / (DEN * 255);
+    else v = (S[c] * 256 + dc * (DEN - A) + 127ull * ONE) / DEN;
+    d[c] = (uint16_t) std::min<uint64_t>(v, 65535);
+  }
+}
+
+// The sprite phase laid over the canvas at (px, py) q8: whole pixels (snap) or bilinear, the premultiplied
+// sprite resampled so a solid interior stays solid; weights (1-|dx|)(1-|dy|).
+void draw_sprite(uint16_t *canvas, int cw, int ch, const Sprite &sp, int phase, const uint8_t *tint, bool mirror,
+                 int64_t px, int64_t py, bool snap, uint32_t alpha, uint8_t blend) {
+  int64_t x0 = snap ? rnd(px) : px >> 8, y0 = snap ? rnd(py) : py >> 8;
+  int fx = snap ? 0 : (int) (px & 255), fy = snap ? 0 : (int) (py & 255);
+  const uint8_t *img = sp.rgba.data() + (size_t) phase * sp.w * sp.h * 4;
+  for (int64_t Y = y0; Y <= y0 + sp.h - (fy ? 0 : 1); Y++) {
+    if (Y < 0 || Y >= ch) continue;
+    for (int64_t X = x0; X <= x0 + sp.w - (fx ? 0 : 1); X++) {
+      if (X < 0 || X >= cw) continue;
+      uint64_t A = 0, S[3] = {0, 0, 0};
+      for (int ty = 0; ty < 2; ty++) {
+        int64_t sy = Y - y0 - ty;
+        uint32_t wy = ty ? fy : 256 - fy;
+        if (!wy || sy < 0 || sy >= sp.h) continue;
+        for (int tx = 0; tx < 2; tx++) {
+          int64_t sx = X - x0 - tx;
+          uint32_t wx = tx ? fx : 256 - fx;
+          if (!wx || sx < 0 || sx >= sp.w) continue;
+          const uint8_t *p = img + ((size_t) sy * sp.w + (mirror ? sp.w - 1 - sx : sx)) * 4;
+          uint64_t w = (uint64_t) wx * wy * alpha / ONE;
+          uint64_t pa = (uint64_t) p[3] * tint[3] / 255;
+          A += w * pa;
+          for (int c = 0; c < 3; c++) S[c] += w * pa * ((uint32_t) p[c] * tint[c] / 255);
+        }
+      }
+      if (A) blend_px(canvas + ((size_t) Y * cw + X) * 3, A, S, blend);
+    }
+  }
+}
+
+bool anchor_pos(const Scene &s, const std::vector<ObjRT> &rt, const Anchor &a, int64_t &x, int64_t &y, uint32_t &vis) {
+  if (a.kind == 0) { x = a.x; y = a.y; return true; }
+  for (const ObjInst &in : rt[a.obj].inst)
+    if (in.alive && in.mvis) { x = in.x + a.x; y = in.y + a.y; vis = std::min(vis, in.mvis); return true; }
+  (void) s;
+  return false;
+}
+
+void draw_line(const Scene &s, const std::vector<ObjRT> &rt, const Line &l, uint32_t lvis, uint16_t *canvas) {
+  int64_t ax, ay, bx, by;
+  uint32_t vis = ONE;
+  if (!anchor_pos(s, rt, l.a, ax, ay, vis) || !anchor_pos(s, rt, l.b, bx, by, vis)) return;
+  uint64_t A = (uint64_t) l.rgba[3] * ((uint64_t) vis * lvis / ONE);
+  if (!A) return;
+  uint64_t S[3] = {A * l.rgba[0], A * l.rgba[1], A * l.rgba[2]};
+  int64_t x = rnd(ax), y = rnd(ay), x1 = rnd(bx), y1 = rnd(by);
+  int64_t dx = std::abs(x1 - x), dy = -std::abs(y1 - y), sx = x < x1 ? 1 : -1, sy = y < y1 ? 1 : -1, err = dx + dy;
+  const int cw = s.cw(), ch = s.ch();
+  for (;;) {
+    if (x >= 0 && x < cw && y >= 0 && y < ch) blend_px(canvas + ((size_t) y * cw + x) * 3, A, S, BLEND_NORMAL);
+    if (x == x1 && y == y1) break;
+    int64_t e2 = 2 * err;
+    if (e2 >= dy) { err += dy; x += sx; }
+    if (e2 <= dx) { err += dx; y += sy; }
+  }
+}
+
+}  // namespace
+
+unsigned objs_alive(const ObjRT &r) {
+  unsigned n = 0;
+  for (const ObjInst &in : r.inst) n += in.alive;
+  return n;
+}
+
+void objs_alloc(const Scene &s, std::vector<ObjRT> &rt) {
+  rt.assign(s.objs.size(), ObjRT());
+  for (size_t i = 0; i < s.objs.size(); i++) rt[i].inst.assign(s.objs[i].max_alive, ObjInst());
+}
+
+void objs_init(const Scene &s, uint32_t seed, const Values &v, uint32_t mask, std::vector<ObjRT> &rt) {
+  for (size_t i = 0; i < s.objs.size(); i++) {
+    const Obj &o = s.objs[i];
+    ObjRT &r = rt[i];
+    r.rng = stream(seed, (uint32_t) i, 0x0B1E0000u);
+    for (ObjInst &in : r.inst) in = ObjInst();
+    if (o.follow_mode != FOLLOW_NONE) continue;
+    for (ObjInst &in : r.inst) {
+      if (o.behav == B_PASS) in.wait = ms_of(draw(o.pause, r.rng, v));
+      else if ((o.behav == B_STILL || o.behav == B_HOVER) && group_ok(s, rt, v, o)) spawn(s, o, r, in, v, mask);
+    }
+  }
+  objs_step(s, v, mask, rt, 0);   // followers pick up their parents
+}
+
+void objs_step(const Scene &s, const Values &v, uint32_t mask, std::vector<ObjRT> &rt, uint32_t dt_ms) {
+  for (size_t i = 0; i < s.objs.size(); i++) {
+    const Obj &o = s.objs[i];
+    if (o.follow_mode != FOLLOW_NONE) step_follower(s, o, rt[i], rt[o.follow], v, mask, dt_ms);
+    else if (o.behav != B_NONE) step_obj(s, o, rt, i, v, mask, dt_ms);
+  }
+}
+
+void objs_draw_layer(const Scene &s, const std::vector<ObjRT> &rt, int layer, uint32_t lvis, uint16_t *canvas) {
+  const int cw = s.cw(), ch = s.ch();
+  for (const Line &l : s.lines)
+    if (l.layer == layer) draw_line(s, rt, l, lvis, canvas);
+  for (size_t i = 0; i < s.objs.size(); i++) {
+    const Obj &o = s.objs[i];
+    if (o.layer != layer) continue;
+    for (const ObjInst &in : rt[i].inst) {
+      uint32_t alpha = (uint32_t) ((uint64_t) in.mvis * lvis / ONE);
+      if (!in.alive || !alpha) continue;
+      const Sprite &sp = s.sprites[in.spr];
+      int ph = sp.nph > 1 && sp.phase_ms ? (int) ((in.age_ms / sp.phase_ms) % sp.nph) : 0;
+      bool snap = o.motion != MOTION_SMOOTH;
+      if (in.has_trail) {
+        uint32_t ta = (uint32_t) ((uint64_t) alpha * (in.trail_ms - in.trail_age) / (3ull * in.trail_ms));
+        draw_sprite(canvas, cw, ch, sp, ph, in.tint, in.mirror, (int64_t) in.tx * 256, (int64_t) in.ty * 256, true, ta,
+                    o.blend);
+      }
+      draw_sprite(canvas, cw, ch, sp, ph, in.tint, in.mirror, in.x, in.y, snap, alpha, o.blend);
+    }
+  }
+}
+
+}  // namespace lp

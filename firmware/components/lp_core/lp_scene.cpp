@@ -59,7 +59,12 @@ bool Player::load(const uint8_t *data, size_t len, std::string &err) {
     key(b, zb, rb);
     return za != zb ? za < zb : ra < rb;
   });
-  auto dynamic = [&](const Item &it) { return it.kind == 2 || (it.kind == 0 && !lmods_[it.idx].empty()); };
+  lobj_.assign(scene_.layers.size(), 0);
+  for (const Obj &o : scene_.objs) lobj_[o.layer] = 1;
+  for (const Line &l : scene_.lines) lobj_[l.layer] = 1;
+  auto dynamic = [&](const Item &it) {
+    return it.kind == 2 || (it.kind == 0 && (!lmods_[it.idx].empty() || lobj_[it.idx]));
+  };
   runs_.clear();
   plan_.clear();
   has_dyn_ = false;
@@ -86,6 +91,7 @@ bool Player::load(const uint8_t *data, size_t len, std::string &err) {
   rowS_.assign((size_t) scene_.cw() * 3, 0);
   rowT_.assign((size_t) scene_.cw() * 4, 0);
   mods_alloc(scene_, mrt_);
+  objs_alloc(scene_, objs_);
   mods_ready_ = false;
   canvas_.assign((size_t) scene_.cw() * scene_.ch() * 3, 0);
   dirty_ = true;
@@ -131,6 +137,7 @@ void Player::ensure() {
   }
   if (!mods_ready_) {
     mods_init(scene_, seed_, vals_, mrt_);
+    objs_init(scene_, seed_, vals_, mask_, objs_);
     mods_ready_ = true;
   }
 }
@@ -143,6 +150,7 @@ void Player::step(uint32_t dt_ms) {
   time_ms_ += dt_ms;
   mods_eval(scene_, vals_, mrt_);
   mods_step(scene_, mrt_, dt_ms);
+  objs_step(scene_, vals_, mask_, objs_, dt_ms);
   for (size_t i = 0; i < scene_.layers.size(); i++) {
     const Layer &l = scene_.layers[i];
     LayerRT &r = rt_[i];
@@ -278,7 +286,7 @@ void Player::compose() {
       const LayerRT &r = rt_[sg.idx];
       if (!r.vis) continue;
       int32_t dy = eval_param(l.dy, vals_);
-      for (int y = 0; y < ch; y++) {
+      if (!l.states.empty() || !lmods_[sg.idx].empty()) for (int y = 0; y < ch; y++) {
         mix_row(l, r, y, dy, rowA_.data(), rowS_.data());
         for (uint16_t mi : lmods_[sg.idx])
           mod_apply_row(scene_.mods[mi], mrt_[mi], cw, y, r.vis, rowA_.data(), rowS_.data(), rowT_.data());
@@ -292,6 +300,7 @@ void Player::compose() {
           }
         }
       }
+      if (lobj_[sg.idx]) objs_draw_layer(scene_, objs_, (int) sg.idx, r.vis, canvas_.data());
     } else {
       glow_apply(scene_.mods[sg.idx], mrt_[sg.idx], canvas_.data(), cw, ch);
     }

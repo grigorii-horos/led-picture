@@ -16,7 +16,7 @@ typedef bool (*InflateFn)(const uint8_t *src, size_t n, uint8_t *dst, size_t dst
 void set_inflate(InflateFn fn);
 
 enum : uint8_t {
-  TAG_VALS = 1, TAG_COND = 2, TAG_LAYR = 3, TAG_MAPS = 4, TAG_FX = 5, TAG_MODS = 6,
+  TAG_VALS = 1, TAG_COND = 2, TAG_LAYR = 3, TAG_MAPS = 4, TAG_FX = 5, TAG_MODS = 6, TAG_OBJS = 7,
 };
 
 enum : uint16_t { NO_COND = 0xFFFF };
@@ -64,6 +64,41 @@ struct Mod {
   uint8_t col[MAX_FLICKER_COLOURS * 4] = {0};
 };
 
+// --- objects (OBJS, docs/format.md) ---
+struct Sprite {
+  uint8_t w = 0, h = 0, nph = 0;
+  uint16_t phase_ms = 200;
+  std::vector<uint8_t> rgba;  // nph * w * h * 4
+};
+
+struct Group { Param max; };
+
+struct Variant { uint8_t kind = 0, spr = 0, rgba[4] = {255, 255, 255, 255}; };  // kind 0 sprite, 1 tint
+
+struct Pt2 { int32_t x = 0, y = 0; };  // canvas coordinates, q8
+
+enum : uint8_t { B_NONE = 0, B_STILL = 1, B_PASS = 2, B_HOVER = 3 };
+enum : uint8_t { MOTION_SMOOTH = 0, MOTION_SNAP = 1, MOTION_TRAIL = 2 };
+enum : uint8_t { BLEND_NORMAL = 0, BLEND_LIGHT = 1, BLEND_SHADE = 2 };
+enum : uint8_t { FOLLOW_NONE = 0, FOLLOW_ATTACH = 1, FOLLOW_LINK = 2 };
+enum : uint8_t { NO_IDX = 0xFF };
+enum : int { MAX_ALIVE = 32 };
+
+struct Obj {
+  uint8_t spr = 0, layer = 0, motion = 0, blend = 0, group = NO_IDX, max_alive = 1;
+  uint8_t follow = NO_IDX, follow_mode = FOLLOW_NONE;
+  uint16_t cond = NO_COND, fade_ms = 1000;
+  int32_t dx = 0, dy = 0;  // attach offset (q8 px)
+  std::vector<Variant> variants;
+  uint8_t behav = B_NONE;  // B_NONE: unknown behaviour kind (counted warning), never spawns
+  bool dir_any = false, flip = false;
+  Param speed, pause, dwell, leave, away;
+  std::vector<Pt2> pts;
+};
+
+struct Anchor { uint8_t kind = 0, obj = 0; int32_t x = 0, y = 0; };  // 0 fixed point, 1 object + offset
+struct Line { uint8_t layer = 0; Anchor a, b; uint8_t rgba[4] = {0, 0, 0, 0}; };
+
 struct Scene {
   int w = 0, h = 0, margin = 2;
   uint32_t seed = 0;
@@ -74,6 +109,11 @@ struct Scene {
   std::vector<Tint> tints;
   std::vector<Param> brights;     // scene brightness params (steps, q8), summed
   std::vector<Mod> mods;          // pixel modifiers, file order = record index
+  std::vector<Sprite> sprites;
+  std::vector<Group> groups;
+  std::vector<Obj> objs;
+  std::vector<Line> lines;
+  unsigned warnings = 0;  // skipped records of an unknown kind (OBJS)
   int cw() const { return w + 2 * margin; }
   int ch() const { return h + 2 * margin; }
 };

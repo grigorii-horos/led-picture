@@ -264,6 +264,122 @@ bool parse_mods(const uint8_t *p, size_t n, Scene &s, std::string &err) {
   return true;
 }
 
+
+bool parse_obj(const uint8_t *q, size_t len, Scene &s, std::string &err) {
+  const char *tooshort = "OBJS object too short";
+  if (len < 21) return fail(err, tooshort);
+  Obj o;
+  o.spr = q[0];
+  o.layer = q[1];
+  o.cond = (uint16_t) rd16(q + 2);
+  o.fade_ms = (uint16_t) rd16(q + 4);
+  o.motion = q[6];
+  o.blend = q[7];
+  o.group = q[8];
+  o.max_alive = q[9];
+  o.follow = q[10];
+  o.follow_mode = q[11];
+  o.dx = (int32_t) rd32(q + 12);
+  o.dy = (int32_t) rd32(q + 16);
+  size_t nv = q[20], i = 21;
+  for (size_t k = 0; k < nv; k++) {
+    if (i + 6 > len) return fail(err, tooshort);
+    Variant v;
+    v.kind = q[i];
+    if (v.kind == 0) v.spr = q[i + 1];
+    else if (v.kind == 1) memcpy(v.rgba, q + i + 2, 4);
+    else return fail(err, "OBJS object: unknown variant kind");
+    o.variants.push_back(v);
+    i += 6;
+  }
+  if (i >= len) return fail(err, tooshort);
+  uint8_t bk = q[i++];
+  size_t used = 0;
+  auto par = [&](Param &dst) {
+    if (i >= len) return fail(err, tooshort);
+    if (!parse_param(q + i, len - i, used, dst, err)) return false;
+    i += used;
+    return true;
+  };
+  auto pts = [&](size_t min) {
+    if (i >= len) return fail(err, tooshort);
+    size_t n = q[i++];
+    if (n < min || i + 8 * n != len) return fail(err, "OBJS object: bad point list");
+    for (size_t k = 0; k < n; k++, i += 8) o.pts.push_back({(int32_t) rd32(q + i), (int32_t) rd32(q + i + 4)});
+    return true;
+  };
+  if (bk == B_STILL) {
+    if (i + 8 != len) return fail(err, "OBJS Still size mismatch");
+    o.pts.push_back({(int32_t) rd32(q + i), (int32_t) rd32(q + i + 4)});
+    o.behav = B_STILL;
+  } else if (bk == B_PASS) {
+    if (i >= len) return fail(err, tooshort);
+    uint8_t fl = q[i++];
+    o.dir_any = fl & 1;
+    o.flip = fl & 2;
+    if (!par(o.speed) || !par(o.pause) || !pts(2)) return false;
+    o.behav = B_PASS;
+  } else if (bk == B_HOVER) {
+    if (!par(o.speed) || !par(o.dwell) || !par(o.leave) || !par(o.away) || !pts(1)) return false;
+    o.behav = B_HOVER;
+  } else {
+    o.behav = B_NONE;  // unknown behaviour: the object keeps its index, never spawns
+    s.warnings++;
+  }
+  if (o.max_alive < 1 || o.max_alive > MAX_ALIVE) return fail(err, "OBJS object: max_alive 1..32");
+  s.objs.push_back(std::move(o));
+  return true;
+}
+
+bool parse_anchor(const uint8_t *q, Anchor &a, std::string &err) {
+  a.kind = q[0];
+  a.obj = q[1];
+  a.x = (int32_t) rd32(q + 2);
+  a.y = (int32_t) rd32(q + 6);
+  if (a.kind > 1) return fail(err, "OBJS line: unknown anchor kind");
+  return true;
+}
+
+bool parse_objs(const uint8_t *p, size_t n, Scene &s, std::string &err) {
+  size_t i = 0;
+  while (i + 3 <= n) {
+    uint8_t kind = p[i];
+    size_t len = rd16(p + i + 1);
+    i += 3;
+    if (i + len > n) return fail(err, "OBJS record overruns section");
+    const uint8_t *q = p + i;
+    if (kind == 1) {  // sprite: u8 phases, u16 phase_ms, u8 w, u8 h, rgba
+      if (len < 5) return fail(err, "OBJS sprite too short");
+      Sprite sp;
+      sp.nph = q[0];
+      sp.phase_ms = (uint16_t) rd16(q + 1);
+      sp.w = q[3];
+      sp.h = q[4];
+      if (!sp.nph || !sp.w || !sp.h || len != 5u + 4u * sp.nph * sp.w * sp.h) return fail(err, "OBJS sprite size mismatch");
+      sp.rgba.assign(q + 5, q + len);
+      s.sprites.push_back(std::move(sp));
+    } else if (kind == 2) {  // group: param max
+      Group g;
+      size_t used = 0;
+      if (!parse_param(q, len, used, g.max, err)) return false;
+      s.groups.push_back(std::move(g));
+    } else if (kind == 3) {
+      if (!parse_obj(q, len, s, err)) return false;
+    } else if (kind == 4) {  // line: u8 layer, anchor a (10 bytes), anchor b, rgba
+      if (len != 1 + 10 + 10 + 4) return fail(err, "OBJS line size mismatch");
+      Line l;
+      l.layer = q[0];
+      if (!parse_anchor(q + 1, l.a, err) || !parse_anchor(q + 11, l.b, err)) return false;
+      memcpy(l.rgba, q + 21, 4);
+      s.lines.push_back(l);
+    } else {
+      s.warnings++;  // unknown record kind: skipped, counted
+    }
+    i += len;
+  }
+  return true;
+}
+
 bool check_refs(const Scene &s, std::string &err) {
   auto bad = [&](uint16_t c) { return c != NO_COND && c >= s.conds.size(); };
   auto badp = [&](const Param &p) { return p.kind == 1 && p.vi >= s.vals.size(); };
@@ -280,6 +396,30 @@ bool check_refs(const Scene &s, std::string &err) {
   for (auto &m : s.mods)
     for (auto &p : m.p)
       if (badp(p)) return fail(err, "modifier param names an unknown value");
+  for (auto &g : s.groups)
+    if (badp(g.max)) return fail(err, "group param names an unknown value");
+  for (size_t oi = 0; oi < s.objs.size(); oi++) {
+    const Obj &o = s.objs[oi];
+    if (o.spr >= s.sprites.size()) return fail(err, "object names an unknown sprite");
+    if (o.layer >= s.layers.size()) return fail(err, "object names an unknown layer");
+    if (bad(o.cond)) return fail(err, "object names an unknown condition");
+    if (o.motion > MOTION_TRAIL || o.blend > BLEND_SHADE) return fail(err, "object: unknown motion or blend");
+    if (o.group != NO_IDX && o.group >= s.groups.size()) return fail(err, "object names an unknown group");
+    for (auto &v : o.variants)
+      if (v.kind == 0 && v.spr >= s.sprites.size()) return fail(err, "object variant names an unknown sprite");
+    if (o.follow_mode > FOLLOW_LINK) return fail(err, "object: unknown follow mode");
+    if (o.follow_mode != FOLLOW_NONE) {
+      if (o.follow >= oi) return fail(err, "object follows an object that is not defined before it");
+      if (o.max_alive != s.objs[o.follow].max_alive) return fail(err, "object and its parent differ in max_alive");
+    }
+    for (const Param *p : {&o.speed, &o.pause, &o.dwell, &o.leave, &o.away})
+      if (badp(*p)) return fail(err, "object param names an unknown value");
+  }
+  for (auto &l : s.lines) {
+    if (l.layer >= s.layers.size()) return fail(err, "line names an unknown layer");
+    for (const Anchor *a : {&l.a, &l.b})
+      if (a->kind == 1 && a->obj >= s.objs.size()) return fail(err, "line names an unknown object");
+  }
   return true;
 }
 
@@ -316,7 +456,7 @@ bool parse_scene(const uint8_t *data, size_t len, Scene &out, std::string &err) 
     return fail(err, "zlib body is corrupt");
 
   size_t i = 0;
-  // the writer orders sections VALS, COND, LAYR, MAPS, FX (each needs the earlier ones): one pass (MODS after LAYR, it names layers)
+  // the writer orders sections VALS, COND, LAYR, MAPS, FX (each needs the earlier ones): one pass (MODS and OBJS after LAYR, they name layers)
   while (i < raw) {
     if (i + 4 > raw) return fail(err, "truncated section header at end of body");
     uint8_t tag = body[i];
@@ -331,6 +471,8 @@ bool parse_scene(const uint8_t *data, size_t len, Scene &out, std::string &err) 
       if (!parse_fx(&body[i], n, s, err)) return false;
     } else if (tag == TAG_MODS) {
       if (!parse_mods(&body[i], n, s, err)) return false;
+    } else if (tag == TAG_OBJS) {
+      if (!parse_objs(&body[i], n, s, err)) return false;
     } else if (tag == TAG_LAYR) {
       if (!parse_layr(&body[i], n, s, err)) return false;
     } else if (tag == TAG_MAPS) {

@@ -4,6 +4,7 @@
     sc.layer("sky").state([(10, 20, 80, 255)] * (13 * 11))
     sc.write("out.lps")
 """
+import math
 import re
 import struct
 import zlib
@@ -11,10 +12,15 @@ from pathlib import Path
 
 from ledlib import srgb, led, mix  # re-exported colour helpers
 
-__all__ = ["Scene", "Layer", "ByValue", "Range", "Rect", "Mask", "parse_when", "chars", "srgb", "led", "mix"]
+__all__ = ["Scene", "Layer", "ByValue", "Range", "Rect", "Mask", "Still", "Pass", "Hover", "Sprite", "Obj", "Group",
+           "parse_when", "chars", "srgb", "led", "mix"]
 
 NO_COND = 0xFFFF
-TAG_VALS, TAG_COND, TAG_LAYR, TAG_MAPS, TAG_FX, TAG_MODS = 1, 2, 3, 4, 5, 6
+TAG_VALS, TAG_COND, TAG_LAYR, TAG_MAPS, TAG_FX, TAG_MODS, TAG_OBJS = 1, 2, 3, 4, 5, 6, 7
+B_STILL, B_PASS, B_HOVER = 1, 2, 3
+MOTIONS = {"smooth": 0, "snap": 1, "trail": 2}
+BLENDS = {"normal": 0, "light": 1, "shade": 2}
+MAX_OBJS, MAX_SPRITES, MAX_ALIVE = 255, 255, 32
 MOD_FLICKER, MOD_BLINK, MOD_WAVE, MOD_SWAY, MOD_GLOW = 1, 2, 3, 4, 5
 DIRECTIONS = {"right": 0, "left": 1, "down": 2, "up": 3}
 MAX_GLOW_RADIUS, MAX_FLICKER_COLOURS = 4, 8
@@ -91,6 +97,53 @@ class Mask:
 
     def __init__(self, flags):
         self.flags = [bool(f) for f in flags]
+
+
+class Sprite:
+    """Frames of a small RGBA image (see Scene.sprite)."""
+
+    def __init__(self, index, w, h, phase_ms, frames):
+        self.index, self.w, self.h, self.phase_ms, self.frames = index, w, h, phase_ms, frames
+
+
+class Group:
+    """A cap on how many instances of its objects live at once (see Scene.group)."""
+
+    def __init__(self, index, name):
+        self.index, self.name = index, name
+
+
+class Obj:
+    """Handle of an object made by Scene.obj (its index is the record index)."""
+
+    def __init__(self, index, sprite, layer, max_alive):
+        self.index, self.sprite, self.layer, self.max_alive = index, sprite, layer, max_alive
+
+
+class Still:
+    """The object sits at a point (visible coordinates, may be fractional; the sprite's top-left pixel)."""
+
+    def __init__(self, at=(0, 0)):
+        self.at = at
+
+
+class Pass:
+    """The object enters from outside the canvas, crosses along `path` (points, straight lines between them,
+    px) at `speed` px/s, leaves, waits `pause` ms and repeats. dir='any': each crossing runs the path forward
+    or backward at random; 'fwd': always forward. flip: the sprite is mirrored when it moves left. The first
+    and the last point must be off the visible picture (in the margin or beyond); a path that ends inside
+    the canvas goes on straight until the sprite has left it."""
+
+    def __init__(self, path, speed, dir="any", pause=Range(2000, 8000), flip=True):
+        self.path, self.speed, self.dir, self.pause, self.flip = list(path), speed, dir, pause, flip
+
+
+class Hover:
+    """The object flies between the listed points at `speed` px/s, dwelling `dwell` ms at each; at the end of
+    a dwell it flies off the canvas with chance `leave_chance` (0..1) and returns after `away` ms."""
+
+    def __init__(self, points, speed=3, dwell=Range(500, 3000), leave_chance=0.0, away=Range(3000, 10000)):
+        self.points, self.speed, self.dwell, self.leave_chance, self.away = list(points), speed, dwell, leave_chance, away
 
 
 def _u16(v, what):
@@ -248,6 +301,7 @@ class Scene:
         self.layers = []
         self.tints = []      # (z, cond, fade_ms, rgba bytes)
         self.brights = []
+        self.sprites, self.groups, self.objs, self.lines = [], [], [], []   # objects (OBJS)
         self._next_z = 0
         self._vals, self._lits, self._lit_recs, self._conds = [], [], [], []
 
@@ -278,6 +332,161 @@ class Scene:
         per frame as Frame.level_shift_q8 (steps * 256); several calls add up."""
         self._check_param(param)
         self.brights.append(param)
+
+    # --- objects -----------------------------------------------------------------------------------
+
+    def sprite(self, phases, phase_ms=200, legend=None):
+        """A small RGBA image with phases (animation frames, switched every phase_ms ms): `phases` is a list of
+        frames, a frame a list of rows, a row a list of (r,g,b[,a]) tuples (linear LED values) or, with `legend`
+        (char -> colour), a string. All frames have the same size (at most 255 x 255; a record holds 65535 bytes)."""
+        if len(self.sprites) >= MAX_SPRITES:
+            raise ValueError(f"more than {MAX_SPRITES} sprites")
+        phase_ms = _u16(phase_ms, "phase_ms")
+        if not phase_ms or not phases or len(phases) > 255:
+            raise ValueError("sprite: phase_ms >= 1 and 1..255 phases")
+        frames, w, h = [], None, None
+        for fi, rows in enumerate(phases):
+            pix = []
+            for y, row in enumerate(rows):
+                if isinstance(row, str):
+                    if legend is None:
+                        raise ValueError("sprite: string rows need a legend")
+                    row = chars([row], legend)
+                if w is None:
+                    w = len(row)
+                if len(row) != w or not row:
+                    raise ValueError(f"sprite phase {fi} row {y} has {len(row)} pixels, expected {w}")
+                pix += [_rgba(p) for p in row]
+            if h is None:
+                h = len(rows)
+            if len(rows) != h or not rows:
+                raise ValueError(f"sprite phase {fi} has {len(rows)} rows, expected {h}")
+            frames.append(b"".join(pix))
+        if not (w <= 255 and h <= 255) or 4 * w * h * len(frames) + 6 > MAX_RECORD:
+            raise ValueError(f"sprite {w}x{h} with {len(frames)} phases does not fit a 65535-byte record")
+        sp = Sprite(len(self.sprites), w, h, phase_ms, frames)
+        self.sprites.append(sp)
+        return sp
+
+    def group(self, name, max):
+        """A group: objects made with group=it spawn only while fewer than `max` (a number or ByValue)
+        instances of the group are alive."""
+        self._check_param(max)
+        if len(self.groups) >= 254:
+            raise ValueError("more than 254 groups")
+        g = Group(len(self.groups), name)
+        self.groups.append((name, max))
+        return g
+
+    def _visible_off(self, sp, p, what):
+        x, y = p
+        sx, sy = math.ceil(x) + sp.w - 1, math.ceil(y) + sp.h - 1       # last pixel touched (smooth spread)
+        if not (sx < 0 or math.floor(x) >= self.w or sy < 0 or math.floor(y) >= self.h):
+            raise ValueError(f"Pass: the {what} point {p} is not outside the visible picture "
+                             f"(the sprite would touch it): start and end in the margin or beyond")
+
+    def _anchor(self, a):
+        if isinstance(a, Obj):
+            a = (a, 0, 0)
+        if isinstance(a, tuple) and len(a) == 3 and isinstance(a[0], Obj):
+            return bytes([1, a[0].index]) + struct.pack("<ii", _q8(a[1]), _q8(a[2]))
+        if isinstance(a, tuple) and len(a) == 2 and all(isinstance(v, (int, float)) for v in a):
+            return bytes([0, 0xFF]) + struct.pack("<ii", _q8(a[0] + self.margin), _q8(a[1] + self.margin))
+        raise ValueError(f"line anchor {a!r}: an object, (object, dx, dy) or a fixed (x, y)")
+
+    def obj(self, sprite, layer, behaviour=None, when=None, fade_ms=1000, group=None, motion="smooth",
+            blend="normal", variants=None, attach=None, link=None, max_alive=1):
+        """An object: instances of `sprite` drawn on `layer` (at its z; within a layer in creation order)
+        in canvas coordinates with sub-pixel position (smooth: bilinear between pixels, snap: whole pixels,
+        trail: snap plus a fading copy where it stood). behaviour: Still / Pass / Hover (default Still((0, 0))).
+        `when`: fades in/out over fade_ms (a Pass does not spawn while it is false). `group`: see group().
+        `variants`: each instance picks one at spawn: a Sprite or an (r,g,b[,a]) tint (sprite colour x tint
+        colour / 255, alpha x tint alpha / 255). `attach=(parent, dx, dy)`: the position is the parent's plus an
+        offset; the instance exists exactly while the parent's (same slot) does and is visible, fading with it.
+        `link=other`: shares its lifetime and phase clock with `other` (the same slot), at its own Still point
+        on its own layer with its own sprite and blend; attach or link, not both. blend: normal (alpha over),
+        light (add) or shade (darken by sprite colour x alpha). max_alive: instances at once (Pass, Hover)."""
+        if len(self.objs) >= MAX_OBJS:
+            raise ValueError(f"more than {MAX_OBJS} objects")
+        if motion not in MOTIONS:
+            raise ValueError(f"motion must be one of {sorted(MOTIONS)}, got {motion!r}")
+        if blend not in BLENDS:
+            raise ValueError(f"blend must be one of {sorted(BLENDS)}, got {blend!r}")
+        if attach is not None and link is not None:
+            raise ValueError("an object takes attach or link, not both")
+        fade_ms = _u16(fade_ms, "fade_ms")
+        cond = self._cond(when)
+        beh = behaviour if behaviour is not None else Still((0, 0))
+        follow, mode, dx, dy = 0xFF, 0, 0, 0
+        if attach is not None or link is not None:
+            if group is not None:
+                raise ValueError("an attached or linked object has no group (it follows its parent)")
+            if not isinstance(beh, Still):
+                raise ValueError("an attached or linked object takes no behaviour of its own (Still for the position of a link)")
+            master = attach[0] if attach is not None else link
+            if not isinstance(master, Obj):
+                raise ValueError("attach=(parent, dx, dy) / link=object: an object made by obj()")
+            follow, mode = master.index, 1 if attach is not None else 2
+            if attach is not None:
+                dx, dy = _q8(attach[1]), _q8(attach[2])
+            max_alive = master.max_alive
+        elif isinstance(beh, Still):
+            max_alive = 1
+        if not 1 <= max_alive <= MAX_ALIVE:
+            raise ValueError(f"max_alive 1..{MAX_ALIVE}")
+        vrecs = b""
+        sprites = [sprite]
+        for v in variants or []:
+            if isinstance(v, Sprite):
+                vrecs += bytes([0, v.index, 0, 0, 0, 0])
+                sprites.append(v)
+            else:
+                vrecs += bytes([1, 0]) + _rgba(v)
+        if len(variants or []) > 255:
+            raise ValueError("more than 255 variants")
+        m = self.margin
+        if isinstance(beh, Still):
+            bt = bytes([B_STILL]) + struct.pack("<ii", _q8(beh.at[0] + m), _q8(beh.at[1] + m))
+        elif isinstance(beh, Pass):
+            if len(beh.path) < 2:
+                raise ValueError("Pass: a path of at least 2 points")
+            if beh.dir not in ("any", "fwd"):
+                raise ValueError("Pass: dir is 'any' or 'fwd'")
+            self._check_param(beh.speed, True)
+            self._check_param(beh.pause, True)
+            if isinstance(beh.speed, (int, float)) and beh.speed <= 0:
+                raise ValueError("Pass: speed must be above 0")
+            for sp in sprites:
+                self._visible_off(sp, beh.path[0], "first")
+                self._visible_off(sp, beh.path[-1], "last")
+            bt = bytes([B_PASS, (1 if beh.dir == "any" else 0) | (2 if beh.flip else 0)]) \
+                + self._param(beh.speed) + self._param(beh.pause) + bytes([len(beh.path)]) \
+                + b"".join(struct.pack("<ii", _q8(x + m), _q8(y + m)) for x, y in beh.path)
+        elif isinstance(beh, Hover):
+            if not beh.points:
+                raise ValueError("Hover: at least one point")
+            for p in (beh.speed, beh.dwell, beh.leave_chance, beh.away):
+                self._check_param(p, True)
+            if isinstance(beh.speed, (int, float)) and beh.speed <= 0:
+                raise ValueError("Hover: speed must be above 0")
+            bt = bytes([B_HOVER]) + self._param(beh.speed) + self._param(beh.dwell) + self._param(beh.leave_chance) \
+                + self._param(beh.away) + bytes([len(beh.points)]) \
+                + b"".join(struct.pack("<ii", _q8(x + m), _q8(y + m)) for x, y in beh.points)
+        else:
+            raise ValueError(f"behaviour {beh!r}: Still, Pass or Hover")
+        li = self.layers.index(layer)
+        gi = 0xFF if group is None else group.index
+        head = struct.pack("<BBHHBBBBBBii", sprite.index, li, cond, fade_ms, MOTIONS[motion], BLENDS[blend], gi,
+                           max_alive, follow, mode, dx, dy) + bytes([len(variants or [])]) + vrecs
+        o = Obj(len(self.objs), sprite, layer, max_alive)
+        self.objs.append(head + bt)
+        return o
+
+    def line(self, a, b, rgba, layer):
+        """A straight line (whole pixels, Bresenham) between two anchors, redrawn every frame on `layer`
+        under that layer's objects. An anchor: an object (the position of its first live instance, the
+        line is not drawn while it has none), (object, dx, dy) or a fixed (x, y) in visible coordinates."""
+        self.lines.append(bytes([self.layers.index(layer)]) + self._anchor(a) + self._anchor(b) + _rgba(rgba))
 
     # --- values and conditions -------------------------------------------------------------------
 
@@ -386,11 +595,15 @@ class Scene:
         for p in self.brights:
             fx += self._record(2, self._param(p))
         mods = b"".join(self._record(kind, payload) for layer in self.layers for kind, payload in layer.mods)
+        objs = b"".join(self._record(1, bytes([len(sp.frames)]) + struct.pack("<HBB", sp.phase_ms, sp.w, sp.h)
+                                     + b"".join(sp.frames)) for sp in self.sprites)
+        objs += b"".join(self._record(2, self._param(mx)) for _, mx in self.groups)
+        objs += b"".join(self._record(3, o) for o in self.objs) + b"".join(self._record(4, l) for l in self.lines)
         # values and conditions were registered while the scene was built; params may add more
         vals = b"".join(self._record(1, v.encode()) for v in self._vals)
         cond = b"".join(self._record(1, r) for r in self._lit_recs) + b"".join(self._record(2, c) for c in self._conds)
         body = b"".join(self._section(t, d) for t, d in
-                        ((TAG_VALS, vals), (TAG_COND, cond), (TAG_LAYR, layr), (TAG_MAPS, maps), (TAG_FX, fx), (TAG_MODS, mods)) if d)
+                        ((TAG_VALS, vals), (TAG_COND, cond), (TAG_LAYR, layr), (TAG_MAPS, maps), (TAG_FX, fx), (TAG_MODS, mods), (TAG_OBJS, objs)) if d)
         if len(body) > MAX_RAW:
             raise ValueError(f"scene body {len(body)} bytes exceeds the 1 MiB limit")
         head = b"LPS2" + struct.pack("<HBBIIB3x", 2, self.w, self.h, self.seed, len(body), self.margin)

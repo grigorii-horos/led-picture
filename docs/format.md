@@ -37,8 +37,9 @@ raw_size over 1 MiB, corrupt zlib body.
 | 4 | `MAPS` | pixel maps |
 | 5 | `FX` | tints, scene brightness |
 | 6 | `MODS` | pixel modifiers |
+| 7 | `OBJS` | sprites, groups, objects, lines |
 
-`scene.py` writes the non-empty ones in the order VALS, COND, LAYR, MAPS, FX, MODS (each needs the earlier
+`scene.py` writes the non-empty ones in the order VALS, COND, LAYR, MAPS, FX, MODS, OBJS (each needs the earlier
 ones: a reader may rely on this order).
 
 ## Values and conditions
@@ -192,13 +193,78 @@ order per layer. Parameters: number, `ByValue` (the same value for every pixel) 
 `.blink(pixels, on_ms, off_ms, jitter=0.0)`, `.wave(area, direction, speed, width, colour=None, strength=None)`,
 `.sway(pixels, amp_px, period_ms)`, `.glow(pixels, radius=1, strength=0.0)`.
 
+### OBJS: sprites, groups, objects, lines
+
+Section tag 7, after LAYR. Record kinds (an **unknown record kind is skipped and counted** in `warnings()`,
+`"warnings"` in the lpsim trace): 1 sprite, 2 group, 3 object, 4 line. Indices = order among records of
+a kind (an object index is also its stream index: `stream(seed, index, 0x0B1E0000)`; every spawn, variant,
+`Range` draw, direction, pause and hover choice comes from that stream, so a seed gives the same frames).
+All positions in the file are canvas coordinates, q8 (`i32`, px x 256); `scene.py` takes visible
+coordinates (fractions allowed). An object's position is its sprite's **top-left pixel**.
+
+- **sprite (1)**: `u8 phases, u16 phase_ms, u8 w, u8 h, RGBA8 x phases*w*h`. Phase = `(age / phase_ms) mod phases`.
+  A record is at most 65535 bytes. `scene.sprite(phases, phase_ms=200, legend=None)`: phases = list of
+  frames, a frame = list of rows, a row = list of colour tuples (or a string with `legend`).
+- **group (2)**: `param max`. `scene.group(name, max=Param)`.
+- **object (3)**: `u8 sprite, u8 layer, u16 cond, u16 fade_ms, u8 motion (0 smooth, 1 snap, 2 trail),
+  u8 blend (0 normal, 1 light, 2 shade), u8 group (0xFF none), u8 max_alive (1..32), u8 follow (0xFF none),
+  u8 follow_mode (0 none, 1 attach, 2 link), i32 dx, i32 dy, u8 nvariants, nvariants x (u8 kind, u8 sprite,
+  rgba), u8 behaviour kind, behaviour fields`. Behaviours: `1 Still`: `i32 x, i32 y`; `2 Pass`:
+  `u8 flags (bit0 dir any, bit1 flip), param speed, param pause, u8 n, n x (i32 x, i32 y)`; `3 Hover`:
+  `param speed, param dwell, param leave_chance, param away, u8 n, n x (i32 x, i32 y)`. An **unknown
+  behaviour kind** keeps the object's index but it never spawns (counted warning).
+- **line (4)**: `u8 layer, anchor a, anchor b, rgba`; anchor = `u8 kind (0 fixed, 1 object), u8 object,
+  i32 x, i32 y` (fixed point, or offset from the object).
+
+**Drawing.** Objects belong to a layer and are drawn at its z, after the layer's own mix and modifiers,
+**lines first, then the objects in record order**, scaled by the layer fade; a layer holding objects or
+lines is dynamic for the static-run cache. `scene.obj(sprite, layer, behaviour=Still((0, 0)), when=None,
+fade_ms=1000, group=None, motion='smooth', blend='normal', variants=None, attach=None, link=None,
+max_alive=1)`; `scene.line(a, b, rgba, layer)` (a, b: an object, `(object, dx, dy)` or a fixed `(x, y)`).
+
+- **motion**: `smooth` splits the sprite bilinearly between pixels (sprite pixels are resampled as
+  premultiplied colour, weights `(1-|dx|)(1-|dy|)`, so a solid interior stays solid); `snap` rounds the
+  position to whole pixels; `trail` = snap plus a copy at the previous whole-pixel position at 1/3 of the
+  colour, fading linearly over `min(200 ms, 60 % of one pixel's travel time)`.
+- **blend** (per pixel, 8.8, integer): `normal` alpha-over; `light` adds colour x alpha, clamped (a tinted
+  glow sprite); `shade` darkens: `d * (1 - a + a * c / 255)` (colour x alpha as the multiplier).
+- **variants**: each instance picks one at spawn: a sprite (replaces the object's) or an rgba tint
+  (sprite colour x tint / 255, alpha x tint alpha / 255).
+- **when / fade_ms**: each instance fades in/out like a layer; a Pass does not spawn while `cond` is false.
+- **Still**: one instance at a point, alive from the start. **Pass**: `speed` px/s (number, `ByValue` or
+  `Range`: drawn per crossing), `pause` ms (`Range` drawn per wait; the first crossing starts after one
+  pause). It spawns at the first point (`dir='any'`: at random the first or the last, the path reversed),
+  follows the path in straight lines, and goes on straight past the last point if that is still inside the
+  canvas. **It is dropped only when its last pixel (smooth spread and trail included) has left the canvas
+  incl. the margin**, after having been inside it or past the path end; then it waits `pause`. `scene.py`
+  requires the first and last point to be off the visible picture (a ValueError otherwise), so the sprite
+  enters and leaves through the margin and the edge pixel fades with the sub-pixel position, no pop.
+  `flip=True`: mirrored when the crossing runs towards smaller x. **Hover**: starts at the first point,
+  dwells `dwell` ms, then flies to another listed point at random at `speed`; with chance `leave_chance`
+  (0..1) at the end of a dwell it flies off through the nearest edge and returns after `away` ms to a
+  random point (it stays alive while away).
+- **Instances**: a pool of `max_alive` per object, sized at load; no allocation after. **Groups**: an
+  object with a group spawns only while the number of live instances in the group (all its objects, away
+  hovers included) times 256 is below the group's `max` (q8, may be `ByValue`); a max that falls does not
+  remove instances, it only stops new ones.
+- **attach=(parent, dx, dy)**: the child's instance k exists exactly while the parent's instance k
+  does; its position is the parent's plus the offset (no mirroring); its fade is its own `when` times the
+  parent's, so it fades with the parent's `when` and is gone when the parent is dropped. **link=other**:
+  the same lifetime and phase clock (age) as `other`'s instance k, its own layer, sprite, blend and fade,
+  at its own `Still` point. Attach or link, one parent, defined earlier; the child's `max_alive` is the
+  parent's and it takes no group. Lightning: a bolt on the sky layer behind the trees (Still, `when='flash'`)
+  plus a linked full-scene sprite on the top layer with `blend='light'`.
+
+Player API: `warnings()`, `object_count()`, `object_alive(i)` (lpsim trace: `"warnings"`, `"objs"` = live
+instances per object).
+
 ## Composition
 
 8.8 fixed point per channel (255 -> 65280); alpha-over: `out = (s*a + d*(255-a) + 127) / 255`.
 A layer is the weighted mix of its states (premultiplied, `out = d*(1 - sum w*a) + sum w*a*s`), times
 the layer fade. With full weight this is exactly the alpha-over above. Layers and tints are processed in
 z order (at equal z a tint goes before the layers, then layer index; a glow goes right after its layer).
-**Static-run cache**: layers with modifiers and glows are dynamic and drawn every frame; the items between
+**Static-run cache**: layers with modifiers or objects and glows are dynamic and drawn every frame; the items between
 them (layers without modifiers, tints) form runs. A run is folded once into a per-pixel map
 `out = below * K + B` (K = remaining transparency q16, B = the run composed over black; with nothing below,
 B is exactly the sequential alpha-over) and recomposed only when a value changed or a fade is under

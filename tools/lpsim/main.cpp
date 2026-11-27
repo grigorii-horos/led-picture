@@ -93,7 +93,9 @@ int main(int argc, char **argv) {
       if (!s.applied && s.t <= t) { p.set_value(s.k, s.v); s.applied = true; }
     p.render(fr);
     if (trace) {
-      printf("{\"t\":%u,\"rebuilds\":%u,\"level\":%d,\"ignored\":%u,\"px\":[", t, p.cache_rebuilds(), fr.level_shift_q8, p.ignored_sets());
+      printf("{\"t\":%u,\"rebuilds\":%u,\"level\":%d,\"ignored\":%u,\"warnings\":%u,\"objs\":[", t, p.cache_rebuilds(), fr.level_shift_q8, p.ignored_sets(), p.warnings());
+      for (size_t i = 0; i < p.object_count(); i++) printf(i ? ",%u" : "%u", p.object_alive(i));
+      printf("],\"px\":[");
       for (size_t i = 0; i < fr.px.size(); i++) printf(i ? ",%u" : "%u", fr.px[i]);
       printf("]}\n");
     }
