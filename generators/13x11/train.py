@@ -1,16 +1,29 @@
 #!/usr/bin/env python3
-"""Train (2026-11-18, made for flags): far hills, a field, an embankment with the rails on row 8;
-now and then a train runs across - a passenger train (green carriages, windows lit at night,
-a headlight) or a freight train, either way. The smoke is part of the sprite: the puffs drift
-back as fast as the train runs, so they stay in the air and rise. Sky, moon, ground by season,
-weather, clouds and birds follow the flags (scenery.py)."""
+"""Train (scene v2; 2026-11-18, made for flags): far hills, a field, an embankment with the rails on row 8, a tree
+cut by the left edge. The old drawing is kept pixel for pixel (map states by season, the evening / night shade laid
+over it); the motion is redone with the scene model:
+
+- now and then a train runs across, a passenger train (green carriages, a red loco) or a freight train (wagons in
+  three colours), either way (a passing object, mirrored going left), one at a time; it lives until its last pixel
+  has left the canvas;
+- smoke puffs rise from the chimney (particles attached to the train: they stay in the air where they were puffed,
+  drift with the wind and fade), so they trail behind the running train;
+- at night the carriage windows and the cab window glow warm and the headlight is on (a lit copy attached to the
+  train);
+- the shared outdoor pieces (outdoors.py): sky by time and weather with twinkling stars, clouds, birds, the moon by
+  its phase, rain clouds, rain / snow at three depths (snow lies on the embankment, the field and the tree),
+  lightning by events, brightness by time and weather;
+- warmup: the scene starts lived-in (a cloud on its way, snow lying).
+Inventory and the check against the old scene: train.inventory.md."""
+import math
 import sys
 from pathlib import Path as _P
 sys.path.insert(0, str(_P(__file__).resolve().parents[2] / "tools" / "lib"))
-import math
-from ledlib import W, H, mix, Anim, EMPTY, ClipSpec, led_hex
-import scenery as sc
+from ledlib import mix                                                     # noqa: E402
+from scene import Scene, ByValue, Range, Pass, Plane                       # noqa: E402
+import outdoors as od                                                      # noqa: E402
 
+W, H = 13, 11
 RAIL_Y = 8
 
 
@@ -44,74 +57,89 @@ def ground(season, x, y):
     return None
 
 
-# --- the trains, facing right (the board mirrors them for right -> left)
+# --- the trains, facing right (the object mirrors them for right -> left)
 LOCO = ["...c.",                 # c chimney
         "kkbbb",                 # k cab, b boiler
         "kwbbb",                 # w cab window
         "d.d.d"]                 # d wheels
 CAR = ["rrrr.", "ygyg.", "d..d."]          # passenger carriage: roof, windows / body, wheels; a gap
 FREIGHT = [".....", "hhhh.", "hhhh.", "d..d."]
+COLS = {"c": (40, 35, 40), "k": (150, 20, 25), "b": (210, 30, 30), "w": (150, 200, 230), "d": (35, 30, 35),
+        "r": (60, 60, 70), "g": (30, 140, 70), "y": (175, 215, 235), "h": (140, 70, 35), "j": (40, 95, 175),
+        "l": (225, 160, 30)}
+NIGHT_COLS = {"w": (255, 220, 120), "y": (255, 215, 110)}           # lit windows
+TRAIN_W, TRAIN_H = 20, 4
+CHIMNEY = (18, -1)                         # where the smoke leaves, from the train's top-left
+MS_PER_PX = 280                            # the old pace (~9 s across)
 
 
-def train_sprite(kind, night):
-    cols = {"c": (40, 35, 40), "k": (150, 20, 25), "b": (210, 30, 30), "w": (255, 220, 120) if night else (150, 200, 230),
-            "d": (35, 30, 35), "r": (60, 60, 70), "g": (30, 140, 70),
-            "y": (255, 215, 110) if night else (175, 215, 235), "h": (140, 70, 35), "j": (40, 95, 175),
-            "l": (225, 160, 30)}
-    cars = 3
-    body = []
-    for row in range(4):                                       # rows 4..7 of the sprite: the train
+def body(kind):
+    """the train's rows (3 carriages or wagons, then the loco)"""
+    rows = []
+    for row in range(TRAIN_H):
         line = ""
-        for ci in range(cars):
+        for ci in range(3):
             src = CAR if kind == "passenger" else FREIGHT
             r = row - 1 if kind == "passenger" else row
             seg = src[r] if 0 <= r < len(src) else "....."
             line += seg.replace("h", "hjl"[ci])                   # freight wagons in three colours
-        line += LOCO[row]
-        body.append(line)
-    w, h = len(body[0]), 8
-    chimney_x = w - 2
-    phases = []
-    for ph in range(2):                                        # a puff every 2 steps, drifting back
-        px = {}
-        for a in range(ph, 12, 2):                             # puff age in steps: rises, then trails flat
-            x, y = chimney_x - a, 3 - min(2, (a + 1) // 2)
-            al = max(.2, .8 - a * .06)
-            for dx in (0, 1):                                  # 2 px wide: a cloud, not a dotted line
-                if 0 <= x + dx < w and (x + dx, y) not in px:
-                    px[(x + dx, y)] = led_hex((225, 225, 230), al * (1 if dx == 0 else .6))
-        for yy, line in enumerate(body):
-            for xx, ch in enumerate(line):
-                if ch != ".":
-                    px[(xx, yy + 4)] = led_hex(cols[ch])
-        if night:
-            px[(w - 1, 6)] = led_hex((255, 255, 220))          # headlight
-        phases.append(px)
-    return w, h, phases
+        rows.append(line + LOCO[row])
+    return rows
 
 
-def run(kind, night, direction, ms=280):
-    w, h, phases = train_sprite(kind, night)
-    x0, x1 = (-w, W) if direction > 0 else (W, -w)
-    return ClipSpec(w, h, phases, [(0, x0, RAIL_Y - 8), ((W + w) * ms, x1, RAIL_Y - 8)], phase_ms=ms,
-                    snap=True, flip=direction < 0)
+def train_sprite(sc, kind):
+    return sc.sprite([[[od.lc(COLS[ch]) if ch != "." else (0, 0, 0, 0) for ch in line] for line in body(kind)]])
 
 
-A = Anim("@ease linear\n@hold 0\n@fade 100\n")
-sc.sky(A, far_hill)
-sc.moon(A, 10, 1)
-sc.clouds(A, rows=((0.4, 2.6, .8), (1.6, 2.0, .6), (0.0, 3.4, 1.0)))
-sc.overcast(A)                            # rain clouds by the weather, the moon behind them
-sc.ground(A, ground)
-A.layer("train")
-A.variants(("night", "time=night"))                # lit windows and the headlight, the same run
-runs = {f"{k}-{'lr' if d > 0 else 'rl'}": (k, d) for k in ("passenger", "freight") for d in (1, -1)}
-nxt = " ".join(["train-none:2"] + [f"train-{r}" for r in runs])
-A.seg("train-none", A.add([EMPTY], "--- hold 15000±10000 fade 0", variants={"night": [EMPTY]}), nxt)
-for r, (k, d) in runs.items():
-    A.seg(f"train-{r}", A.add(run(k, False, d), variants={"night": run(k, True, d)}), "train-none")
-sc.birds(A, (0, 1, 2), seed=41)
-sc.precip(A)
-A.write("train", "train: distant hills, a field, an embankment with rails; sometimes a train passes - passenger\n"
-        "(at night the windows and headlight are lit) or freight, in both directions; smoke puffs stay in the air;\n"
-        "sky, moon, ground by season, weather, clouds, birds - follow the flags")
+def lights_sprite(sc, kind):
+    """the night lights alone: lit windows and the headlight, laid over the train"""
+    rows = [[od.lc(NIGHT_COLS[ch]) if ch in NIGHT_COLS else (0, 0, 0, 0) for ch in line] for line in body(kind)]
+    rows[2][TRAIN_W - 1] = od.lc((255, 248, 220))                 # the headlight
+    return sc.sprite([rows])
+
+
+def scene():
+    sc = Scene(W, H, seed=41)
+    # --- the sky and what passes behind the hills
+    od.sky(sc, far_hill, z=0)
+    od.clouds(sc, sc.layer("clouds", z=1), rows=((0.4, 2.6, .8), (1.6, 2.0, .6), (0.0, 3.4, 1.0)))
+    od.overcast(sc, layer_z=2)
+    od.moon(sc, 10, 1, z=3)
+    bolts = sc.layer("bolts", z=4)
+    rain_far = sc.layer("rain-far", z=5)
+
+    # --- the hills, the rails, the field, the tree (z 6), the evening / night shade (z 7)
+    _, _, day = od.ground(sc, ground, z=6)
+
+    # --- the trains: one at a time, either way, smoke from the chimney, lights at night
+    trains = sc.layer("train", z=8)
+    grp = sc.group("trains", 1)
+    speed = 1000 / MS_PER_PX
+    smoke = [od.lc((225, 225, 230), .7, floor=0), od.lc((205, 205, 212), .55, floor=0)]
+    for kind in ("passenger", "freight"):
+        t = sc.obj(train_sprite(sc, kind), trains,
+                   Pass([(-TRAIN_W, RAIL_Y - TRAIN_H), (W, RAIL_Y - TRAIN_H)], Range(speed * .9, speed * 1.1),
+                        dir="any", pause=Range(15000, 50000), flip=True),
+                   group=grp, motion="snap")
+        sc.obj(lights_sprite(sc, kind), trains, attach=(t, 0, 0), when="time=night", motion="snap")
+        sc.particles(smoke, [Plane(trains, share=2), Plane(trains, size=2, bright=.6)], rate=3,
+                     velocity=Range(-1.1, -.6), drift=ByValue("weather", {0: 0, 1: .6, 4: 1.2}), wobble=.25,
+                     life=Range(1800, 3000), attach=(t, *CHIMNEY), max_alive=12, fade_in_ms=Range(100, 250))
+
+    # --- birds, rain / snow in front (snow lies on the rails, the field and the tree), lightning, brightness
+    od.birds(sc, sc.layer("birds", z=9), rows=(0, 1, 2), seed=41)
+    winter = day["winter"]
+    snow_on = [(x, y) for x in range(W) for y in range(RAIL_Y, H)] + [(0, 3), (1, 4), (2, 4)]   # the bare tree's tops
+    assert all(winter[y * W + x][3] == 255 for x, y in snow_on)
+    od.precip(sc, rain_far, sc.layer("rain", z=20), snow_on=snow_on, land="scatter", max_lying=12)
+    od.levels(sc)
+    od.lightning(sc, bolts, sc.layer("light", z=22))
+    sc.warmup(40000)
+    return sc
+
+
+if __name__ == "__main__":
+    out = _P(__file__).resolve().parents[2] / ".build" / "scenes" / "13x11" / "train.lps"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    scene().write(out)
+    print(out)
