@@ -82,6 +82,25 @@ def clips():
     return sc
 
 
+def var_conds():
+    """Task 11b: conditions on a variable (layer, object, particles), Pass speed at spawn, particle fade-in, relaunch
+    velocity"""
+    sc = Scene(W, H, seed=10)
+    sc.var("gust", 0)
+    sc.event(every_ms=Range(1500, 2500), var="gust", to=8, rise_ms=300, hold=Range(400, 900), fall_ms=500)
+    sc.layer("bg").state([(10, 10, 30, 255)] * (CW * CH))
+    sc.layer("veil", z=1, when="gust>4", fade_ms=200).state([(40, 0, 0, 120)] * (CW * CH))
+    top = sc.layer("top", z=2)
+    sc.obj(sc.sprite([[[WHITE, (255, 255, 255, 120)]]], 100), top,
+           Pass([(-3, 4), (W + 1, 4)], speed=ByVar("gust", offset=2), dir="fwd", pause=Range(100, 600), speed_at="spawn"),
+           when="gust>2", fade_ms=300)
+    ground = sc.surface([(x, y) for x in range(W) for y in (9, 10)], 20)
+    sc.particles([(255, 160, 200, 255)], [Plane(top, surface=ground, land="scatter")], rate=4, velocity=Range(2, 4),
+                 drift=ByVar("gust", scale=1.5), fade_in_ms=Range(200, 600), relaunch=("gust", 3),
+                 relaunch_velocity=Range(-3, -1), lie_ms=Range(3000, 6000), max_alive=24, when="!gust>=6")
+    return sc
+
+
 # name -> (builder, extra lpsim/runner args)
 SCENES = {
     "static": (static, []),
@@ -90,5 +109,6 @@ SCENES = {
     "objects": (objects, []),
     "particles": (particles, []),
     "events": (events, []),
+    "var_conds": (var_conds, []),
     "clips": (clips, ["--set", "show=no", "--set-at", "1000:show=yes", "--set-at", "3000:show=no", "--set-at", "5000:show=yes"]),
 }
