@@ -61,33 +61,46 @@ def path_speed(spec):
 
 # --- the sky's companions --------------------------------------------------------------------------
 
-def clouds(sc, layer, pause=(20000, 90000), col=(235, 242, 255), seed="clouds"):
+def clouds(sc, layer, pause=(20000, 90000), col=(235, 242, 255), seed="clouds", rows=None, most=2):
     """Fair-weather clouds crossing (old sakura: big / small / high, each with a random relative): one Pass
-    object each, all in the group 'clouds' (1 at once, 2 while it rains), not at night."""
+    object each, all in the group 'clouds' (1 at once, `most` while it rains), not at night.
+    rows=[(y, half-width, half-height), ...]: the old shared set (scenery.clouds) instead: a white cloud per row
+    (30 + 6 i s across) and a grey one (34 + 6 i s, a third as often), and a random relative of each white one."""
     rr = random.Random(seed)
-    specs = [cloud_cross(1.3, 2.6, .8, 1, 40, col=col), cloud_cross(2.6, 1.8, .55, 1, 26, col=col),
-             cloud_cross(0.4, 2.2, .7, 1, 45, col=col)]
-    for (y, w, h, secs) in ((1.3, 2.6, .8, 40), (2.6, 1.8, .55, 26), (0.4, 2.2, .7, 45)):
+    weight = []
+    if rows is None:
+        specs = [cloud_cross(1.3, 2.6, .8, 1, 40, col=col), cloud_cross(2.6, 1.8, .55, 1, 26, col=col),
+                 cloud_cross(0.4, 2.2, .7, 1, 45, col=col)]
+        base = ((1.3, 2.6, .8, 40), (2.6, 1.8, .55, 26), (0.4, 2.2, .7, 45))
+    else:
+        white, grey = (250, 252, 255), (205, 210, 222)
+        col = white
+        specs = [cloud_cross(y, w, h, 1, 30 + 6 * i, white) for i, (y, w, h) in enumerate(rows)]
+        specs += [cloud_cross(y, w, h, 1, 34 + 6 * i, grey) for i, (y, w, h) in enumerate(rows)]
+        weight = [1] * len(rows) + [3] * len(rows)
+        base = [(y, w, h, 30 + 6 * i) for i, (y, w, h) in enumerate(rows)]
+    for (y, w, h, secs) in base:
         specs.append(cloud_cross(max(-0.5, y + rr.uniform(-.6, .6)), w * rr.uniform(.75, 1.25),
                                  h * rr.uniform(.8, 1.2), 1, secs * rr.uniform(.8, 1.2), col))
-    grp = sc.group("clouds", ByValue("weather", {1: 1, 2: 2}))
+    grp = sc.group("clouds", ByValue("weather", {1: 1, 2: most}) if most > 1 else 1)
     out = []
-    for spec in specs:
+    for i, spec in enumerate(specs):
         sp = sprite_of(sc, spec.phases, spec.w, spec.h)
         path, speed = path_speed(spec)
+        k = weight[i] if i < len(weight) else 1                # a rarer cloud waits longer
         out.append(sc.obj(sp, layer, Pass(path, Range(speed * .85, speed * 1.15), dir="any",
-                                          pause=Range(*pause), flip=False),
+                                          pause=Range(pause[0] * k, pause[1] * k), flip=False),
                           when="!time=night", group=grp, max_alive=1))
     return out
 
 
-def birds(sc, layer, rows=(0, 1, 2), n=12, seed=3, pause=(10000, 30000)):
+def birds(sc, layer, rows=(0, 1, 2), n=12, seed=3, pause=(10000, 30000), kinds=None):
     """Birds of mixed kinds (ledlib.bird_mix: own wing beats, whole pixels), one at a time, while it is
     light and dry. Each kind is a Pass object; their pauses are n times the old pause, so together
     they cross about as often as the old layer did."""
     grp = sc.group("birds", 1)
     out = []
-    for name, spec in bird_mix(rows, n, seed=seed).items():
+    for name, spec in bird_mix(rows, n, seed=seed, **({"kinds": kinds} if kinds else {})).items():
         sp = sprite_of(sc, spec.phases, spec.w, spec.h, spec.phase_ms)
         path, speed = path_speed(spec)
         if path[0][0] > path[1][0]:
@@ -97,11 +110,12 @@ def birds(sc, layer, rows=(0, 1, 2), n=12, seed=3, pause=(10000, 30000)):
     return out
 
 
-def moon(sc, x, y, z, lift):
+def moon(sc, x, y, z, lift=None):
     """The moon by its phase at night (2 x 2 at x, y; full by default; first: left column dim, last: right
     column dim, new: none), hidden in heavy weather, dimmed behind the light overcast. Its own layer at z, below the
     rain (the drops pass in front of it) and so under the night tint; `lift` (a layer above the tints) gets a light
-    sprite per phase that adds back what the night tint takes (the old `lit` exception), a drop in front included."""
+    sprite per phase that adds back what the night tint takes (the old `lit` exception), a drop in front included.
+    lift=None: a scene without a night tint (the time of day is in its sky and ground), nothing to add back."""
     lit = (250, 245, 215)
     shapes = {"full": (1.0, 1.0), "first": (.25, 1.0), "last": (1.0, .25)}
     when = NIGHT + "+!weather>=4"
@@ -119,6 +133,8 @@ def moon(sc, x, y, z, lift):
         for nm in ("first", "last", "full"):
             k = .35 if wet else 1.0
             L.state(px(*shapes[nm], k), when=conds[nm] + ("+" + WET if wet else ""), fade_ms=2000)
+            if lift is None:
+                continue
             al, ar = shapes[nm]
             c = lc(lit)[:3]
             spr = sc.sprite([[[(*c, round(255 * a * k * (1 - keep))) for a in (al, ar)]] * 2])
@@ -181,10 +197,12 @@ def levels(sc):
     sc.brightness(ByValue("weather", {3: 0, 4: -1}))
 
 
-def precip(sc, far, near, winter="season=winter"):
+def precip(sc, far, near, winter="season=winter", snow_on=None, land="first", max_lying=12):
     """Rain or snow while weather >= 2 (snow in winter), particles over the whole width at three depths:
     a far plane behind the trees (dim, slow), a middle and a near one in front (brighter, faster). The
-    weather sets the density and the slant."""
+    weather sets the density and the slant. snow_on (a surface mask: cells, Rect, Mask): the middle plane's
+    snowflakes lie there (`land` 'first': the first cell reached, roofs and tops; 'scatter': over a field of
+    several rows), 20-40 s each, at most `max_lying`; the far ones fall behind, the near ones fall through."""
     rain = lc((175, 195, 235), .85, floor=0)
     sc.particles([rain, lc((165, 185, 225), .75, floor=0)],
                  [Plane(far, share=2, speed=.7, bright=.55), Plane(near, share=2, speed=1, bright=.85),
@@ -192,11 +210,13 @@ def precip(sc, far, near, winter="season=winter"):
                  rate=ByValue("weather", {1: 0, 2: 9, 3: 12, 4: 22, 5: 25}), velocity=Range(8, 11),
                  drift=ByValue("weather", {2: .5, 5: 2.5}), max_alive=56, when=WET + "+!" + winter)
     flake = lc((235, 240, 255), 1, floor=0)
+    surf = None if snow_on is None else sc.surface(snow_on, max_lying)
+    extra = {} if surf is None else dict(lie_ms=Range(20000, 40000), melt_ms=2000)
     sc.particles([flake, lc((225, 232, 250), .85, floor=0)],
-                 [Plane(far, share=2, speed=.7, bright=.6), Plane(near, share=2, speed=1, bright=.9),
+                 [Plane(far, share=2, speed=.7, bright=.6), Plane(near, share=2, speed=1, bright=.9, surface=surf, land=land),
                   Plane(near, share=1, speed=1.3, bright=1)],
                  rate=ByValue("weather", {1: 0, 2: 1.3, 3: 1.6, 4: 2.8}), velocity=Range(.5, .9), wobble=.35,
-                 drift=ByValue("weather", {2: .15, 5: .7}), max_alive=56, when=WET + "+" + winter)
+                 drift=ByValue("weather", {2: .15, 5: .7}), max_alive=56, when=WET + "+" + winter, **extra)
 
 
 def lightning(sc, bolts, light):
@@ -231,3 +251,132 @@ def lightning(sc, bolts, light):
         for st, cond in ((.3, f"{var}>4"), (.15, f"{var}>0.5")):
             sc.obj(glow(st, gx, gy, r), light, Still((0, 0)), when=cond, fade_ms=0, blend="light", link=parent,
                    motion="snap")
+
+
+# --- the shared sky and ground of the scenes that draw the time of day themselves (scenery.sky / ground) -----
+
+SEASONS = {"spring": "season=spring", "summer": "!season=spring|autumn|winter", "autumn": "season=autumn",
+           "winter": "season=winter"}                    # summer is the default (no value), as in scenery.py
+SKIES = {   # name: (top, bottom, condition), screen colours (scenery.SKIES); the first that holds wins
+    "night": ((12, 18, 60), (35, 45, 105), NIGHT),
+    "wet-morning": ((95, 105, 140), (165, 160, 175), MORNING + "+" + WET),
+    "wet-evening": ((60, 55, 95), (120, 100, 125), EVENING + "+" + WET),
+    "morning": ((80, 130, 230), (255, 190, 160), MORNING),
+    "evening": ((70, 55, 160), (255, 145, 75), EVENING),
+    "overcast": ((105, 120, 150), (165, 175, 190), WET),
+    "clear": ((40, 125, 255), (160, 215, 255), None),
+}
+SUN_AT = {"clear": (2.0, 1.5), "morning": (1.5, 5.0), "evening": (11.0, 5.0)}
+SUN_COL = {"clear": (255, 245, 190), "morning": (255, 210, 140), "evening": (255, 150, 60)}
+STARS = [(1, 1), (4, 0), (7, 2), (10, 1), (12, 3), (3, 3), (8, 0)]
+SHADE = {"evening": ((40, 20, 50), .35), "night": ((5, 8, 30), .35)}     # scenery.SHADE
+
+
+def season_cond(names):
+    """a set of seasons -> one literal (summer, the default, by exclusion)"""
+    names = set(names)
+    if names >= set(SEASONS):
+        return None
+    if "summer" in names:
+        return "!season=" + "|".join(s for s in SEASONS if s not in names)
+    return "season=" + "|".join(s for s in SEASONS if s in names)
+
+
+def sky(sc, horizon, z=0, stars=None):
+    """The sky by the time of day and the weather (scenery.sky's seven skies, its sun and stars), map states that
+    crossfade over 3 s; the stars twinkle at night (a flicker that is off by day). horizon(x) -> the ground line."""
+    stars = STARS if stars is None else stars
+
+    def frame(nm):
+        top, bot, _ = SKIES[nm]
+
+        def s(x, y):
+            t = max(0.0, min(1.0, y / max(1.0, horizon(x))))
+            if nm in ("morning", "evening"):
+                c = mix(top, bot, max(0.0, 1 - (horizon(x) - y) / 2.6) ** 1.5)
+            else:
+                c = mix(top, bot, t)
+            if nm in SUN_AT:
+                sx, sy = SUN_AT[nm]
+                c = mix(c, SUN_COL[nm], math.exp(-((round(x) - sx) ** 2 + (round(y) - sy) ** 2) / (2 * .9 ** 2)))
+            if nm == "night" and (round(x), round(y)) in stars:
+                c = mix(c, (200, 205, 255), .55)
+            return c
+        return frame_px(render(s, screen=True))
+    L = sc.layer("sky", z=z)
+    for nm, (_, _, cond) in SKIES.items():
+        L.state(frame(nm), when=cond, fade_ms=3000)
+    L.flicker(stars, strength=ByValue("time", {"night": .35}), period_ms=Range(2500, 6000))
+    return L
+
+
+def ground(sc, draw, z, name="ground"):
+    """The ground (scenery.ground): draw(season, x, y[, light]) -> a screen colour, None (sky) or (colour, 'lit')
+    (not shaded: a lamp, snow catching the moonlight). Layer `name` at z holds a map state per season (the day
+    picture); a layer `dusk` at z + 1 lays the evening and night shade over it, solved per pixel so that the day
+    picture under it gives exactly the old shaded one (lit pixels included). Both are static (cached)."""
+    import inspect
+    with_light = len(inspect.signature(draw).parameters) >= 4
+
+    def fr(sn, td):
+        sh = SHADE.get(td)
+
+        def smp(x, y):
+            c = draw(sn, x, y, td) if with_light else draw(sn, x, y)
+            if c is None:
+                return None
+            if len(c) == 2 and c[1] == "lit":
+                return (c[0], 1.0)
+            return (mix(c, sh[0], sh[1]) if sh else c, 1.0)
+        return frame_px(render_overlay(smp))
+
+    def over(d, t):
+        """the RGBA that, laid over d, gives t (both opaque); (0, 0, 0, 0) where nothing is needed"""
+        if d[3] < 255 or t[3] < 255:
+            return (0, 0, 0, 0) if d == t else t
+        need = 0.0
+        for dv, tv in zip(d[:3], t[:3]):
+            if tv < dv:
+                need = max(need, (dv - tv) / dv)
+            elif tv > dv:
+                need = max(need, (tv - dv) / (255 - dv))
+        a8 = min(255, math.ceil(need * 255 - 1e-9))
+        if a8 <= 0:
+            return (0, 0, 0, 0)
+        return (*(max(0, min(255, round(dv + (tv - dv) * 255 / a8))) for dv, tv in zip(d[:3], t[:3])), a8)
+
+    def group(frames):
+        """{season: frame} -> [(frame, seasons)] with equal frames merged"""
+        out = []
+        for sn, f in frames.items():
+            for g in out:
+                if g[0] == f:
+                    g[1].append(sn)
+                    break
+            else:
+                out.append((f, [sn]))
+        return out
+    day = {sn: fr(sn, "day") for sn in SEASONS}
+    G = sc.layer(name, z=z)
+    for f, sns in group(day):
+        G.state(f, when=season_cond(sns), fade_ms=3000)
+    D = sc.layer("dusk", z=z + 1)
+    for td in ("evening", "night"):
+        ov = {sn: [over(d, t) for d, t in zip(day[sn], fr(sn, td))] for sn in SEASONS}
+        for f, sns in group(ov):
+            sc_ = season_cond(sns)
+            D.state(f, when=TOD[td] + ("" if sc_ is None else "+" + sc_), fade_ms=3000)
+    return G, D, day
+
+
+def wind_waves(sc, z, area, col, wavelength, when=None, levels=((.12, 6000), (.3, 4000), (.42, 2500))):
+    """Waves of wind light running right over `area` (a Mask / Rect) by the weather (the old sin^3 pattern of
+    village / field): calm, a breeze (1-3), strong (>= 4); each a crest of `col` at the old strength, as fast as the
+    old pattern moved (a wavelength per period). Three layers, one shown at a time."""
+    out = []
+    for (amp, period), cond in zip(levels, ("!weather>=1", "weather>=1+!weather>=4", "weather>=4")):
+        L = sc.layer(f"wind-{len(out)}", z=z, when=cond + ("" if when is None else "+" + when), fade_ms=2000)
+        L.state([(0, 0, 0, 0)] * (W * H))
+        L.wave(area, "right", speed=wavelength * 1000 / period, width=4, colour=lc(col, amp, floor=0))
+        out.append(L)
+    return out
