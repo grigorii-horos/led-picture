@@ -16,6 +16,7 @@ namespace lp {
 struct ClipRT {
   Rng rng{1};
   bool playing = false, was_on = false;
+  bool pending = false;  // CLIP_ONCE: the condition began and the play has not started yet (buffer taken)
   uint32_t t = 0;     // ms into the play
   uint32_t wait = 0;  // CLIP_EVERY: ms to the next play (counts down while the condition holds)
 };
@@ -24,7 +25,9 @@ struct ClipSet {
   std::vector<ClipRT> rt;
   std::vector<uint8_t> buf;  // the one unpacked clip (largest at load)
   int owner = -1;            // the clip held in `buf`, -1 none
-  uint32_t mem() const { return owner >= 0 ? (uint32_t) buf.size() : 0; }  // bytes in use (lpsim trace)
+  uint32_t used = 0;         // bytes of the unpacked clip that is playing, 0 when none
+  uint32_t mem() const { return owner >= 0 ? used : 0; }      // bytes in use (lpsim trace)
+  uint32_t capacity() const { return (uint32_t) buf.size(); }  // the buffer: the largest clip, 0 without clips
 };
 
 void clips_alloc(const Scene &s, ClipSet &c);  // the only allocation

@@ -122,7 +122,8 @@ def test_brightness_rises_for_the_time_of_the_event_and_the_cache_is_untouched(t
     lv = {f["t"]: f["level"] for f in a}
     assert min(lv.values()) == 0 and max(lv.values()) == 768
     on = [t for t, v in lv.items() if v == 768]
-    assert 4 <= len(on) / 15 <= 5 or len(on) >= 13                    # ~300 ms per event, several events
+    # fires every 2000 ms, holds 300 ms = 15 steps of 20 ms (the first firing at 2000); the run ends at 8000
+    assert on == [2000 * k + 20 * j for k in (1, 2, 3) for j in range(15)] + [8000]
     assert lv[0] == 0
     assert {f["rebuilds"] for f in a} == {1}                          # brightness is not in the cached runs
 
@@ -235,3 +236,80 @@ def test_event_every_is_in_ms():
     sc.event(every_ms=1500, var="v", to=1, rise_ms=0, hold=0, fall_ms=0)
     with pytest.raises(ValueError, match="durations"):
         sc.event(every_ms=90000000, var="v", to=1, rise_ms=0, hold=0, fall_ms=0)
+
+
+FB = (W + 4) * (H + 4) * 4
+
+
+def exact_frames(n):
+    return [[((x * 20 + k * 60) % 256, (y * 20 + k * 200) % 256, k * 50 + 5, 255) for y in range(H) for x in range(W)]
+            for k in range(n)]
+
+
+def test_clip_frames_are_exact_after_delta_decode(tmp_path, lpsim):
+    fr = exact_frames(3)
+    sc = Scene(W, H, seed=4)
+    sc.layer("bg").state([(1, 2, 3, 255)] * (W * H))
+    sc.clip(fr, 100, sc.layer("fx"), "show=yes", loop=True)
+    p = tmp_path / "e.lps"
+    sc.write(p)
+    tr = {f["t"]: f for f in lpsim.trace(p, "--ms", 1500, "--every", 20, "--set-at", "1000:show=yes")}
+    for k in range(3):
+        want = [c << 8 for px in fr[k] for c in px[:3]]
+        assert tr[1020 + 100 * k]["px"] == want, k
+    assert tr[1320]["px"] == [c << 8 for px in fr[0] for c in px[:3]]   # looped
+    assert tr[500]["px"] == [v << 8 for _ in range(W * H) for v in (1, 2, 3)]
+
+
+def once_two(tmp_path, lpsim, a_cond, b_cond, a_loop, sets):
+    sc = Scene(W, H, seed=4)
+    sc.layer("bg").state([(0, 0, 20, 255)] * (W * H))
+    top = sc.layer("fx")
+    sc.clip(clip_frames(2), 100, top, a_cond, loop=a_loop)
+    sc.clip(clip_frames(3), 100, top, b_cond)
+    p = tmp_path / "two.lps"
+    sc.write(p)
+    return lpsim.trace(p, "--ms", 2000, "--every", 20, *sets)
+
+
+def test_two_once_clips_rising_together_both_play_one_after_the_other(tmp_path, lpsim):
+    tr = once_two(tmp_path, lpsim, "show=yes", "show=yes", False, ["--set-at", "500:show=yes"])
+    runs, cur = [], None
+    for f in tr:
+        m = f["clipmem"]
+        if m and (cur is None or cur[0] != m):
+            cur = [m, f["t"], f["t"]]
+            runs.append(cur)
+        elif m:
+            cur[2] = f["t"]
+        else:
+            cur = None
+    assert [r[0] for r in runs] == [2 * FB, 3 * FB]                    # the first, then the one that waited
+    assert runs[1][1] > runs[0][2] and runs[0][2] - runs[0][1] + 20 == 200
+
+
+def test_once_clip_rising_while_a_loop_clip_holds_the_buffer_plays_when_it_ends(tmp_path, lpsim):
+    tr = once_two(tmp_path, lpsim, "a=yes", "b=yes", True,
+                  ["--set", "a=yes", "--set-at", "500:b=yes", "--set-at", "1000:a=no"])
+    mem = {f["t"]: f["clipmem"] for f in tr}
+    assert all(mem[t] == 2 * FB for t in mem if 40 <= t <= 1000)       # the loop clip holds the buffer, b waits
+    after = [t for t in mem if t > 1000 and mem[t] == 3 * FB]
+    assert after and after[0] <= 1060 and after[-1] <= 1400            # then b plays at once, once
+    assert mem[1600] == 0
+
+
+def test_clip_buffer_is_exactly_the_largest_clip(tmp_path, lpsim):
+    p = tmp_path / "cap.lps"
+    once_two(tmp_path, lpsim, "a=yes", "b=yes", False, [])
+    sc = Scene(W, H, seed=4)
+    sc.layer("bg").state([(0, 0, 20, 255)] * (W * H))
+    assert lpsim.trace(write_scene(sc, p), "--ms", 0)[0]["clipcap"] == 0
+    top = sc.layers[0]
+    sc.clip(clip_frames(2), 100, top, "a=yes")
+    sc.clip(clip_frames(5), 100, top, "b=yes")
+    assert lpsim.trace(write_scene(sc, p), "--ms", 0)[0]["clipcap"] == 5 * FB
+
+
+def write_scene(sc, p):
+    sc.write(p)
+    return p

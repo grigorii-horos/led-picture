@@ -384,8 +384,8 @@ counted down while `cond` holds and no play runs; each time it reaches 0 the cli
 by the writer. A clip stops at once when `cond` ends (no fade of its own; the frames carry their alpha).
 **Lazy unpack**: the core keeps one buffer, allocated at load, as large as the biggest clip; only the clip that
 plays is inflated and delta-decoded into it (when its play starts) and the buffer is released when the play ends, so
-one clip plays at a time and one that finds the buffer taken starts in the next step it is free. lpsim trace `"clipmem"` =
-bytes in use (0 when nothing plays); `Player::clip_mem()`.
+one clip plays at a time and one that finds the buffer taken starts in the next step it is free (a once clip keeps its pending start). lpsim trace `"clipmem"` =
+bytes of the clip that plays (0 when nothing plays), `"clipcap"` = the buffer (exactly the largest clip's unpacked size, allocated at load; 0 without clips); `Player::clip_mem()`, `clip_capacity()`. A once clip whose start finds the buffer taken keeps its pending start (cleared when it plays or `cond` ends).
 
 ## Crosstalk and scene brightness
 

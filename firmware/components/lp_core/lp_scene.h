@@ -57,7 +57,8 @@ class Player {
     xt_near_ = std::max(0, std::min(near_q8, 1024));
     xt_refl_ = std::max(0, std::min(refl_q8, 1024));
   }
-  uint32_t clip_mem() const { return clips_.mem(); }  // bytes of the unpacked clip in use, 0 when none plays
+  uint32_t clip_mem() const { return clips_.mem(); }  // bytes of the unpacked clip that plays, 0 when none
+  uint32_t clip_capacity() const { return clips_.capacity(); }  // the clip buffer: the largest clip, 0 without clips
 
  private:
   struct LayerRT {
