@@ -36,8 +36,9 @@ raw_size over 1 MiB, corrupt zlib body.
 | 3 | `LAYR` | layers |
 | 4 | `MAPS` | pixel maps |
 | 5 | `FX` | tints, scene brightness |
+| 6 | `MODS` | pixel modifiers |
 
-`scene.py` writes the non-empty ones in the order VALS, COND, LAYR, MAPS, FX (each needs the earlier
+`scene.py` writes the non-empty ones in the order VALS, COND, LAYR, MAPS, FX, MODS (each needs the earlier
 ones: a reader may rely on this order).
 
 ## Values and conditions
@@ -78,16 +79,19 @@ comparison false. Numbers are parsed locale-free as plain decimals `[-+]digits[.
 literals are true and no `clr` literal is true; the condition holds if any alternative does (`n` = 0:
 always). `cond` fields elsewhere are such an id, `0xFFFF` = always. `scene.py` shares identical ones.
 
-### Param (used by layer `dy`, brightness; Task 7 generalises)
+### Param (layer `dy`, brightness, modifier parameters; Task 7 generalises)
 
-A number or `ByValue`, 8.8 fixed (value x 256) as `i32`:
+A number, `ByValue` or `Range`, 8.8 fixed (value x 256) as `i32`:
 
 - `u8 0, i32 const`
+- `u8 2, i32 lo_q8, i32 hi_q8` (`lo <= hi`): `Range(lo, hi)`, a random value drawn at load, once per pixel (once per
+  modifier for wave and glow) from the modifier's own stream; allowed only in modifier parameters
+  (`scene.py` refuses it in `dy` and brightness; the core gives it the midpoint there)
 - `u8 1, u8 value, u8 mode, u8 n, points`: mode 0 numeric: `n x (i32 key_q8, i32 result_q8)`, keys
   ascending, linear between them, held at the ends, a missing / non-numeric value takes the first
   point; mode 1 strings: `n x (u8 len, bytes, i32 result_q8)`, exact match, no match (or no value) = 0.
 
-`scene.py`: a plain number, or `ByValue('sun', {0: 10, 1000: 40})`, `ByValue('time', {'day': 1, 'night': -1})`.
+`scene.py`: a plain number, `Range(200, 600)`, or `ByValue('sun', {0: 10, 1000: 40})`, `ByValue('time', {'day': 1, 'night': -1})`.
 
 ## Records
 
@@ -129,13 +133,77 @@ changes; `a` is the full strength. There are no exception masks.
 A param (steps). `scene.brightness(param)`; several records add up. Reported per frame as
 `Frame.level_shift_q8` = steps x 256 (lpsim trace: `"level"`); it is not smoothed by the core.
 
+### MODS: pixel modifiers
+
+Section tag 6, after LAYR (each record names a layer). Record = `u8 kind, u16 length, payload`;
+payload = `u8 layer, target, kind fields`. The record index (file order) feeds the random streams.
+
+**Target** (canvas coordinates in the file): `u8 0, u16 n, n x (u16 x, u16 y)` a list; `u8 1, u16 x, y,
+w, h` a rectangle; `u8 2` + a bitset over the whole canvas (row-major, bit i = byte i/8, LSB first)
+a mask. The core resolves every form to a sorted, unique list of canvas pixels; a pixel outside the
+canvas, an empty target, an unknown layer or a size mismatch is an error (lpsim exit 2).
+**`scene.py` takes visible coordinates**: (0, 0) is the top-left LED, negatives and `x >= w`, `y >= h`
+reach into the margin (`-m .. w+m-1`) and are shifted by the margin when written; outside the canvas is
+a `ValueError`. Forms: `(x, y)`, a list of them, `Rect(x, y, w, h)`, `Mask(flags)` (visible w*h flags or
+canvas-sized, row-major).
+
+**Each targeted pixel lives on its own stream** `stream(seed, record index, canvas pixel index)`
+(wave and glow: purpose `0xFFFF0000`, one stream per modifier): phase, rhythm and every `Range` draw
+come from it, at the first frame after load (or `reseed`), so pixels are never in step and the same seed
+gives the same frames. Phases advance by integration, so a `ByValue` period changes the rate without a jump.
+Sines come from a 256-entry q15 table (linear interpolation); no float anywhere.
+
+| kind | modifier | fields after the target |
+|---|---|---|
+| 1 | `flicker` | `u8 mode`; mode 0: `param strength`; mode 1: `u8 n (1..8), n x rgba`; then `param period_ms` |
+| 2 | `blink` | `param on_ms, param off_ms, param jitter` |
+| 3 | `wave` | `u8 dir (0 right, 1 left, 2 down, 3 up), param speed, param width, u8 mode`; mode 0: `param strength`, mode 1: `rgba` |
+| 4 | `sway` | `param amp_px, param period_ms` |
+| 5 | `glow` | `u8 radius (1..4), param strength` |
+
+- **flicker**: position `w` in 0..1 is the mean of two sines of the pixel's own rhythm: its period is
+  `period_ms` times a per-pixel factor 0.75..1.25, the second sine runs at 0.45..0.85 of the first, random
+  phases. Strength mode: the layer pixel's colour is multiplied by `1 - strength * w` (strength clamped
+  0..1; alpha unchanged). Colour mode: the pixel's colour and alpha are replaced by the colour list
+  interpolated at `w` (so it stays within the listed colours, and works on a transparent map pixel).
+- **blink**: the pixel alternates visible (the map's pixel) for `on_ms` and hidden for `off_ms`; each phase is
+  stretched by a random factor `1 + jitter * u`, u uniform in -1..1 (jitter clamped 0..1); random start
+  (the on/off split and the time left in it), so the long-run duty is `on / (on + off)`.
+- **wave**: a crest travels along `dir` over the target's bounding box at `speed` px/s, starting outside the
+  start edge at t = 0, and wraps once it is `width` past the far edge. Intensity `I` is a triangle, 1 at
+  the crest to 0 at `width / 2` away (`width` at least 1). Strength mode: colour x `(1 + strength * I)`
+  (negative = darker, at least -1, clamped at 16); colour mode: the pixel blends toward the colour
+  (alpha included) by `I`, also over a transparent map pixel.
+- **sway**: the pixel's content is lifted out and put back at `x + amp * sin` (a swing of up to `amp_px`),
+  split between the two nearest pixels of the same row, so its centre moves by up to `amp_px` and
+  intensity is kept; the part that leaves the canvas is lost.
+- **glow**: a pixel of the composed stack spreads light to the neighbours within Chebyshev `radius`;
+  a neighbour at distance `d` gets `strength * (radius + 1 - d) / radius` of the source's colour added
+  (radius 1: exactly `strength` on the 8 neighbours; strength clamped 0..1). **Off by default: strength 0**
+  (`scene.py` `glow(pixels, radius=1, strength=0.0)`). It is an effect in the stack like a tint: it takes
+  its sources and its neighbours from what is composed from its layer **and below** (it sits right after
+  its layer, at its z) and never touches layers above. Sources are read before any light is added (no
+  cascade). The source may be in the margin and light the visible edge pixels. It will pass through the
+  crosstalk compensation later (Task 8).
+
+Modifiers act on the layer's own mix (alpha and colour sums, before it is laid over the stack), in file
+order per layer. Parameters: number, `ByValue` (the same value for every pixel) or `Range` (per pixel).
+`scene.py`: `Layer.flicker(pixels, colours=None, strength=None, period_ms=Range(200, 600))`,
+`.blink(pixels, on_ms, off_ms, jitter=0.0)`, `.wave(area, direction, speed, width, colour=None, strength=None)`,
+`.sway(pixels, amp_px, period_ms)`, `.glow(pixels, radius=1, strength=0.0)`.
+
 ## Composition
 
 8.8 fixed point per channel (255 -> 65280); alpha-over: `out = (s*a + d*(255-a) + 127) / 255`.
 A layer is the weighted mix of its states (premultiplied, `out = d*(1 - sum w*a) + sum w*a*s`), times
 the layer fade. With full weight this is exactly the alpha-over above. Layers and tints are processed in
-z order (at equal z a tint goes before the layers, then file order). The whole stack is rebuilt only when
-a value changed or a fade is under way (`cache_rebuilds()`); frames are identical with the cache off.
+z order (at equal z a tint goes before the layers, then layer index; a glow goes right after its layer).
+**Static-run cache**: layers with modifiers and glows are dynamic and drawn every frame; the items between
+them (layers without modifiers, tints) form runs. A run is folded once into a per-pixel map
+`out = below * K + B` (K = remaining transparency q16, B = the run composed over black; with nothing below,
+B is exactly the sequential alpha-over) and recomposed only when a value changed or a fade is under
+way (`cache_rebuilds()` counts these); over a dynamic layer the map is within a few LSB (8.8) of the sequential
+result. Frames are identical with the cache off (`--no-cache` recomputes the runs every frame).
 The frame is the middle w x h of the canvas, output as 16-bit 8.8 values (r, g, b per pixel).
 
 ## Random streams

@@ -1,6 +1,7 @@
 #include "lp_format.h"
 
 #include <stdio.h>
+#include <algorithm>
 #include <stdlib.h>
 #include <string.h>
 
@@ -148,6 +149,121 @@ bool parse_fx(const uint8_t *p, size_t n, Scene &s, std::string &err) {
   return true;
 }
 
+// Target: u8 kind, 0 list (u16 n, n x (u16 x, u16 y)), 1 rect (u16 x, y, w, h), 2 mask (bitset over the
+// canvas). All canvas coordinates; resolved to sorted unique pixel indices.
+bool parse_target(const uint8_t *p, size_t n, size_t &used, const Scene &s, std::vector<uint32_t> &px,
+                  std::string &err) {
+  if (n < 1) return fail(err, "MODS target missing");
+  const uint32_t cw = s.cw(), ch = s.ch();
+  if (p[0] == 0) {
+    if (n < 3) return fail(err, "MODS pixel list too short");
+    size_t cnt = rd16(p + 1);
+    if (n < 3 + cnt * 4) return fail(err, "MODS pixel list overruns record");
+    for (size_t k = 0; k < cnt; k++) {
+      uint32_t x = rd16(p + 3 + 4 * k), y = rd16(p + 5 + 4 * k);
+      if (x >= cw || y >= ch) return fail(err, "MODS pixel outside the canvas");
+      px.push_back(y * cw + x);
+    }
+    used = 3 + cnt * 4;
+  } else if (p[0] == 1) {
+    if (n < 9) return fail(err, "MODS rect too short");
+    uint32_t x = rd16(p + 1), y = rd16(p + 3), w = rd16(p + 5), h = rd16(p + 7);
+    if (!w || !h || x + w > cw || y + h > ch) return fail(err, "MODS rect outside the canvas");
+    for (uint32_t yy = y; yy < y + h; yy++)
+      for (uint32_t xx = x; xx < x + w; xx++) px.push_back(yy * cw + xx);
+    used = 9;
+  } else if (p[0] == 2) {
+    size_t bytes = ((size_t) cw * ch + 7) / 8;
+    if (n < 1 + bytes) return fail(err, "MODS mask too short");
+    for (size_t i = 0; i < (size_t) cw * ch; i++)
+      if (p[1 + (i >> 3)] & (1u << (i & 7))) px.push_back((uint32_t) i);
+    used = 1 + bytes;
+  } else {
+    return fail(err, "MODS unknown target kind");
+  }
+  std::sort(px.begin(), px.end());
+  px.erase(std::unique(px.begin(), px.end()), px.end());
+  if (px.empty()) return fail(err, "MODS modifier targets no pixels");
+  return true;
+}
+
+bool parse_mods(const uint8_t *p, size_t n, Scene &s, std::string &err) {
+  size_t i = 0;
+  while (i + 3 <= n) {
+    uint8_t kind = p[i];
+    size_t len = rd16(p + i + 1);
+    i += 3;
+    if (i + len > n) return fail(err, "MODS record overruns section");
+    if (kind >= MOD_FLICKER && kind <= MOD_GLOW) {
+      const uint8_t *q = p + i;
+      size_t o = 1, used = 0;
+      if (len < 2) return fail(err, "MODS record too short");
+      Mod m;
+      m.kind = kind;
+      m.layer = q[0];
+      if (m.layer >= s.layers.size()) return fail(err, "MODS record names an unknown layer");
+      if (!parse_target(q + o, len - o, used, s, m.px, err)) return false;
+      o += used;
+      auto par = [&](Param &dst) {
+        if (o >= len) return fail(err, "MODS record too short");
+        if (!parse_param(q + o, len - o, used, dst, err)) return false;
+        o += used;
+        return true;
+      };
+      auto rgba = [&](int at) {
+        if (o + 4 > len) return fail(err, "MODS record too short");
+        memcpy(m.col + 4 * at, q + o, 4);
+        o += 4;
+        return true;
+      };
+      if (kind == MOD_FLICKER) {
+        if (o >= len) return fail(err, "MODS record too short");
+        m.mode = q[o++];
+        if (m.mode == 0) {
+          if (!par(m.p[0])) return false;
+        } else if (m.mode == 1) {
+          if (o >= len) return fail(err, "MODS record too short");
+          m.ncol = q[o++];
+          if (m.ncol < 1 || m.ncol > MAX_FLICKER_COLOURS) return fail(err, "MODS flicker: 1..8 colours");
+          for (int k = 0; k < m.ncol; k++)
+            if (!rgba(k)) return false;
+        } else {
+          return fail(err, "MODS flicker: unknown mode");
+        }
+        if (!par(m.p[1])) return false;
+      } else if (kind == MOD_BLINK) {
+        if (!par(m.p[0]) || !par(m.p[1]) || !par(m.p[2])) return false;
+      } else if (kind == MOD_WAVE) {
+        if (o >= len) return fail(err, "MODS record too short");
+        m.dir = q[o++];
+        if (m.dir > 3) return fail(err, "MODS wave: unknown direction");
+        if (!par(m.p[0]) || !par(m.p[1])) return false;
+        if (o >= len) return fail(err, "MODS record too short");
+        m.mode = q[o++];
+        if (m.mode == 0) {
+          if (!par(m.p[2])) return false;
+        } else if (m.mode == 1) {
+          m.ncol = 1;
+          if (!rgba(0)) return false;
+        } else {
+          return fail(err, "MODS wave: unknown mode");
+        }
+      } else if (kind == MOD_SWAY) {
+        if (!par(m.p[0]) || !par(m.p[1])) return false;
+      } else {
+        if (o >= len) return fail(err, "MODS record too short");
+        m.radius = q[o++];
+        if (m.radius < 1 || m.radius > MAX_GLOW_RADIUS) return fail(err, "MODS glow: radius 1..4");
+        if (!par(m.p[0])) return false;
+      }
+      if (o != len) return fail(err, "MODS record size mismatch");
+      s.mods.push_back(std::move(m));
+    }  // unknown kind: skipped (newer format)
+    i += len;
+  }
+  return true;
+}
+
 bool check_refs(const Scene &s, std::string &err) {
   auto bad = [&](uint16_t c) { return c != NO_COND && c >= s.conds.size(); };
   auto badp = [&](const Param &p) { return p.kind == 1 && p.vi >= s.vals.size(); };
@@ -161,6 +277,9 @@ bool check_refs(const Scene &s, std::string &err) {
     if (bad(t.cond)) return fail(err, "tint names an unknown condition");
   for (auto &b : s.brights)
     if (badp(b)) return fail(err, "brightness names an unknown value");
+  for (auto &m : s.mods)
+    for (auto &p : m.p)
+      if (badp(p)) return fail(err, "modifier param names an unknown value");
   return true;
 }
 
@@ -197,7 +316,7 @@ bool parse_scene(const uint8_t *data, size_t len, Scene &out, std::string &err) 
     return fail(err, "zlib body is corrupt");
 
   size_t i = 0;
-  // the writer orders sections VALS, COND, LAYR, MAPS, FX (each needs the earlier ones): one pass
+  // the writer orders sections VALS, COND, LAYR, MAPS, FX (each needs the earlier ones): one pass (MODS after LAYR, it names layers)
   while (i < raw) {
     if (i + 4 > raw) return fail(err, "truncated section header at end of body");
     uint8_t tag = body[i];
@@ -210,6 +329,8 @@ bool parse_scene(const uint8_t *data, size_t len, Scene &out, std::string &err) 
       if (!parse_cond(&body[i], n, s, err)) return false;
     } else if (tag == TAG_FX) {
       if (!parse_fx(&body[i], n, s, err)) return false;
+    } else if (tag == TAG_MODS) {
+      if (!parse_mods(&body[i], n, s, err)) return false;
     } else if (tag == TAG_LAYR) {
       if (!parse_layr(&body[i], n, s, err)) return false;
     } else if (tag == TAG_MAPS) {

@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "lp_format.h"
+#include "lp_mods.h"
 #include "lp_rng.h"
 #include "lp_values.h"
 
@@ -30,7 +31,8 @@ class Player {
   void step(uint32_t dt_ms);
   void render(Frame &out);  // the visible W x H (middle of the canvas)
   uint32_t seed() const { return seed_; }
-  void reseed(uint32_t s) { seed_ = s; }
+  // Per-pixel modifier streams are drawn from the seed at the first frame after load or reseed.
+  void reseed(uint32_t s) { seed_ = s; mods_ready_ = false; }
 
   uint32_t time_ms() const { return time_ms_; }
   uint32_t cache_rebuilds() const { return rebuilds_; }
@@ -42,10 +44,17 @@ class Player {
     uint32_t vis = 0;                 // layer fade (0..65536)
     uint32_t w[MAX_STATES] = {0};     // state weights (0..65536), sum <= 65536
   };
-  struct Item { uint8_t kind; uint16_t idx; };  // kind 0 layer, 1 tint
+  struct Item { uint8_t kind; uint16_t idx; };  // kind 0 layer, 1 tint, 2 glow (idx = modifier)
+  // The stack is split into segments: a run of adjacent static items (layers without modifiers, tints)
+  // is folded once into a per-pixel affine map out = below * K + B (cached until something changes);
+  // a layer with modifiers and a glow are drawn every frame.
+  struct Run { size_t first, last; std::vector<uint32_t> K; std::vector<uint16_t> B; };  // items [first, last)
+  struct Seg { uint8_t kind; uint16_t idx; };  // kind 0 run (runs_[idx]), 1 dynamic layer, 2 glow (mod idx)
 
   void ensure();
-  void rebuild();
+  void rebuild_runs();
+  void compose();
+  void mix_row(const Layer &l, const LayerRT &r, int y, int32_t dy, uint64_t *A, uint64_t *S) const;
   int active_state(const Layer &l) const;
 
   Scene scene_;
@@ -57,6 +66,12 @@ class Player {
   std::vector<LayerRT> rt_;
   std::vector<uint32_t> tvis_;
   std::vector<Item> items_;       // bottom to top
+  std::vector<Run> runs_;
+  std::vector<Seg> plan_;
+  std::vector<std::vector<uint16_t>> lmods_;  // per layer: its non-glow modifiers
+  std::vector<ModRT> mrt_;
+  std::vector<uint64_t> rowA_, rowS_, rowT_;  // one row of a layer: alpha, colour sums, sway scratch
+  bool mods_ready_ = false, has_dyn_ = false;
   std::vector<uint16_t> canvas_;  // composed stack, (W+2m)x(H+2m)x3
   bool dirty_ = true;
   bool cache_on_ = true;

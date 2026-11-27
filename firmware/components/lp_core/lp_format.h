@@ -16,7 +16,7 @@ typedef bool (*InflateFn)(const uint8_t *src, size_t n, uint8_t *dst, size_t dst
 void set_inflate(InflateFn fn);
 
 enum : uint8_t {
-  TAG_VALS = 1, TAG_COND = 2, TAG_LAYR = 3, TAG_MAPS = 4, TAG_FX = 5,
+  TAG_VALS = 1, TAG_COND = 2, TAG_LAYR = 3, TAG_MAPS = 4, TAG_FX = 5, TAG_MODS = 6,
 };
 
 enum : uint16_t { NO_COND = 0xFFFF };
@@ -45,6 +45,25 @@ struct Tint {
   uint8_t rgba[4] = {0, 0, 0, 0};
 };
 
+enum : uint8_t { MOD_FLICKER = 1, MOD_BLINK = 2, MOD_WAVE = 3, MOD_SWAY = 4, MOD_GLOW = 5 };
+enum : int { MAX_FLICKER_COLOURS = 8, MAX_GLOW_RADIUS = 4 };
+
+// A pixel modifier on a layer. `px` = the targeted canvas pixel indices (y * cw + x), sorted, unique
+// (list, rect and mask targets are all resolved to this at load). Params by kind (docs/format.md):
+// flicker p[0] strength (mode 0), p[1] period_ms; blink p[0] on_ms, p[1] off_ms, p[2] jitter;
+// wave p[0] speed px/s, p[1] width px, p[2] strength (mode 0); sway p[0] amp px, p[1] period_ms;
+// glow p[0] strength.
+struct Mod {
+  uint8_t kind = 0, layer = 0;
+  std::vector<uint32_t> px;
+  Param p[3];
+  uint8_t mode = 0;    // flicker/wave: 0 strength, 1 colour(s)
+  uint8_t dir = 0;     // wave: 0 right, 1 left, 2 down, 3 up
+  uint8_t radius = 1;  // glow
+  uint8_t ncol = 0;    // flicker colours (rgba each) or wave colour (1)
+  uint8_t col[MAX_FLICKER_COLOURS * 4] = {0};
+};
+
 struct Scene {
   int w = 0, h = 0, margin = 2;
   uint32_t seed = 0;
@@ -54,6 +73,7 @@ struct Scene {
   std::vector<Cond> conds;        // COND conditions, id = index
   std::vector<Tint> tints;
   std::vector<Param> brights;     // scene brightness params (steps, q8), summed
+  std::vector<Mod> mods;          // pixel modifiers, file order = record index
   int cw() const { return w + 2 * margin; }
   int ch() const { return h + 2 * margin; }
 };

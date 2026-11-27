@@ -11,10 +11,13 @@ from pathlib import Path
 
 from ledlib import srgb, led, mix  # re-exported colour helpers
 
-__all__ = ["Scene", "Layer", "ByValue", "parse_when", "chars", "srgb", "led", "mix"]
+__all__ = ["Scene", "Layer", "ByValue", "Range", "Rect", "Mask", "parse_when", "chars", "srgb", "led", "mix"]
 
 NO_COND = 0xFFFF
-TAG_VALS, TAG_COND, TAG_LAYR, TAG_MAPS, TAG_FX = 1, 2, 3, 4, 5
+TAG_VALS, TAG_COND, TAG_LAYR, TAG_MAPS, TAG_FX, TAG_MODS = 1, 2, 3, 4, 5, 6
+MOD_FLICKER, MOD_BLINK, MOD_WAVE, MOD_SWAY, MOD_GLOW = 1, 2, 3, 4, 5
+DIRECTIONS = {"right": 0, "left": 1, "down": 2, "up": 3}
+MAX_GLOW_RADIUS, MAX_FLICKER_COLOURS = 4, 8
 MAX_RAW = 1 << 20
 MAX_RECORD = 0xFFFF
 COND_OR, MAX_LITS, MAX_VALS, MAX_STATES, LIT_LEN = 4, 32, 64, 8, 32
@@ -62,6 +65,34 @@ class ByValue:
         self.points = sorted(points.items()) if not self.str else list(points.items())
 
 
+class Range:
+    """A parameter drawn at random once per pixel at load (per modifier for wave and glow):
+    Range(200, 600) is a value between 200 and 600, fixed for that pixel from then on."""
+
+    def __init__(self, lo, hi):
+        if not (isinstance(lo, (int, float)) and isinstance(hi, (int, float))) or lo > hi:
+            raise ValueError(f"Range({lo!r}, {hi!r}): needs two numbers, lo <= hi")
+        self.lo, self.hi = lo, hi
+
+
+class Rect:
+    """A rectangle of pixels in visible coordinates (0,0 = top-left LED; negatives and overflow reach
+    into the margin)."""
+
+    def __init__(self, x, y, w, h):
+        if w < 1 or h < 1:
+            raise ValueError(f"Rect({x}, {y}, {w}, {h}): w and h must be at least 1")
+        self.x, self.y, self.w, self.h = int(x), int(y), int(w), int(h)
+
+
+class Mask:
+    """A bitset over the picture: one flag per pixel, row-major, either the visible w*h or the whole
+    canvas (w+2m)*(h+2m) (the margin is then included)."""
+
+    def __init__(self, flags):
+        self.flags = [bool(f) for f in flags]
+
+
 def _u16(v, what):
     v = int(v)
     if not 0 <= v <= 0xFFFF:
@@ -102,6 +133,7 @@ class Layer:
         self.scene, self.name, self.z = scene, name, z
         self.cond, self.fade_ms, self.dy = cond, int(fade_ms), dy
         self.states = []  # (cond, fade_ms, rgba bytes of the whole canvas)
+        self.mods = []    # (kind, bytes after the layer index): pixel modifiers, in file order
 
     def state(self, pixels, when=None, fade_ms=1000):
         """Add a map state. `pixels` is a list of (r,g,b,a) (linear LED values, straight alpha),
@@ -128,6 +160,80 @@ class Layer:
         self.states.append((cond, int(fade_ms), b"".join(_rgba(p) for p in canvas)))
         return self
 
+    # --- pixel modifiers -------------------------------------------------------------------------
+    # `pixels` (a target) is one (x, y), a list of them, a Rect or a Mask, in VISIBLE coordinates:
+    # (0, 0) is the top-left LED, negatives and x >= w / y >= h reach into the margin; anything outside
+    # the canvas (margin included) is a ValueError. Every targeted pixel lives on its own random stream.
+    # Parameters are numbers, ByValue or Range (drawn at load per pixel).
+
+    def _mod(self, kind, target, *parts):
+        s = self.scene
+        self.mods.append((kind, bytes([s.layers.index(self)]) + s._target(target) + b"".join(parts)))
+        return self
+
+    def flicker(self, pixels, colours=None, strength=None, period_ms=Range(200, 600)):
+        """Random flicker, each pixel with its own phase and rhythm (period_ms around `period_ms`).
+        colours=[(r,g,b[,a]), ...] (1..8): the pixel's colour wanders between them, replacing the map's
+        colour (alpha from the colour; opaque if omitted). strength (0..1): the map's colour dips to
+        (1 - strength) at the darkest. Give colours or strength, not both."""
+        s = self.scene
+        if (colours is None) == (strength is None):
+            raise ValueError("flicker: give colours or strength (exactly one)")
+        s._check_param(period_ms, True)
+        if colours is not None:
+            colours = list(colours)
+            if not 1 <= len(colours) <= MAX_FLICKER_COLOURS:
+                raise ValueError(f"flicker: 1..{MAX_FLICKER_COLOURS} colours")
+            head = bytes([1, len(colours)]) + b"".join(_rgba(c) for c in colours)
+        else:
+            s._check_param(strength, True)
+            head = b"\x00" + s._param(strength)
+        return self._mod(MOD_FLICKER, pixels, head, s._param(period_ms))
+
+    def blink(self, pixels, on_ms, off_ms, jitter=0.0):
+        """Pixel alternates visible (the map's pixel) for on_ms and hidden for off_ms; each phase is
+        stretched by a random factor 1 +- jitter (0..1). Random start phase per pixel."""
+        s = self.scene
+        for p in (on_ms, off_ms, jitter):
+            s._check_param(p, True)
+        return self._mod(MOD_BLINK, pixels, s._param(on_ms), s._param(off_ms), s._param(jitter))
+
+    def wave(self, area, direction, speed, width, colour=None, strength=None):
+        """A crest running over `area` along direction (right|left|down|up) at `speed` px/s, `width` px
+        wide, wrapping at the end. strength: brightness x (1 + strength) at the crest (negative =
+        darker); colour (r,g,b,a): the pixels blend toward it at the crest. Give one of them."""
+        s = self.scene
+        if direction not in DIRECTIONS:
+            raise ValueError(f"wave: direction must be one of {sorted(DIRECTIONS)}, got {direction!r}")
+        if (colour is None) == (strength is None):
+            raise ValueError("wave: give colour or strength (exactly one)")
+        s._check_param(speed, True)
+        s._check_param(width, True)
+        if colour is not None:
+            tail = b"\x01" + _rgba(colour)
+        else:
+            s._check_param(strength, True)
+            tail = b"\x00" + s._param(strength)
+        return self._mod(MOD_WAVE, area, bytes([DIRECTIONS[direction]]), s._param(speed), s._param(width), tail)
+
+    def sway(self, pixels, amp_px, period_ms):
+        """Each pixel's content swings sideways by up to amp_px (split between two pixels), random phase."""
+        s = self.scene
+        s._check_param(amp_px, True)
+        s._check_param(period_ms, True)
+        return self._mod(MOD_SWAY, pixels, s._param(amp_px), s._param(period_ms))
+
+    def glow(self, pixels, radius=1, strength=0.0):
+        """The pixels spread light onto neighbours within `radius` (1..4, Chebyshev distance): a
+        neighbour at distance d gets strength * (radius + 1 - d) / radius of the source's colour. Acts on
+        what is composed from this layer and below (not on layers above); the source may sit in the
+        margin. strength 0 (the default) = off."""
+        s = self.scene
+        if not isinstance(radius, int) or not 1 <= radius <= MAX_GLOW_RADIUS:
+            raise ValueError(f"glow: radius must be an integer 1..{MAX_GLOW_RADIUS}")
+        s._check_param(strength, True)
+        return self._mod(MOD_GLOW, pixels, bytes([radius]), s._param(strength))
+
 
 class Scene:
     def __init__(self, w, h, seed=0, margin=2):
@@ -153,7 +259,7 @@ class Scene:
             raise ValueError("more than 256 layers (the layer index is u8)")
         fade_ms = _u16(fade_ms, "fade_ms")
         cond = self._cond(when)    # may raise: validate before touching _next_z
-        self._check_param(dy)
+        self._check_param(dy)    # a Range here is refused: it has nothing to be drawn for
         if z is None:
             z = self._next_z
             self._next_z += 1
@@ -206,13 +312,60 @@ class Scene:
             self._conds.append(rec)
         return self._conds.index(rec)
 
-    def _check_param(self, p):
+    def _check_param(self, p, allow_range=False):
         if isinstance(p, ByValue):
             self._val(p.key)
-        elif not isinstance(p, (int, float)):
+        elif isinstance(p, Range):
+            if not allow_range:
+                raise ValueError("a Range is only for modifier parameters (it is drawn per pixel)")
+        elif not isinstance(p, (int, float)) or isinstance(p, bool):
             raise ValueError(f"param must be a number or ByValue, got {p!r}")
 
+    def _target(self, t):
+        """Modifier target (visible coordinates) -> bytes: u8 0 list (u16 n, n x (u16 x, u16 y)),
+        1 rect (u16 x, y, w, h), 2 mask (bitset over the canvas, LSB first). Canvas coordinates."""
+        m, cw, ch = self.margin, self.cw, self.ch
+
+        def cv(x, y):
+            cx, cy = int(x) + m, int(y) + m
+            if not (0 <= cx < cw and 0 <= cy < ch):
+                raise ValueError(f"pixel ({x}, {y}) is outside the canvas: visible x {-m}..{self.w + m - 1}, "
+                                 f"y {-m}..{self.h + m - 1}")
+            return cx, cy
+        if isinstance(t, Rect):
+            x0, y0 = cv(t.x, t.y)
+            cv(t.x + t.w - 1, t.y + t.h - 1)
+            return struct.pack("<BHHHH", 1, x0, y0, t.w, t.h)
+        if isinstance(t, Mask):
+            f = t.flags
+            if len(f) == self.cw * self.ch:
+                full = f
+            elif len(f) == self.w * self.h:
+                full = [False] * (cw * ch)
+                for y in range(self.h):
+                    for x in range(self.w):
+                        full[(y + m) * cw + x + m] = f[y * self.w + x]
+            else:
+                raise ValueError(f"mask has {len(f)} flags, expected {self.w * self.h} (visible) or {cw * ch} (canvas)")
+            if not any(full):
+                raise ValueError("mask selects no pixels")
+            bits = bytearray((len(full) + 7) // 8)
+            for i, b in enumerate(full):
+                if b:
+                    bits[i >> 3] |= 1 << (i & 7)
+            return b"\x02" + bytes(bits)
+        if isinstance(t, tuple) and len(t) == 2 and all(isinstance(v, int) for v in t):
+            t = [t]
+        pts = [cv(*p) for p in t]
+        if not pts:
+            raise ValueError("modifier names no pixels")
+        if len(pts) > 0xFFFF:
+            raise ValueError("a pixel list has more than 65535 pixels: use a Rect or a Mask")
+        return b"\x00" + struct.pack("<H", len(pts)) + b"".join(struct.pack("<HH", x, y) for x, y in pts)
+
     def _param(self, p):
+        if isinstance(p, Range):
+            return b"\x02" + struct.pack("<ii", _q8(p.lo), _q8(p.hi))
         if isinstance(p, ByValue):
             out = bytes([1, self._val(p.key), 1 if p.str else 0, len(p.points)])
             for k, v in p.points:
@@ -232,11 +385,12 @@ class Scene:
             fx += self._record(1, struct.pack("<hHH", z, cond, fade) + rgba)
         for p in self.brights:
             fx += self._record(2, self._param(p))
+        mods = b"".join(self._record(kind, payload) for layer in self.layers for kind, payload in layer.mods)
         # values and conditions were registered while the scene was built; params may add more
         vals = b"".join(self._record(1, v.encode()) for v in self._vals)
         cond = b"".join(self._record(1, r) for r in self._lit_recs) + b"".join(self._record(2, c) for c in self._conds)
         body = b"".join(self._section(t, d) for t, d in
-                        ((TAG_VALS, vals), (TAG_COND, cond), (TAG_LAYR, layr), (TAG_MAPS, maps), (TAG_FX, fx)) if d)
+                        ((TAG_VALS, vals), (TAG_COND, cond), (TAG_LAYR, layr), (TAG_MAPS, maps), (TAG_FX, fx), (TAG_MODS, mods)) if d)
         if len(body) > MAX_RAW:
             raise ValueError(f"scene body {len(body)} bytes exceeds the 1 MiB limit")
         head = b"LPS2" + struct.pack("<HBBIIB3x", 2, self.w, self.h, self.seed, len(body), self.margin)

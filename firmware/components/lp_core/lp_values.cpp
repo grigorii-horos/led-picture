@@ -107,6 +107,7 @@ bool cond_ok(const std::vector<Cond> &conds, uint16_t id, uint32_t mask) {
 // takes the first point); string keys match exactly, no match (or no value) = 0.
 int32_t eval_param(const Param &p, const Values &v) {
   if (p.kind == 0) return p.c;
+  if (p.kind == 2) return (int32_t) (((int64_t) p.lo + p.hi) / 2);
   if (p.pts.empty()) return 0;
   if (p.str) {
     const char *s = v.get_str(p.vi);
@@ -141,6 +142,15 @@ bool parse_param(const uint8_t *p, size_t n, size_t &used, Param &out, std::stri
     if (n < 5) { err = "param: constant too short"; return false; }
     r.c = (int32_t) rd32(p + 1);
     used = 5;
+    out = std::move(r);
+    return true;
+  }
+  if (r.kind == 2) {
+    if (n < 9) { err = "param: range too short"; return false; }
+    r.lo = (int32_t) rd32(p + 1);
+    r.hi = (int32_t) rd32(p + 5);
+    if (r.lo > r.hi) { err = "param: range lo above hi"; return false; }
+    used = 9;
     out = std::move(r);
     return true;
   }

@@ -24,11 +24,14 @@ struct Cond {
   uint32_t set[COND_OR] = {0, 0, 0, 0}, clr[COND_OR] = {0, 0, 0, 0};  // bits over the literal table
 };
 
-// A parameter: a constant or ByValue(key, points). Results in 8.8 fixed (value * 256).
+// A parameter: a constant, ByValue(key, points) or Range(lo, hi). Results in 8.8 fixed (value * 256).
+// A Range is drawn per pixel (per modifier) at load by whoever owns the random stream; eval_param
+// alone, with nothing to draw for, gives its midpoint.
 struct Param {
   struct Pt { int32_t key = 0; std::string skey; int32_t res = 0; };
-  uint8_t kind = 0;  // 0 constant, 1 by value
+  uint8_t kind = 0;  // 0 constant, 1 by value, 2 range
   int32_t c = 0;     // constant (q8)
+  int32_t lo = 0, hi = 0;  // range bounds (q8), lo <= hi
   uint8_t vi = 0;
   bool str = false;  // string keys (exact match, no match = 0); else numeric keys (q8, ascending)
   std::vector<Pt> pts;
