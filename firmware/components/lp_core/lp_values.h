@@ -70,6 +70,11 @@ class Values {
   bool get_ref_q8(uint8_t ref, int64_t &out) const;
   void init_fades(const std::vector<const Param *> &params);  // index = Param::slot
   bool advance(uint32_t dt_ms);  // move the fades toward their targets; true when any result changed
+  // which variables were set to a new value / which fade slots moved: bit masks, so a consumer can tell
+  // whether a change touches what it cached (the variable mask is cleared by the consumer)
+  uint32_t vars_moved() const { return var_moved_; }
+  void clear_vars_moved() { var_moved_ = 0; }
+  uint64_t fades_moved() const { return fade_moved_; }
   int32_t fade_value(const Param &p) const;
 
  private:
@@ -80,6 +85,8 @@ class Values {
   std::vector<int32_t> var_;
   std::vector<const Param *> fparams_;
   mutable std::vector<Fade> fade_;
+  uint32_t var_moved_ = 0;
+  uint64_t fade_moved_ = 0;
   int n_ = 0;
   unsigned ignored_ = 0;
 };

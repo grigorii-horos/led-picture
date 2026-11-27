@@ -19,6 +19,7 @@ static void usage(FILE *f) {
   fprintf(f,
           "Usage: lpsim scene.lps [--seed N] [--set k=v ...] [--set-at MS:k=v ...] [--ms T]\n"
           "             [--every MS] [--step MS] [--out DIR] [--trace] [--pstats] [--no-cache]\n"
+          "             [--crosstalk on|off|on,NEAR,REFL]   (shares as fractions, default 0.05,0.03)\n"
           "       lpsim --rng SEED INDEX PURPOSE N\n");
 }
 
@@ -72,7 +73,8 @@ int main(int argc, char **argv) {
     return 0;
   }
   const char *path = nullptr, *outdir = nullptr;
-  bool have_seed = false, trace = false, cache = true, pstats = false;
+  bool have_seed = false, trace = false, cache = true, pstats = false, xt_on = false;
+  int xt_near = 13, xt_refl = 8;
   uint32_t seed = 0, total = 0, every = 40, step = 0;
   std::vector<std::pair<std::string, std::string>> sets;
   std::vector<SetAt> sets_at;
@@ -91,6 +93,18 @@ int main(int argc, char **argv) {
     else if (a == "--pstats") pstats = true;
     else if (a == "--step") step = std::max(1ul, strtoul(need(), 0, 0));
     else if (a == "--no-cache") cache = false;
+    else if (a == "--crosstalk") {
+      std::string v = need();
+      xt_on = v.compare(0, 2, "on") == 0;
+      if (!xt_on && v != "off") { usage(stderr); return 2; }
+      size_t c1 = v.find(',');
+      if (xt_on && c1 != std::string::npos) {
+        size_t c2 = v.find(',', c1 + 1);
+        if (c2 == std::string::npos) { usage(stderr); return 2; }
+        xt_near = (int) (atof(v.substr(c1 + 1, c2 - c1 - 1).c_str()) * 256 + 0.5);
+        xt_refl = (int) (atof(v.substr(c2 + 1).c_str()) * 256 + 0.5);
+      }
+    }
     else if (a == "--set" || a == "--set-at") {
       std::string kv = need();
       uint32_t t = 0;
@@ -128,6 +142,7 @@ int main(int argc, char **argv) {
   }
   if (have_seed) p.reseed(seed);
   p.set_cache_enabled(cache);
+  p.set_crosstalk(xt_on, xt_near, xt_refl);
   for (auto &kv : sets) p.set_value(kv.first, kv.second);
 
   lp::Frame fr;
@@ -137,7 +152,7 @@ int main(int argc, char **argv) {
       if (!s.applied && s.t <= t) { p.set_value(s.k, s.v); s.applied = true; }
     p.render(fr);
     if (trace) {
-      printf("{\"t\":%u,\"rebuilds\":%u,\"level\":%d,\"ignored\":%u,\"warnings\":%u,\"objs\":[", t, p.cache_rebuilds(), fr.level_shift_q8, p.ignored_sets(), p.warnings());
+      printf("{\"t\":%u,\"rebuilds\":%u,\"clipmem\":%u,\"level\":%d,\"ignored\":%u,\"warnings\":%u,\"objs\":[", t, p.cache_rebuilds(), p.clip_mem(), fr.level_shift_q8, p.ignored_sets(), p.warnings());
       for (size_t i = 0; i < p.object_count(); i++) printf(i ? ",%u" : "%u", p.object_alive(i));
       printf("],\"vars\":[");
       for (int i = 0; i < p.var_count(); i++) printf(i ? ",%d" : "%d", p.var_q8(i));

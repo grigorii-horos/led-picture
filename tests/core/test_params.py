@@ -101,7 +101,7 @@ def test_sway_amplitude_follows_a_faded_value(tmp_path, lpsim):
 def wind_scene(**kw):
     sc = lone()
     sc.var("wind", 0)
-    args = dict(every=1, var="wind", to=4, rise_ms=500, hold=1000, fall_ms=500)
+    args = dict(every_ms=1000, var="wind", to=4, rise_ms=500, hold=1000, fall_ms=500)
     args.update(kw)
     sc.event(**args)
     return sc
@@ -135,7 +135,7 @@ def test_event_never_overlaps_itself(tmp_path, lpsim):
 
 
 def test_event_every_range_and_seed(tmp_path, lpsim):
-    p = write(tmp_path, wind_scene(every=Range(1, 3), hold=Range(100, 400), rise_ms=100, fall_ms=100))
+    p = write(tmp_path, wind_scene(every_ms=Range(1000, 3000), hold=Range(100, 400), rise_ms=100, fall_ms=100))
     a = lpsim.trace(p, "--ms", 20000, "--every", 20)
     b = lpsim.trace(p, "--ms", 20000, "--every", 20)
     c = lpsim.trace(p, "--ms", 20000, "--every", 20, "--seed", 99)
@@ -146,7 +146,7 @@ def test_event_every_range_and_seed(tmp_path, lpsim):
 def test_event_waits_for_its_condition(tmp_path, lpsim):
     sc = lone()
     sc.var("wind", 0)
-    sc.event(every=0.5, var="wind", to=2, rise_ms=100, hold=200, fall_ms=100, when="weather>=2")
+    sc.event(every_ms=500, var="wind", to=2, rise_ms=100, hold=200, fall_ms=100, when="weather>=2")
     p = write(tmp_path, sc)
     low = lpsim.trace(p, "--ms", 5000, "--every", 20, "--set", "weather=1")
     assert max(v for _, v in vars_of(low)) == 0
@@ -155,7 +155,7 @@ def test_event_waits_for_its_condition(tmp_path, lpsim):
     assert max(x for t, x in v if t < 2000) == 0 and max(x for t, x in v if t >= 2000) == 512
     sc2 = lone()
     sc2.var("wind", 0)
-    sc2.event(every=0.5, var="wind", to=2, rise_ms=100, hold=200, fall_ms=100, when="season=winter")
+    sc2.event(every_ms=500, var="wind", to=2, rise_ms=100, hold=200, fall_ms=100, when="season=winter")
     p2 = write(tmp_path, sc2, "s.lps")
     assert max(x for _, x in vars_of(lpsim.trace(p2, "--ms", 3000, "--set", "season=summer"))) == 0
     assert max(x for _, x in vars_of(lpsim.trace(p2, "--ms", 3000, "--set", "season=winter"))) == 512
@@ -163,7 +163,7 @@ def test_event_waits_for_its_condition(tmp_path, lpsim):
 
 def test_event_chance(tmp_path, lpsim):
     def rises(chance):
-        tr = lpsim.trace(write(tmp_path, wind_scene(every=1, rise_ms=0, hold=0, fall_ms=100, chance=chance)),
+        tr = lpsim.trace(write(tmp_path, wind_scene(every_ms=1000, rise_ms=0, hold=0, fall_ms=100, chance=chance)),
                          "--ms", 200000, "--every", 20)
         v = [x for _, x in vars_of(tr)]
         return sum(1 for a, b in zip(v, v[1:]) if a == 0 and b > 0)
@@ -175,9 +175,9 @@ def test_event_chance(tmp_path, lpsim):
 def test_events_on_one_variable_give_the_maximum(tmp_path, lpsim):
     sc = lone()
     sc.var("wind", 0.5)
-    sc.event(every=1, var="wind", to=2, rise_ms=0, hold=5000, fall_ms=0)
-    sc.event(every=3, var="wind", to=1, rise_ms=0, hold=5000, fall_ms=0)
-    sc.event(every=2, var="wind", to=3, rise_ms=1000, hold=500, fall_ms=1000)
+    sc.event(every_ms=1000, var="wind", to=2, rise_ms=0, hold=5000, fall_ms=0)
+    sc.event(every_ms=3000, var="wind", to=1, rise_ms=0, hold=5000, fall_ms=0)
+    sc.event(every_ms=2000, var="wind", to=3, rise_ms=1000, hold=500, fall_ms=1000)
     v = dict(vars_of(lpsim.trace(write(tmp_path, sc), "--ms", 12000, "--every", 20)))
     assert min(v.values()) == 128 and v[500] == 128                    # rest 0.5 is the floor
     assert v[1500] == 512                                              # event 1 (to 2) beats event 2 (to 1) alone
@@ -188,7 +188,7 @@ def test_events_on_one_variable_give_the_maximum(tmp_path, lpsim):
 def test_variable_params_in_brightness_and_layer_dy(tmp_path, lpsim):
     sc = Scene(1, 5, seed=1)
     sc.var("flash", 0)
-    sc.event(every=1, var="flash", to=1, rise_ms=0, hold=1000, fall_ms=0)
+    sc.event(every_ms=1000, var="flash", to=1, rise_ms=0, hold=1000, fall_ms=0)
     sc.brightness(ByVar("flash", scale=2, offset=-1))
     L = sc.layer("l", dy=ByVar("flash", scale=2))
     L.state([(255, 255, 255, 255) if y == 1 else (0, 0, 0, 0) for y in range(5)])
@@ -208,7 +208,7 @@ def test_particle_drift_follows_a_variable(tmp_path, lpsim):
     layer = sc.layer("sky")
     layer.state([(0, 0, 0, 255)] * (CW * CH))
     sc.var("wind", 0)
-    sc.event(every=3, var="wind", to=1, rise_ms=0, hold=100000, fall_ms=0)
+    sc.event(every_ms=3000, var="wind", to=1, rise_ms=0, hold=100000, fall_ms=0)
     sc.particles(colours=[(255, 255, 255, 255)], planes=[Plane(layer)], rate=20, velocity=10, max_alive=64,
                  drift=ByVar("wind", scale=20), area=Rect(0, 0, 2, 1))
     st = lpsim.pstats(write(tmp_path, sc), "--ms", 8000, "--every", 100)
@@ -225,7 +225,7 @@ def test_relaunch_reads_a_variable(tmp_path, lpsim):
     layer.state([(0, 0, 0, 255)] * (CW * CH))
     sf = sc.surface([(x - 2, y - 2) for y in range(8, 13) for x in range(17)], 60)
     sc.var("gust", 0)
-    sc.event(every=15, var="gust", to=12, rise_ms=0, hold=100000, fall_ms=0)
+    sc.event(every_ms=15000, var="gust", to=12, rise_ms=0, hold=100000, fall_ms=0)
     sc.particles(colours=[(255, 255, 255, 255)], planes=[Plane(layer, surface=sf, land="scatter")], rate=3,
                  lie_ms=Range(100000, 100000), relaunch=("gust", 4), max_alive=64)
     st = lpsim.pstats(write(tmp_path, sc), "--ms", 40000, "--every", 1000)
@@ -242,11 +242,11 @@ def test_writer_variable_checks():
     with pytest.raises(ValueError, match="not declared"):
         sc.brightness(ByVar("nope"))
     with pytest.raises(ValueError, match="not declared"):
-        sc.event(every=1, var="nope", to=1, rise_ms=0, hold=0, fall_ms=0)
+        sc.event(every_ms=1000, var="nope", to=1, rise_ms=0, hold=0, fall_ms=0)
     with pytest.raises(ValueError, match="rest"):
-        sc.event(every=1, var="wind", to=0.5, rise_ms=0, hold=0, fall_ms=0)
+        sc.event(every_ms=1000, var="wind", to=0.5, rise_ms=0, hold=0, fall_ms=0)
     with pytest.raises(ValueError, match="chance"):
-        sc.event(every=1, var="wind", to=2, rise_ms=0, hold=0, fall_ms=0, chance=1.5)
+        sc.event(every_ms=1000, var="wind", to=2, rise_ms=0, hold=0, fall_ms=0, chance=1.5)
     with pytest.raises(ValueError, match="fade_ms"):
         ByValue("a", {0: 1}, fade_ms=-1)
     with pytest.raises(ValueError, match="variable"):

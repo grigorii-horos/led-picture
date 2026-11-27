@@ -145,6 +145,7 @@ void Values::init_vars(const std::vector<Var> &vars) {
 bool Values::set_var(int i, int32_t q8) {
   if (i < 0 || i >= (int) var_.size() || var_[i] == q8) return false;
   var_[i] = q8;
+  var_moved_ |= 1u << i;
   return true;
 }
 
@@ -173,6 +174,7 @@ int32_t Values::fade_value(const Param &p) const {
 // A change of the target restarts a linear move from where the result is now; it takes fade_ms.
 bool Values::advance(uint32_t dt) {
   bool changed = false;
+  fade_moved_ = 0;
   for (size_t i = 0; i < fparams_.size(); i++) {
     const Param &p = *fparams_[i];
     Fade &f = fade_[i];
@@ -186,7 +188,7 @@ bool Values::advance(uint32_t dt) {
     if (f.cur == f.goal) continue;
     f.el = f.el + dt > 0x7FFFFFFF ? 0x7FFFFFFF : f.el + dt;
     int32_t nv = f.el >= p.fade_ms ? f.goal : (int32_t) (f.from + (int64_t) (f.goal - f.from) * f.el / p.fade_ms);
-    if (nv != f.cur) { f.cur = nv; changed = true; }
+    if (nv != f.cur) { f.cur = nv; changed = true; fade_moved_ |= 1ull << i; }
   }
   return changed;
 }

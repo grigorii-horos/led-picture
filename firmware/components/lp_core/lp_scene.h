@@ -4,11 +4,14 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include <algorithm>
 #include <string>
 #include <vector>
 
+#include "lp_clips.h"
 #include "lp_events.h"
 #include "lp_format.h"
+#include "lp_mix.h"
 #include "lp_mods.h"
 #include "lp_objects.h"
 #include "lp_particles.h"
@@ -48,6 +51,13 @@ class Player {
   int32_t var_q8(int i) const { return vals_.var(i); }
   unsigned ignored_sets() const { return vals_.ignored(); }
   void set_cache_enabled(bool on) { cache_on_ = on; }
+  // Crosstalk compensation of the visible LEDs (off by default; ported from the old player). near / refl q8.
+  void set_crosstalk(bool on, int near_q8, int refl_q8) {
+    xt_on_ = on;
+    xt_near_ = std::max(0, std::min(near_q8, 1024));
+    xt_refl_ = std::max(0, std::min(refl_q8, 1024));
+  }
+  uint32_t clip_mem() const { return clips_.mem(); }  // bytes of the unpacked clip in use, 0 when none plays
 
  private:
   struct LayerRT {
@@ -87,6 +97,14 @@ class Player {
   std::vector<uint64_t> rowA_, rowS_, rowT_;  // one row of a layer: alpha, colour sums, sway scratch
   bool mods_ready_ = false, has_dyn_ = false;
   std::vector<uint16_t> canvas_;  // composed stack, (W+2m)x(H+2m)x3
+  ClipSet clips_;
+  XtalkScratch xt_;
+  bool xt_on_ = false;
+  int xt_near_ = 0, xt_refl_ = 0;
+  // what a cached (static-run) layer's params read: variables, fade slots, plain values
+  uint32_t cdep_vars_ = 0;
+  uint64_t cdep_fades_ = 0;
+  bool cdep_vals_ = false;
   bool dirty_ = true;
   bool cache_on_ = true;
   uint32_t rebuilds_ = 0;

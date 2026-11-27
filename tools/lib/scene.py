@@ -16,7 +16,8 @@ __all__ = ["Scene", "Layer", "ByValue", "ByVar", "Range", "Rect", "Mask", "Still
            "parse_when", "chars", "srgb", "led", "mix"]
 
 NO_COND = 0xFFFF
-TAG_VALS, TAG_COND, TAG_LAYR, TAG_MAPS, TAG_FX, TAG_MODS, TAG_OBJS, TAG_PART, TAG_SCEN, TAG_EVNT = 1, 2, 3, 4, 5, 6, 7, 8, 9, 10
+TAG_VALS, TAG_COND, TAG_LAYR, TAG_MAPS, TAG_FX, TAG_MODS, TAG_OBJS, TAG_PART, TAG_SCEN, TAG_EVNT, TAG_CLIP = 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11
+MAX_CLIPS, MAX_CLIP_BYTES = 16, 1 << 20
 MAX_VARS, MAX_EVENTS, MAX_FADES, MAX_EVENT_MS = 32, 64, 64, 86400000
 MAX_WARMUP_MS = 600000
 MAX_PART_ALIVE, MAX_PLANES, MAX_PART_COLOURS, MAX_LYING = 64, 8, 8, 255
@@ -356,6 +357,7 @@ class Scene:
         self._vals, self._lits, self._lit_recs, self._conds = [], [], [], []
         self._fades = 0
         self._vars, self._events = [], []   # EVNT: (name, rest q8), event records
+        self.clips = []                     # CLIP records
 
     def layer(self, name, z=None, when=None, fade_ms=1000, dy=0):
         """New layer. Layers are ordered by z only; z=None: above the layers added so far (0, 1, 2...).
@@ -682,6 +684,55 @@ class Scene:
         self.psrcs.append(head + b"".join(_rgba(c) for c in colours) + b"".join(
             self._param(p) for p in (rate, velocity, drift, wobble, life, lie_ms)) + bytes([len(planes)]) + recs)
 
+    def clip(self, frames, frame_ms, layer, when=None, every=None, loop=False):
+        """Frame clip, the fallback for what objects and particles cannot express: `frames` is a list of RGBA
+        images (each the visible w*h or the whole canvas with margin, like Layer.state) laid over `layer`
+        (above its states, objects and particles), one every `frame_ms` ms. Stored delta-coded and zlib-packed;
+        the core unpacks a clip only while it plays. Plays while `when` holds (it stops at once when the condition
+        ends); the play starts when the condition begins (every=None, loop=False: once; loop=True: again and again
+        while it holds) or, with `every` (a number or Range in ms, drawn anew each time), once after each interval
+        counted while the condition holds. loop with every is refused. One clip plays at a time (one buffer)."""
+        if layer not in self.layers:
+            raise ValueError("clip: layer is not a layer of this scene")
+        frames = [list(f) for f in frames]
+        if not frames or len(frames) > 0xFFFF:
+            raise ValueError("clip: frames is a non-empty list (at most 65535)")
+        if not isinstance(frame_ms, int) or isinstance(frame_ms, bool) or not 1 <= frame_ms <= 0xFFFF:
+            raise ValueError("clip: frame_ms is an integer 1..65535")
+        if loop and every is not None:
+            raise ValueError("clip: loop plays continuously; with every= the clip plays once per interval (loop=False)")
+        if len(self.clips) >= MAX_CLIPS:
+            raise ValueError(f"more than {MAX_CLIPS} clips")
+        if every is None:
+            lo = hi = 0
+            mode = 0 if loop else 1
+        else:
+            ev = Range(every, every) if isinstance(every, (int, float)) and not isinstance(every, bool) else every
+            if not isinstance(ev, Range) or ev.lo < 0 or round(ev.hi) > MAX_EVENT_MS:
+                raise ValueError(f"clip: every is a number or Range of ms, 0..{MAX_EVENT_MS}")
+            lo, hi, mode = round(ev.lo), round(ev.hi), 2
+        cond = self._cond(when)
+        data = bytearray()
+        prev = bytes(self.cw * self.ch * 4)
+        for f in frames:
+            if len(f) == self.w * self.h:
+                canvas = [(0, 0, 0, 0)] * (self.cw * self.ch)
+                for y in range(self.h):
+                    for x in range(self.w):
+                        canvas[(y + self.margin) * self.cw + x + self.margin] = f[y * self.w + x]
+            elif len(f) == self.cw * self.ch:
+                canvas = f
+            else:
+                raise ValueError(f"clip: a frame of {len(f)} pixels, expected {self.w * self.h} (visible) or "
+                                 f"{self.cw * self.ch} (canvas with margin)")
+            cur = b"".join(_rgba(px) for px in canvas)
+            data += bytes((a - b) & 255 for a, b in zip(cur, prev))
+            prev = cur
+        if len(data) > MAX_CLIP_BYTES:
+            raise ValueError(f"clip: {len(data)} bytes unpacked exceeds the 1 MiB limit")
+        self.clips.append(struct.pack("<BHBIIHHI", self.layers.index(layer), cond, mode, lo, hi, frame_ms, len(frames),
+                                      len(data)) + zlib.compress(bytes(data), 9))
+
     # --- values and conditions -------------------------------------------------------------------
 
     def var(self, name, rest=0):
@@ -699,8 +750,8 @@ class Scene:
             raise ValueError(f"more than {MAX_VARS} variables")
         self._vars.append((name, _q8(rest)))
 
-    def event(self, every, var, to, rise_ms, hold, fall_ms, when=None, chance=1.0):
-        """Every `every` seconds (Range or number, drawn anew each time) while `when` holds: raise variable
+    def event(self, every_ms, var, to, rise_ms, hold, fall_ms, when=None, chance=1.0):
+        """Every `every_ms` ms (Range or number, drawn anew each time) while `when` holds: raise variable
         `var` to `to` over rise_ms, hold it for `hold` ms (Range or number), then lower it back over fall_ms.
         An event never overlaps itself: a firing that is due while the last is still falling waits for it. Several
         events may drive one variable: its value is the highest of its rest and all their contributions (so `to`
@@ -712,13 +763,13 @@ class Scene:
             raise ValueError(f"more than {MAX_EVENTS} events")
         if not isinstance(to, (int, float)) or isinstance(to, bool) or _q8(to) < self._vars[names.index(var)][1]:
             raise ValueError("event: `to` is a number not below the variable's rest")
-        ev = Range(every, every) if isinstance(every, (int, float)) and not isinstance(every, bool) else every
+        ev = Range(every_ms, every_ms) if isinstance(every_ms, (int, float)) and not isinstance(every_ms, bool) else every_ms
         hd = Range(hold, hold) if isinstance(hold, (int, float)) and not isinstance(hold, bool) else hold
         if not isinstance(ev, Range) or not isinstance(hd, Range) or ev.lo < 0 or hd.lo < 0:
-            raise ValueError("event: every and hold are non-negative numbers or Range")
+            raise ValueError("event: every_ms and hold are non-negative numbers or Range")
         if not isinstance(chance, (int, float)) or isinstance(chance, bool) or not 0 <= chance <= 1:
             raise ValueError("event: chance 0..1")
-        ms = [round(ev.lo * 1000), round(ev.hi * 1000), int(rise_ms), round(hd.lo), round(hd.hi), int(fall_ms)]
+        ms = [round(ev.lo), round(ev.hi), int(rise_ms), round(hd.lo), round(hd.hi), int(fall_ms)]
         if any(not 0 <= x <= MAX_EVENT_MS for x in ms):
             raise ValueError("event: durations 0..86400000 ms")
         cond = self._cond(when)
@@ -850,12 +901,13 @@ class Scene:
         evnt = b"".join(self._record(1, struct.pack("<i", r) + n.encode()) for n, r in self._vars) + \
             b"".join(self._record(2, e) for e in self._events)
         scen = self._record(1, struct.pack("<I", self.warmup_ms)) if self.warmup_ms else b""
+        clip = b"".join(self._record(1, c) for c in self.clips)
         # values and conditions were registered while the scene was built; params may add more
         vals = b"".join(self._record(1, v.encode()) for v in self._vals)
         cond = b"".join(self._record(1, r) for r in self._lit_recs) + b"".join(self._record(2, c) for c in self._conds)
         body = b"".join(self._section(t, d) for t, d in
                         ((TAG_VALS, vals), (TAG_COND, cond), (TAG_LAYR, layr), (TAG_MAPS, maps), (TAG_FX, fx), (TAG_MODS, mods), (TAG_OBJS, objs),
-                         (TAG_PART, part), (TAG_SCEN, scen), (TAG_EVNT, evnt)) if d)
+                         (TAG_PART, part), (TAG_SCEN, scen), (TAG_EVNT, evnt), (TAG_CLIP, clip)) if d)
         if len(body) > MAX_RAW:
             raise ValueError(f"scene body {len(body)} bytes exceeds the 1 MiB limit")
         head = b"LPS2" + struct.pack("<HBBIIB3x", 2, self.w, self.h, self.seed, len(body), self.margin)

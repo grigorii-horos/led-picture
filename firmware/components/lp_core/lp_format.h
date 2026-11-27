@@ -14,10 +14,11 @@ namespace lp {
 // firmware: ROM tinfl. Returns false on error.
 typedef bool (*InflateFn)(const uint8_t *src, size_t n, uint8_t *dst, size_t dst_len);
 void set_inflate(InflateFn fn);
+bool inflate_bytes(const uint8_t *src, size_t n, uint8_t *dst, size_t dst_len);  // through the installed function
 
 enum : uint8_t {
   TAG_VALS = 1, TAG_COND = 2, TAG_LAYR = 3, TAG_MAPS = 4, TAG_FX = 5, TAG_MODS = 6, TAG_OBJS = 7, TAG_PART = 8,
-  TAG_SCEN = 9, TAG_EVNT = 10,
+  TAG_SCEN = 9, TAG_EVNT = 10, TAG_CLIP = 11,
 };
 
 enum : uint16_t { NO_COND = 0xFFFF };
@@ -146,6 +147,17 @@ struct Event {
   uint32_t chance = 65536;  // per scheduled firing, 65536 = 1.0
 };
 
+// --- clips (CLIP, docs/format.md): RGBA frames on a layer, delta + zlib inside the record ---
+enum : int { MAX_CLIPS = 16 };
+enum : uint8_t { CLIP_LOOP = 0, CLIP_ONCE = 1, CLIP_EVERY = 2 };
+static const uint32_t MAX_CLIP_BYTES = 1u << 20;  // one unpacked clip
+struct Clip {
+  uint8_t layer = 0, mode = CLIP_LOOP;
+  uint16_t cond = NO_COND, frame_ms = 100, nframes = 0;
+  uint32_t every_lo = 0, every_hi = 0, usize = 0;  // usize: nframes * canvas * 4 bytes unpacked
+  std::vector<uint8_t> z;                           // the zlib stream of the delta-coded frames
+};
+
 struct Scene {
   int w = 0, h = 0, margin = 2;
   uint32_t seed = 0;
@@ -164,6 +176,8 @@ struct Scene {
   std::vector<PSrc> psrcs;
   std::vector<Var> vars;          // EVNT variables, index = id
   std::vector<Event> events;
+  std::vector<Clip> clips;
+  uint32_t max_clip_bytes = 0;  // the largest unpacked clip: the player's one clip buffer
   uint32_t warmup_ms = 0;  // SCEN: the core steps the scene this long before the first frame
   unsigned warnings = 0;  // skipped records of an unknown kind (OBJS)
   int cw() const { return w + 2 * margin; }

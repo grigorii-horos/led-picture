@@ -9,6 +9,9 @@ namespace lp {
 
 static InflateFn g_inflate = nullptr;
 void set_inflate(InflateFn fn) { g_inflate = fn; }
+bool inflate_bytes(const uint8_t *src, size_t n, uint8_t *dst, size_t dst_len) {
+  return g_inflate && g_inflate(src, n, dst, dst_len);
+}
 
 namespace {
 
@@ -496,6 +499,42 @@ bool parse_evnt(const uint8_t *p, size_t n, Scene &s, std::string &err) {
   return true;
 }
 
+bool parse_clip(const uint8_t *p, size_t n, Scene &s, std::string &err) {
+  size_t i = 0;
+  while (i + 3 <= n) {
+    uint8_t kind = p[i];
+    size_t len = rd16(p + i + 1);
+    i += 3;
+    if (i + len > n) return fail(err, "CLIP record overruns section");
+    if (kind == 1) {  // u8 layer, u16 cond, u8 mode, u32 every lo / hi, u16 frame_ms, u16 nframes, u32 usize, zlib
+      if (len < 20) return fail(err, "CLIP record too short");
+      if (s.clips.size() >= (size_t) MAX_CLIPS) return fail(err, "more than 16 clips");
+      Clip c;
+      c.layer = p[i];
+      c.cond = (uint16_t) rd16(p + i + 1);
+      c.mode = p[i + 3];
+      c.every_lo = rd32(p + i + 4);
+      c.every_hi = rd32(p + i + 8);
+      c.frame_ms = (uint16_t) rd16(p + i + 12);
+      c.nframes = (uint16_t) rd16(p + i + 14);
+      c.usize = rd32(p + i + 16);
+      if (c.layer >= s.layers.size()) return fail(err, "CLIP names a missing layer");
+      if (c.mode > CLIP_EVERY) return fail(err, "CLIP: unknown play mode");
+      if (!c.nframes || !c.frame_ms) return fail(err, "CLIP: no frames or frame_ms 0");
+      if (c.every_lo > c.every_hi || c.every_hi > MAX_EVENT_MS) return fail(err, "CLIP: bad every range");
+      if ((uint64_t) c.usize != (uint64_t) c.nframes * s.cw() * s.ch() * 4 || c.usize > MAX_CLIP_BYTES)
+        return fail(err, "CLIP size does not match the canvas");
+      c.z.assign(p + i + 20, p + i + len);
+      s.max_clip_bytes = std::max(s.max_clip_bytes, c.usize);
+      s.clips.push_back(std::move(c));
+    } else {
+      s.warnings++;
+    }
+    i += len;
+  }
+  return true;
+}
+
 bool parse_scen(const uint8_t *p, size_t n, Scene &s, std::string &err) {
   size_t i = 0;
   while (i + 3 <= n) {
@@ -641,6 +680,8 @@ bool parse_scene(const uint8_t *data, size_t len, Scene &out, std::string &err) 
       if (!parse_part(&body[i], n, s, err)) return false;
     } else if (tag == TAG_EVNT) {
       if (!parse_evnt(&body[i], n, s, err)) return false;
+    } else if (tag == TAG_CLIP) {
+      if (!parse_clip(&body[i], n, s, err)) return false;
     } else if (tag == TAG_SCEN) {
       if (!parse_scen(&body[i], n, s, err)) return false;
     } else if (tag == TAG_LAYR) {

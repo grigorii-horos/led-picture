@@ -72,9 +72,21 @@ bool Player::load(const uint8_t *data, size_t len, std::string &err) {
   for (const Line &l : scene_.lines) lobj_[l.layer] = 1;
   for (const PSrc &ps : scene_.psrcs)
     for (const Plane &pl : ps.planes) lobj_[pl.layer] = 1;
+  for (const Clip &c : scene_.clips) lobj_[c.layer] = 1;
   auto dynamic = [&](const Item &it) {
     return it.kind == 2 || (it.kind == 0 && (!lmods_[it.idx].empty() || lobj_[it.idx]));
   };
+  // what the cached runs read: the offset param of every layer that is not drawn dynamically
+  cdep_vars_ = 0;
+  cdep_fades_ = 0;
+  cdep_vals_ = false;
+  for (size_t i = 0; i < scene_.layers.size(); i++) {
+    if (!lmods_[i].empty() || lobj_[i]) continue;
+    const Param &p = scene_.layers[i].dy;
+    if (p.kind == 3) cdep_vars_ |= 1u << p.vi;
+    else if (p.kind == 1 && p.slot >= 0) cdep_fades_ |= 1ull << p.slot;
+    else if (p.kind == 1) cdep_vals_ = true;
+  }
   runs_.clear();
   plan_.clear();
   has_dyn_ = false;
@@ -103,6 +115,8 @@ bool Player::load(const uint8_t *data, size_t len, std::string &err) {
   mods_alloc(scene_, mrt_);
   objs_alloc(scene_, objs_);
   events_alloc(scene_, evs_);
+  clips_alloc(scene_, clips_);
+  xt_.alloc((size_t) scene_.w * scene_.h * 3);
   parts_alloc(scene_, parts_);
   mods_ready_ = false;
   canvas_.assign((size_t) scene_.cw() * scene_.ch() * 3, 0);
@@ -131,7 +145,7 @@ void Player::ensure() {
   if (vals_dirty_) {
     mask_ = lit_mask(vals_, scene_.lits);
     vals_dirty_ = false;
-    dirty_ = true;  // params (offsets, brightness) may depend on the values
+    if (cdep_vals_) dirty_ = true;  // a cached layer's offset reads a value directly
   }
   if (!inited_) {
     for (size_t i = 0; i < scene_.layers.size(); i++) {
@@ -152,6 +166,7 @@ void Player::ensure() {
     objs_init(scene_, seed_, vals_, mask_, objs_);
     parts_init(scene_, seed_, parts_);
     events_init(scene_, seed_, evs_);
+    clips_init(scene_, seed_, clips_);
     mods_ready_ = true;
     // start already lived-in: step the whole scene warmup_ms in coarse steps (the clock stays at 0)
     for (uint32_t left = scene_.warmup_ms; left;) {
@@ -169,9 +184,12 @@ void Player::ensure() {
 void Player::step(uint32_t dt_ms) {
   ensure();
   time_ms_ += dt_ms;
-  // variables and fading params change the dy / brightness params: the static runs are rebuilt
-  if (events_step(scene_, vals_, mask_, evs_, dt_ms)) dirty_ = true;
-  if (vals_.advance(dt_ms)) dirty_ = true;
+  // the static runs are rebuilt only when a variable or a fade that a cached layer's offset reads has moved
+  vals_.clear_vars_moved();
+  events_step(scene_, vals_, mask_, evs_, dt_ms);
+  vals_.advance(dt_ms);
+  if ((vals_.vars_moved() & cdep_vars_) || (vals_.fades_moved() & cdep_fades_)) dirty_ = true;
+  clips_step(scene_, mask_, clips_, dt_ms);
   mods_eval(scene_, vals_, mrt_);
   mods_step(scene_, mrt_, dt_ms);
   objs_step(scene_, vals_, mask_, objs_, dt_ms);
@@ -328,6 +346,7 @@ void Player::compose() {
       if (lobj_[sg.idx]) {
         objs_draw_layer(scene_, objs_, (int) sg.idx, r.vis, canvas_.data());
         parts_draw_layer(scene_, parts_, (int) sg.idx, r.vis, canvas_.data());
+        clips_draw_layer(scene_, clips_, (int) sg.idx, r.vis, canvas_.data());
       }
     } else {
       glow_apply(scene_.mods[sg.idx], mrt_[sg.idx], canvas_.data(), cw, ch);
@@ -352,6 +371,8 @@ void Player::render(Frame &out) {
     for (int x = 0; x < w; x++)
       for (int c = 0; c < 3; c++)
         out.px[((size_t) y * w + x) * 3 + c] = canvas_[((size_t) (y + m) * cw + (x + m)) * 3 + c];
+  // glow, objects, particles and clips are in the canvas: the compensation sees the whole composed frame
+  if (xt_on_) crosstalk(out.px.data(), w, h, xt_near_, xt_refl_, xt_);
 }
 
 }  // namespace lp

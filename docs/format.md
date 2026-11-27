@@ -41,8 +41,9 @@ raw_size over 1 MiB, corrupt zlib body.
 | 8 | `PART` | surfaces, particle sources |
 | 9 | `SCEN` | scene parameters (warmup) |
 | 10 | `EVNT` | variables and events |
+| 11 | `CLIP` | frame clips (fallback) |
 
-`scene.py` writes the non-empty ones in the order VALS, COND, LAYR, MAPS, FX, MODS, OBJS, PART, SCEN, EVNT (each needs the earlier
+`scene.py` writes the non-empty ones in the order VALS, COND, LAYR, MAPS, FX, MODS, OBJS, PART, SCEN, EVNT, CLIP (each needs the earlier
 ones: a reader may rely on this order).
 
 ## Values and conditions
@@ -350,7 +351,7 @@ apart from the output interval `--every`).
 ## EVNT: variables and events
 
 Section tag 10. Internal scene variables (not set from outside) that events raise and lower; params read them with
-`ByVar`. Not a language: an event is "every N..M s while the condition holds: variable X to V over rise, hold D, back
+`ByVar`. Not a language: an event is "every N..M ms while the condition holds: variable X to V over rise, hold D, back
 over fall".
 
 - **variable (1)**: `i32 rest_q8, name` (index = order among kind 1 records, at most 32). `scene.var(name, rest=0)`.
@@ -358,8 +359,8 @@ over fall".
   `scene.py` raises either way round; a relaunch name is looked up as a variable first.
 - **event (2)** (35 bytes, at most 64): `u16 cond, u8 var, i32 to_q8, u32 every_lo_ms, u32 every_hi_ms, u32 rise_ms,
   u32 hold_lo_ms, u32 hold_hi_ms, u32 fall_ms, u32 chance` (`chance` 0..65536, 65536 = 1; each duration at most a day).
-  `scene.event(every, var, to, rise_ms, hold, fall_ms, when=None, chance=1.0)`: `every` in **seconds**, `hold` in
-  **ms** (a number or `Range`, drawn from the event's stream), `to` not below the variable's rest.
+  `scene.event(every_ms, var, to, rise_ms, hold, fall_ms, when=None, chance=1.0)`: every duration is in **ms**
+  (`every_ms` and `hold` a number or `Range`; the clip `every` is in ms too) (drawn from the event's stream), `to` not below the variable's rest.
 
 Semantics (`lp_events.cpp`): the schedule draws `every` and counts down only while `cond` holds (also while a firing runs);
 at zero a firing starts with probability `chance` (from the event's own stream, `stream(seed, event index, 0xE7E70000)`)
@@ -368,6 +369,38 @@ and the next interval is drawn either way. The firing rises linearly rest -> `to
 waits until it has finished falling. Several events may drive one variable: its value is the **maximum** of its rest and
 all contributions. The variables are written every step before the fades and the other records are evaluated; `Player::var_q8(i)`,
 lpsim trace `"vars"` (q8, in declaration order).
+
+## CLIP: frame clips (fallback)
+
+Section tag 11, after EVNT. For what objects, particles and modifiers cannot express: whole RGBA frames laid over a layer
+(above that layer's states, objects and particles, scaled by the layer fade; the layer is dynamic, never cached).
+**clip (1)** (at most 16, `scene.clip(frames, frame_ms, layer, when=None, every=None, loop=False)`): `u8 layer, u16 cond,
+u8 mode, u32 every_lo_ms, u32 every_hi_ms, u16 frame_ms, u16 nframes, u32 unpacked_size`, then a zlib stream of
+`nframes` canvas frames (`(W+2m) x (H+2m) x 4` RGBA each) **delta-coded**: frame 0 as is, frame k = byte-wise
+`(frame k - frame k-1) mod 256`. `unpacked_size = nframes * canvas * 4` (checked, at most 1 MiB).
+Modes: 0 loop (plays again and again while `cond` holds), 1 once (a play starts when `cond` becomes true),
+2 every (`every` ms, a number or `Range`, drawn from the clip's stream `stream(seed, clip index, 0xC11C0000)`,
+counted down while `cond` holds and no play runs; each time it reaches 0 the clip plays once). `loop` with `every` is refused
+by the writer. A clip stops at once when `cond` ends (no fade of its own; the frames carry their alpha).
+**Lazy unpack**: the core keeps one buffer, allocated at load, as large as the biggest clip; only the clip that
+plays is inflated and delta-decoded into it (when its play starts) and the buffer is released when the play ends, so
+one clip plays at a time and one that finds the buffer taken starts in the next step it is free. lpsim trace `"clipmem"` =
+bytes in use (0 when nothing plays); `Player::clip_mem()`.
+
+## Crosstalk and scene brightness
+
+**Crosstalk compensation** (ported from the old `player.h`, "light bleeding"): the light a LED gets from its
+neighbours is taken off its drive value so the panel shows closer to the intended colour. `Player::set_crosstalk(on, near_q8,
+refl_q8)`, off by default; lpsim `--crosstalk on,NEAR,REFL` (fractions, default 0.05, 0.03). `near`: the share the side
+neighbour gives (spread by a gauss curve over 2 px; diagonal ~0.6 of it, 2 px ~0.2), `refl`: a share of the mean of
+the picture. Starting from target / (1 + the whole share), 3 passes of `drive = max(0, target - near - refl * mean)`.
+It works on the **visible W x H only** (the real LEDs; the margin does not emit light), on the finished composed frame, so glow,
+objects, particles and clips pass through it. Integer / q16 arithmetic; `tests/core/ref_crosstalk.cpp` is the old
+float function copied verbatim (host test reference) and the core agrees with it within 1 of the 8-bit output.
+
+**Scene brightness** (`scene.brightness(param)`, FX kind 2): the params add up to `Frame.level_shift_q8` (steps * 256),
+read every frame, so a `ByVar` brightness driven by an event (lightning) raises it for the time of the event. It is not
+part of the cached runs.
 
 ## Composition
 
@@ -378,8 +411,9 @@ z order (at equal z a tint goes before the layers, then layer index; a glow goes
 **Static-run cache**: layers with modifiers, objects or particle planes, and glows are dynamic and drawn every frame; the items between
 them (layers without modifiers, tints) form runs. A run is folded once into a per-pixel map
 `out = below * K + B` (K = remaining transparency q16, B = the run composed over black; with nothing below,
-B is exactly the sequential alpha-over) and recomposed only when a value changed or a fade is under
-way (`cache_rebuilds()` counts these); over a dynamic layer the map is within a few LSB (8.8) of the sequential
+B is exactly the sequential alpha-over) and recomposed only when something a cached layer reads changed: a condition (fade under way), or a variable, fading
+param or value that a cached layer's `dy` reads (events that drive only particles, objects or brightness never
+rebuild; `cache_rebuilds()` counts these, lpsim trace `"rebuilds"`); over a dynamic layer the map is within a few LSB (8.8) of the sequential
 result. Frames are identical with the cache off (`--no-cache` recomputes the runs every frame).
 The frame is the middle w x h of the canvas, output as 16-bit 8.8 values (r, g, b per pixel).
 

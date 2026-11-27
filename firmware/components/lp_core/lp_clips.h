@@ -1,0 +1,36 @@
+// Frame clips (fallback for what the generators cannot express): RGBA frames laid over a layer. The frames
+// stay zlib-packed (delta against the previous frame) in the scene; only the clip that plays is unpacked,
+// into the one fixed buffer sized at load for the largest clip. Semantics: docs/format.md.
+#pragma once
+#include <stddef.h>
+#include <stdint.h>
+
+#include <vector>
+
+#include "lp_format.h"
+#include "lp_rng.h"
+#include "lp_values.h"
+
+namespace lp {
+
+struct ClipRT {
+  Rng rng{1};
+  bool playing = false, was_on = false;
+  uint32_t t = 0;     // ms into the play
+  uint32_t wait = 0;  // CLIP_EVERY: ms to the next play (counts down while the condition holds)
+};
+
+struct ClipSet {
+  std::vector<ClipRT> rt;
+  std::vector<uint8_t> buf;  // the one unpacked clip (largest at load)
+  int owner = -1;            // the clip held in `buf`, -1 none
+  uint32_t mem() const { return owner >= 0 ? (uint32_t) buf.size() : 0; }  // bytes in use (lpsim trace)
+};
+
+void clips_alloc(const Scene &s, ClipSet &c);  // the only allocation
+void clips_init(const Scene &s, uint32_t seed, ClipSet &c);
+void clips_step(const Scene &s, uint32_t mask, ClipSet &c, uint32_t dt_ms);
+// Lay the playing frame of every clip of `layer` over the canvas (8.8 RGB, cw x ch), scaled by the layer fade.
+void clips_draw_layer(const Scene &s, const ClipSet &c, int layer, uint32_t lvis, uint16_t *canvas);
+
+}  // namespace lp
