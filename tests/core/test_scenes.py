@@ -13,7 +13,8 @@ scenes = load_tool("scenes")
 NEW = [py for py in scenes.generators(scenes.DEFAULT_GEN) if scenes.is_new_style(py)]
 COST_LIMIT_US = {"sakura": 3100, "campfire": 550,     # us/frame; estimates 2026-11-27: 1545, 268
                  "village": 3100, "field": 3400, "kite": 2600, "train": 3000,   # 1542, 1677, 1263, 1467
-                 "forest": 3000, "mountains": 2700, "pond": 2800, "rainbow": 600}   # 1516, 1321, 1360, 298
+                 "forest": 3000, "mountains": 2700, "pond": 2800, "rainbow": 600,   # 1516, 1321, 1360, 298
+                 "sea-sunset": 1100}   # 515
 
 
 @pytest.fixture(scope="module")

@@ -102,15 +102,16 @@ def clouds(sc, layer, pause=(20000, 90000), col=(235, 242, 255), seed="clouds", 
 
 
 def birds(sc, layer, rows=(0, 1, 2), n=12, seed=3, pause=(10000, 30000), kinds=None, group=None, specs=None,
-          when=OUTDOORS):
+          when=OUTDOORS, col=None, dark=False):
     """Birds of mixed kinds (ledlib.bird_mix: own wing beats, whole pixels), one at a time, while it is
     light and dry. Each kind is a Pass object; their pauses are n times the old pause, so together
     they cross about as often as the old layer did. group: share another set's group (one bird at once over
-    both); specs={name: ClipSpec} the scene's own crossings (ledlib.birds) instead of bird_mix."""
+    both); specs={name: ClipSpec} the scene's own crossings (ledlib.birds) instead of bird_mix. col / dark: one colour
+    for all birds, dark silhouettes against a sunset (as bird_mix)."""
     grp = sc.group("birds", 1) if group is None else group
     out = []
     if specs is None:
-        specs = bird_mix(rows, n, seed=seed, **({"kinds": kinds} if kinds else {}))
+        specs = bird_mix(rows, n, seed=seed, col=col, dark=dark, **({"kinds": kinds} if kinds else {}))
     for name, spec in specs.items():
         sp = sprite_of(sc, spec.phases, spec.w, spec.h, spec.phase_ms)
         path, speed = path_speed(spec)
