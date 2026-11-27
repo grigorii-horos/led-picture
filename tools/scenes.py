@@ -170,9 +170,19 @@ def serve(watcher, port=DEFAULT_PORT, host="127.0.0.1"):
     out = watcher.out_dir
     out.mkdir(parents=True, exist_ok=True)
 
+    emu = ROOT / "emulator"
+
     class H(SimpleHTTPRequestHandler):
         def __init__(self, *a, **k):
             super().__init__(*a, directory=str(out), **k)
+
+        def translate_path(self, path):
+            # /emulator/... is the emulator itself, so other devices on the LAN open the page from here
+            u = urlparse(path).path
+            if u == "/emulator" or u.startswith("/emulator/"):
+                rel = u[len("/emulator"):].lstrip("/") or "index.html"
+                return str(emu / rel)
+            return super().translate_path(path)
 
         def end_headers(self):
             self.send_header("Access-Control-Allow-Origin", "*")
@@ -329,6 +339,8 @@ def main(argv=None):
     b.add_argument("names", nargs="*")
     b.add_argument("--watch", action="store_true")
     b.add_argument("--serve", nargs="?", const=DEFAULT_PORT, type=int, metavar="PORT")
+    b.add_argument("--bind", default="127.0.0.1", metavar="HOST",
+                   help="address to serve on; 0.0.0.0 = the whole LAN (the emulator page is at /emulator/)")
     b.add_argument("--upload", metavar="PROFILE")
     b.add_argument("--gen-dir", default=str(DEFAULT_GEN))
     b.add_argument("--out-dir", default=str(DEFAULT_OUT))
@@ -356,8 +368,8 @@ def main(argv=None):
             if r.path:
                 up(r)
     if a.serve is not None:
-        srv = serve(w, a.serve)
-        print(f"serving {a.out_dir} on http://127.0.0.1:{srv.server_address[1]}/ (changes: /changes)")
+        srv = serve(w, a.serve, a.bind)
+        print(f"serving {a.out_dir} on http://{a.bind}:{srv.server_address[1]}/ (changes: /changes, emulator: /emulator/)")
     if a.watch or a.serve is not None:
         print("watching generators, Ctrl+C to stop")
         try:

@@ -346,6 +346,16 @@ async function livePoll() {
       const j = await r.json();
       since = j.version;
       liveStatus(`connected, version ${j.version}`);
+      // scenes the server has and this page has not: fetch them all (other devices on the LAN have no files)
+      for (const k of Object.keys(j.scenes)) {
+        const nm = k.split("/").pop();
+        if (!(nm in scenes) && j.scenes[k] > 0) {
+          scenes[nm] = new Uint8Array(await (await fetch(`http://${host}/${k}.lps`, {cache: "no-store"})).arrayBuffer());
+          seen[k] = j.scenes[k];
+          renderFileButtons();
+          if (!curName) loadSceneBytes(nm, scenes[nm]);
+        }
+      }
       const key = Object.keys(j.scenes).find(k => k.endsWith("/" + curName));
       if (key && curName && seen[key] !== j.scenes[key]) {
         const first = !(key in seen);
@@ -363,6 +373,10 @@ async function livePoll() {
   if (gen === liveGen) liveStatus("");
 }
 $("live").onchange = () => { liveGen++; if ($("live").checked) livePoll(); else liveStatus(""); };
+// opened from the scenes server (http://host:port/emulator/): connect to it at once
+if (location.protocol.startsWith("http") && location.pathname.startsWith("/emulator")) window.lpReady.then(() => {
+  $("livehost").value = location.host; $("live").checked = true; livePoll();
+});
 window.lpAdvance = advance;
 window.loadSceneBytes = loadSceneBytes;
 requestAnimationFrame(tick);
