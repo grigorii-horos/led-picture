@@ -12,11 +12,13 @@ from pathlib import Path
 
 from ledlib import srgb, led, mix  # re-exported colour helpers
 
-__all__ = ["Scene", "Layer", "ByValue", "Range", "Rect", "Mask", "Still", "Pass", "Hover", "Sprite", "Obj", "Group",
+__all__ = ["Scene", "Layer", "ByValue", "Range", "Rect", "Mask", "Still", "Pass", "Hover", "Sprite", "Obj", "Group", "Plane", "Opaque", "Surface",
            "parse_when", "chars", "srgb", "led", "mix"]
 
 NO_COND = 0xFFFF
-TAG_VALS, TAG_COND, TAG_LAYR, TAG_MAPS, TAG_FX, TAG_MODS, TAG_OBJS = 1, 2, 3, 4, 5, 6, 7
+TAG_VALS, TAG_COND, TAG_LAYR, TAG_MAPS, TAG_FX, TAG_MODS, TAG_OBJS, TAG_PART, TAG_SCEN = 1, 2, 3, 4, 5, 6, 7, 8, 9
+MAX_WARMUP_MS = 600000
+MAX_PART_ALIVE, MAX_PLANES, MAX_PART_COLOURS, MAX_LYING = 64, 8, 8, 255
 B_STILL, B_PASS, B_HOVER = 1, 2, 3
 MOTIONS = {"smooth": 0, "snap": 1, "trail": 2}
 BLENDS = {"normal": 0, "light": 1, "shade": 2}
@@ -144,6 +146,32 @@ class Hover:
 
     def __init__(self, points, speed=3, dwell=Range(500, 3000), leave_chance=0.0, away=Range(3000, 10000)):
         self.points, self.speed, self.dwell, self.leave_chance, self.away = list(points), speed, dwell, leave_chance, away
+
+
+class Plane:
+    """One depth plane of a particle source: the layer its particles are drawn on, their `share` of the
+    spawns (relative to the other planes), multipliers for `size` (edge in px), `speed` (velocity and drift) and
+    `bright` (alpha, at most 1 in effect), and the `surface` (Scene.surface) they lie on (None: they fall
+    out of the canvas)."""
+
+    def __init__(self, layer, share=1, size=1, speed=1, bright=1, surface=None):
+        if share <= 0 or size < 0 or speed < 0 or bright < 0:
+            raise ValueError("Plane: share > 0 and size, speed, bright >= 0")
+        self.layer, self.share, self.size, self.speed, self.bright, self.surface = layer, share, size, speed, bright, surface
+
+
+class Opaque:
+    """Surface mask from a layer: the cells whose pixel alpha in state `state` is at least `min_alpha`."""
+
+    def __init__(self, layer, state=0, min_alpha=128):
+        self.layer, self.state, self.min_alpha = layer, state, min_alpha
+
+
+class Surface:
+    """Cells where particles may lie, and how many lie at once (see Scene.surface)."""
+
+    def __init__(self, index, max_lying):
+        self.index, self.max_lying = index, max_lying
 
 
 def _u16(v, what):
@@ -302,6 +330,7 @@ class Scene:
         self.tints = []      # (z, cond, fade_ms, rgba bytes)
         self.brights = []
         self.sprites, self.groups, self.objs, self.lines = [], [], [], []   # objects (OBJS)
+        self.surfaces, self.psrcs, self.warmup_ms = [], [], 0   # PART surfaces and sources, SCEN warmup
         self._next_z = 0
         self._vals, self._lits, self._lit_recs, self._conds = [], [], [], []
 
@@ -488,6 +517,151 @@ class Scene:
         line is not drawn while it has none), (object, dx, dy) or a fixed (x, y) in visible coordinates."""
         self.lines.append(bytes([self.layers.index(layer)]) + self._anchor(a) + self._anchor(b) + _rgba(rgba))
 
+    # --- particles ---------------------------------------------------------------------------------
+
+    def _canvas_flags(self, t):
+        """Surface mask (Rect, Mask, Opaque, a cell (x, y) or a list of cells; visible coordinates) -> one flag
+        per canvas cell."""
+        m, cw, ch = self.margin, self.cw, self.ch
+        full = [False] * (cw * ch)
+
+        def mark(x, y):
+            cx, cy = int(x) + m, int(y) + m
+            if not (0 <= cx < cw and 0 <= cy < ch):
+                raise ValueError(f"surface cell ({x}, {y}) is outside the canvas: visible x {-m}..{self.w + m - 1}, "
+                                 f"y {-m}..{self.h + m - 1}")
+            full[cy * cw + cx] = True
+        if isinstance(t, Opaque):
+            if t.layer not in self.layers or not 0 <= t.state < len(t.layer.states):
+                raise ValueError("Opaque: a layer of this scene and one of its states")
+            rgba = t.layer.states[t.state][2]
+            for i in range(cw * ch):
+                full[i] = rgba[4 * i + 3] >= t.min_alpha
+        elif isinstance(t, Rect):
+            for y in range(t.y, t.y + t.h):
+                for x in range(t.x, t.x + t.w):
+                    mark(x, y)
+        elif isinstance(t, Mask):
+            f = t.flags
+            if len(f) == cw * ch:
+                full = list(f)
+            elif len(f) == self.w * self.h:
+                for y in range(self.h):
+                    for x in range(self.w):
+                        full[(y + m) * cw + x + m] = f[y * self.w + x]
+            else:
+                raise ValueError(f"mask has {len(f)} flags, expected {self.w * self.h} (visible) or {cw * ch} (canvas)")
+        else:
+            if isinstance(t, tuple) and len(t) == 2 and all(isinstance(v, int) for v in t):
+                t = [t]
+            for x, y in t:
+                mark(x, y)
+        return full
+
+    def surface(self, mask, max_lying):
+        """A surface: the cells particles of a plane may lie on. `mask`: a list of cells, a Rect, a Mask or
+        Opaque(layer, state, min_alpha) (the opaque pixels of a layer's state). A particle falling through the
+        cells lands on the first free one it reaches; at most `max_lying` (1..255) lie at once on a surface (all
+        its planes together): beyond that the oldest starts to melt."""
+        if not isinstance(max_lying, int) or not 1 <= max_lying <= MAX_LYING:
+            raise ValueError(f"max_lying must be an integer 1..{MAX_LYING}")
+        if len(self.surfaces) >= 255:
+            raise ValueError("more than 255 surfaces")
+        flags = self._canvas_flags(mask)
+        if not any(flags):
+            raise ValueError("surface mask selects no cells")
+        bits = bytearray((len(flags) + 7) // 8)
+        for i, b in enumerate(flags):
+            if b:
+                bits[i >> 3] |= 1 << (i & 7)
+        sf = Surface(len(self.surfaces), max_lying)
+        self.surfaces.append(struct.pack("<H", max_lying) + bytes(bits))
+        return sf
+
+    def warmup(self, ms):
+        """Before the first frame the core steps the whole scene `ms` ms (in 40 ms steps) so lying particles,
+        passing objects and the like are already in place. The scene clock still starts at 0."""
+        if not isinstance(ms, int) or not 0 <= ms <= MAX_WARMUP_MS:
+            raise ValueError(f"warmup_ms: an integer 0..{MAX_WARMUP_MS}")
+        self.warmup_ms = ms
+
+    def particles(self, colours, planes, rate, velocity=20, drift=0, wobble=0, life=0, area="canvas", attach=None,
+                  lie_ms=Range(5000, 10000), melt="one-by-one", melt_ms=600, max_alive=32, relaunch=None,
+                  blend="normal", motion="smooth", when=None):
+        """A particle source: one mechanism for snow, rain, petals, leaves, sparks, bubbles and smoke.
+        rate: particles per second (number or ByValue, so the weather sets the density). velocity: px/s along y
+        (positive = down; a Range is drawn per particle; a source with a negative velocity spawns on the bottom
+        row). drift: px/s along x (a number or ByValue('wind', ...), applies to flying particles at once).
+        wobble: amplitude px of a side-to-side sway (each particle its own phase, period 1.5..2.5 s). life: ms
+        (Range allowed; 0 = until it lands or leaves the canvas; a limited life fades out over its last quarter).
+        colours: [(r, g, b[, a])], 1..8, each particle picks one at spawn. planes: [Plane(...)], 1..8 depth planes
+        (a particle belongs to one, drawn on its layer). area: 'canvas' (default: the whole canvas width incl.
+        the margin, on the top row) or a Rect (visible coordinates); attach=(obj, dx, dy): particles start at the
+        object's live instances (the offset is mirrored with a mirrored parent), none while it has none, and the
+        ones already flying finish their life. A particle of a plane with a surface lands on the first free
+        surface cell it reaches while moving down; it lies lie_ms (Range, drawn per particle), then melts over
+        melt_ms: melt='one-by-one' lets one particle of the source melt at a time (the oldest expired first),
+        melt='each' melts every one at its own time. relaunch=(value, threshold): while the value is above the
+        threshold each lying particle of this source takes off again with a chance per second of (value -
+        threshold) / 4, with a fresh velocity and the drift of the moment. max_alive: flying particles of this
+        source at once (1..64). blend: normal or light. motion: smooth (bilinear) or snap (whole cells). when:
+        spawns only while it holds."""
+        if len(self.psrcs) >= 255:
+            raise ValueError("more than 255 particle sources")
+        if not planes or len(planes) > MAX_PLANES or not all(isinstance(pl, Plane) for pl in planes):
+            raise ValueError(f"planes: 1..{MAX_PLANES} Plane objects")
+        colours = list(colours)
+        if not 1 <= len(colours) <= MAX_PART_COLOURS:
+            raise ValueError(f"colours: 1..{MAX_PART_COLOURS}")
+        if not isinstance(max_alive, int) or not 1 <= max_alive <= MAX_PART_ALIVE:
+            raise ValueError(f"max_alive 1..{MAX_PART_ALIVE}")
+        if melt not in ("one-by-one", "each"):
+            raise ValueError("melt: 'one-by-one' or 'each'")
+        if blend not in ("normal", "light") or motion not in ("smooth", "snap"):
+            raise ValueError("blend: normal or light; motion: smooth or snap")
+        melt_ms = _u16(melt_ms, "melt_ms")
+        for p in (rate, drift, wobble):
+            self._check_param(p)
+        for p in (velocity, life, lie_ms):
+            self._check_param(p, True)
+        cond = self._cond(when)
+        m = self.margin
+        akind, follow, dx, dy, rect = 0, 0xFF, 0, 0, (0, 0, 0, 0)
+        if attach is not None:
+            if not (isinstance(attach, tuple) and len(attach) == 3 and isinstance(attach[0], Obj)):
+                raise ValueError("attach=(object, dx, dy)")
+            if area != "canvas":
+                raise ValueError("a source takes an area or attach, not both")
+            akind, follow, dx, dy = 2, attach[0].index, _q8(attach[1]), _q8(attach[2])
+        elif isinstance(area, Rect):
+            x, y = area.x + m, area.y + m
+            if x < 0 or y < 0 or x + area.w > self.cw or y + area.h > self.ch:
+                raise ValueError("area Rect is outside the canvas")
+            akind, rect = 1, (x, y, area.w, area.h)
+        elif area != "canvas":
+            raise ValueError("area: 'canvas' or a Rect")
+        rvi, rthr = 0xFF, 0
+        if relaunch is not None:
+            if not (isinstance(relaunch, tuple) and len(relaunch) == 2 and isinstance(relaunch[0], str)
+                    and isinstance(relaunch[1], (int, float))):
+                raise ValueError("relaunch=(value name, threshold)")
+            rvi, rthr = self._val(relaunch[0]), _q8(relaunch[1])
+        total = sum(pl.share for pl in planes)
+        recs = b""
+        for pl in planes:
+            if pl.layer not in self.layers:
+                raise ValueError("Plane: a layer of this scene")
+            if pl.surface is not None and not isinstance(pl.surface, Surface):
+                raise ValueError("Plane: surface made by Scene.surface()")
+            recs += struct.pack("<BHBiii", self.layers.index(pl.layer), max(1, round(pl.share / total * 65535)),
+                                0xFF if pl.surface is None else pl.surface.index,
+                                _q8(pl.size), _q8(pl.speed), _q8(pl.bright))
+        head = struct.pack("<BBBBBBHiiHHHHHBiB", akind, BLENDS[blend], 0 if motion == "smooth" else 1,
+                           0 if melt == "one-by-one" else 1, max_alive, follow, cond, dx, dy, *rect, melt_ms, rvi, rthr,
+                           len(colours))
+        self.psrcs.append(head + b"".join(_rgba(c) for c in colours) + b"".join(
+            self._param(p) for p in (rate, velocity, drift, wobble, life, lie_ms)) + bytes([len(planes)]) + recs)
+
     # --- values and conditions -------------------------------------------------------------------
 
     def _val(self, name):
@@ -599,11 +773,14 @@ class Scene:
                                      + b"".join(sp.frames)) for sp in self.sprites)
         objs += b"".join(self._record(2, self._param(mx)) for _, mx in self.groups)
         objs += b"".join(self._record(3, o) for o in self.objs) + b"".join(self._record(4, l) for l in self.lines)
+        part = b"".join(self._record(1, sf) for sf in self.surfaces) + b"".join(self._record(2, ps) for ps in self.psrcs)
+        scen = self._record(1, struct.pack("<I", self.warmup_ms)) if self.warmup_ms else b""
         # values and conditions were registered while the scene was built; params may add more
         vals = b"".join(self._record(1, v.encode()) for v in self._vals)
         cond = b"".join(self._record(1, r) for r in self._lit_recs) + b"".join(self._record(2, c) for c in self._conds)
         body = b"".join(self._section(t, d) for t, d in
-                        ((TAG_VALS, vals), (TAG_COND, cond), (TAG_LAYR, layr), (TAG_MAPS, maps), (TAG_FX, fx), (TAG_MODS, mods), (TAG_OBJS, objs)) if d)
+                        ((TAG_VALS, vals), (TAG_COND, cond), (TAG_LAYR, layr), (TAG_MAPS, maps), (TAG_FX, fx), (TAG_MODS, mods), (TAG_OBJS, objs),
+                         (TAG_PART, part), (TAG_SCEN, scen)) if d)
         if len(body) > MAX_RAW:
             raise ValueError(f"scene body {len(body)} bytes exceeds the 1 MiB limit")
         head = b"LPS2" + struct.pack("<HBBIIB3x", 2, self.w, self.h, self.seed, len(body), self.margin)

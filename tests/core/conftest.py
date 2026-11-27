@@ -21,6 +21,11 @@ def lpsim():
         r = run(path, "--trace", *args)
         return [json.loads(l) for l in r.stdout.splitlines()]
 
+    def pstats(path, *args):
+        r = run(path, "--pstats", *args)
+        return [json.loads(l) for l in r.stdout.splitlines()]
+
     run.trace = trace
+    run.pstats = pstats
     run.exe = exe
     return run

@@ -16,7 +16,8 @@ typedef bool (*InflateFn)(const uint8_t *src, size_t n, uint8_t *dst, size_t dst
 void set_inflate(InflateFn fn);
 
 enum : uint8_t {
-  TAG_VALS = 1, TAG_COND = 2, TAG_LAYR = 3, TAG_MAPS = 4, TAG_FX = 5, TAG_MODS = 6, TAG_OBJS = 7,
+  TAG_VALS = 1, TAG_COND = 2, TAG_LAYR = 3, TAG_MAPS = 4, TAG_FX = 5, TAG_MODS = 6, TAG_OBJS = 7, TAG_PART = 8,
+  TAG_SCEN = 9,
 };
 
 enum : uint16_t { NO_COND = 0xFFFF };
@@ -99,6 +100,41 @@ struct Obj {
 struct Anchor { uint8_t kind = 0, obj = 0; int32_t x = 0, y = 0; };  // 0 fixed point, 1 object + offset
 struct Line { uint8_t layer = 0; Anchor a, b; uint8_t rgba[4] = {0, 0, 0, 0}; };
 
+// --- particles (PART, docs/format.md) ---
+enum : int { MAX_PART_ALIVE = 64, MAX_PLANES = 8, MAX_PART_COLOURS = 8, MAX_LYING = 255, LYING_SLACK = 8 };
+static const uint32_t MAX_WARMUP_MS = 600000;  // longer warmups are clamped (10 min)
+enum : uint8_t { AREA_CANVAS = 0, AREA_RECT = 1, AREA_ATTACH = 2 };
+
+// A surface: the canvas cells where particles of a plane may lie, and how many lie at once.
+struct Surface {
+  uint16_t max_lying = 1;
+  std::vector<uint8_t> bits;  // bitset over the canvas, row-major, LSB first
+  bool at(int x, int y, int cw, int ch) const {
+    if (x < 0 || y < 0 || x >= cw || y >= ch) return false;
+    size_t i = (size_t) y * cw + x;
+    return bits[i >> 3] >> (i & 7) & 1;
+  }
+};
+
+// One depth plane of a source: its layer, share of the particles, size / speed / brightness multipliers
+// (q8) and the surface its particles lie on (NO_IDX: none, they fall out of the canvas).
+struct Plane {
+  uint8_t layer = 0, surface = NO_IDX;
+  uint16_t share = 1;
+  int32_t size = 256, speed = 256, bright = 256;
+};
+
+struct PSrc {
+  uint8_t area = AREA_CANVAS, blend = BLEND_NORMAL, motion = MOTION_SMOOTH, melt = 0, max_alive = 1;
+  uint8_t follow = NO_IDX, relaunch_vi = NO_IDX, ncol = 0;
+  uint16_t cond = NO_COND, melt_ms = 600, rx = 0, ry = 0, rw = 0, rh = 0;
+  int32_t dx = 0, dy = 0, relaunch_thr = 0;
+  uint8_t col[MAX_PART_COLOURS * 4] = {0};
+  Param rate, velocity, drift, wobble, life, lie_ms;
+  std::vector<Plane> planes;
+  uint32_t share_total = 0;
+};
+
 struct Scene {
   int w = 0, h = 0, margin = 2;
   uint32_t seed = 0;
@@ -113,6 +149,9 @@ struct Scene {
   std::vector<Group> groups;
   std::vector<Obj> objs;
   std::vector<Line> lines;
+  std::vector<Surface> surfs;
+  std::vector<PSrc> psrcs;
+  uint32_t warmup_ms = 0;  // SCEN: the core steps the scene this long before the first frame
   unsigned warnings = 0;  // skipped records of an unknown kind (OBJS)
   int cw() const { return w + 2 * margin; }
   int ch() const { return h + 2 * margin; }

@@ -41,5 +41,8 @@ void objs_step(const Scene &s, const Values &v, uint32_t mask, std::vector<ObjRT
 // lvis = the layer fade (0..65536).
 void objs_draw_layer(const Scene &s, const std::vector<ObjRT> &rt, int layer, uint32_t lvis, uint16_t *canvas);
 unsigned objs_alive(const ObjRT &r);
+// One blended contribution to a canvas pixel (A = sum weight*alpha, scale 255*65536; S = same x colour), shared
+// with the particle drawing.
+void obj_blend_px(uint16_t *d, uint64_t A, const uint64_t *S, uint8_t mode);
 
 }  // namespace lp

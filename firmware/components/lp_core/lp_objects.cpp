@@ -298,6 +298,8 @@ void draw_line(const Scene &s, const std::vector<ObjRT> &rt, const Line &l, uint
 
 }  // namespace
 
+void obj_blend_px(uint16_t *d, uint64_t A, const uint64_t *S, uint8_t mode) { blend_px(d, A, S, mode); }
+
 unsigned objs_alive(const ObjRT &r) {
   unsigned n = 0;
   for (const ObjInst &in : r.inst) n += in.alive;

@@ -10,6 +10,7 @@
 #include "lp_format.h"
 #include "lp_mods.h"
 #include "lp_objects.h"
+#include "lp_particles.h"
 #include "lp_rng.h"
 #include "lp_values.h"
 
@@ -40,6 +41,8 @@ class Player {
   unsigned warnings() const { return scene_.warnings; }
   size_t object_count() const { return objs_.size(); }
   unsigned object_alive(size_t i) const { return objs_alive(objs_[i]); }
+  const PartRT &parts() const { return parts_; }
+  const Scene &scene() const { return scene_; }
   unsigned ignored_sets() const { return vals_.ignored(); }
   void set_cache_enabled(bool on) { cache_on_ = on; }
 
@@ -75,6 +78,7 @@ class Player {
   std::vector<std::vector<uint16_t>> lmods_;  // per layer: its non-glow modifiers
   std::vector<ModRT> mrt_;
   std::vector<ObjRT> objs_;
+  PartRT parts_;
   std::vector<char> lobj_;  // per layer: it holds objects or lines (dynamic)
   std::vector<uint64_t> rowA_, rowS_, rowT_;  // one row of a layer: alpha, colour sums, sway scratch
   bool mods_ready_ = false, has_dyn_ = false;

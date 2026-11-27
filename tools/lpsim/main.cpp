@@ -18,8 +18,49 @@ static bool host_inflate(const uint8_t *src, size_t n, uint8_t *dst, size_t dst_
 static void usage(FILE *f) {
   fprintf(f,
           "Usage: lpsim scene.lps [--seed N] [--set k=v ...] [--set-at MS:k=v ...] [--ms T]\n"
-          "             [--every MS] [--out DIR] [--trace] [--no-cache]\n"
+          "             [--every MS] [--step MS] [--out DIR] [--trace] [--pstats] [--no-cache]\n"
           "       lpsim --rng SEED INDEX PURPOSE N\n");
+}
+
+// Particle diagnostics, one JSON line per output step: per source alive / lying counts, counters, the spawn
+// column histogram, per-plane spawn counts, flying particles [x, y, plane] and lying ones
+// [cell x, cell y, plane, state (1 lying, 2 melting), landing seq] in canvas cells.
+static void print_pstats(uint32_t t, const lp::Player &p) {
+  const lp::PartRT &rt = p.parts();
+  printf("{\"pt\":%u,\"objs\":[", t);
+  for (size_t i = 0; i < p.object_count(); i++) printf(i ? ",%u" : "%u", p.object_alive(i));
+  printf("],\"p\":[");
+  for (size_t i = 0; i < rt.src.size(); i++) {
+    const lp::SrcRT &r = rt.src[i];
+    printf("%s{\"alive\":%u,\"lying\":%u,\"spawned\":%u,\"landed\":%u,\"died\":%u,\"relaunched\":%u,\"peak\":%u,\"hx\":[",
+           i ? "," : "", lp::parts_alive(r), lp::parts_lying(rt, i), r.spawned, r.landed, r.died, r.relaunched, r.peak);
+    for (size_t k = 0; k < r.hist.size(); k++) printf(k ? ",%u" : "%u", r.hist[k]);
+    printf("],\"ps\":[");
+    for (size_t k = 0; k < r.pspawn.size(); k++) printf(k ? ",%u" : "%u", r.pspawn[k]);
+    printf("],\"fl\":[");
+    bool first = true;
+    for (const lp::Part &q : r.p) {
+      if (!q.alive) continue;
+      printf("%s[%d,%d,%u]", first ? "" : ",", q.x, q.y, q.plane);
+      first = false;
+    }
+    printf("],\"ly\":[");
+    first = true;
+    for (const lp::SurfRT &sf : rt.surf)
+      for (const lp::Lying &l : sf.pool) {
+        if (l.state == lp::LY_FREE || l.src != i) continue;
+        printf("%s[%d,%d,%u,%u,%u]", first ? "" : ",", l.x, l.y, l.plane, l.state, l.seq);
+        first = false;
+      }
+    printf("]}");
+  }
+  printf("],\"sp\":[");
+  for (size_t i = 0; i < rt.surf.size(); i++) {
+    unsigned n = 0;
+    for (const lp::Lying &l : rt.surf[i].pool) n += l.state != lp::LY_FREE;
+    printf("%s[%u,%u]", i ? "," : "", rt.surf[i].peak, n);
+  }
+  printf("]}\n");
 }
 
 struct SetAt { uint32_t t; std::string k, v; bool applied; };
@@ -31,8 +72,8 @@ int main(int argc, char **argv) {
     return 0;
   }
   const char *path = nullptr, *outdir = nullptr;
-  bool have_seed = false, trace = false, cache = true;
-  uint32_t seed = 0, total = 0, every = 40;
+  bool have_seed = false, trace = false, cache = true, pstats = false;
+  uint32_t seed = 0, total = 0, every = 40, step = 0;
   std::vector<std::pair<std::string, std::string>> sets;
   std::vector<SetAt> sets_at;
   for (int i = 1; i < argc; i++) {
@@ -47,6 +88,8 @@ int main(int argc, char **argv) {
     else if (a == "--every") every = std::max(1ul, strtoul(need(), 0, 0));
     else if (a == "--out") outdir = need();
     else if (a == "--trace") trace = true;
+    else if (a == "--pstats") pstats = true;
+    else if (a == "--step") step = std::max(1ul, strtoul(need(), 0, 0));
     else if (a == "--no-cache") cache = false;
     else if (a == "--set" || a == "--set-at") {
       std::string kv = need();
@@ -65,7 +108,8 @@ int main(int argc, char **argv) {
     else { fprintf(stderr, "lpsim: unknown argument '%s'\n", argv[i]); usage(stderr); return 2; }
   }
   if (!path) { usage(stderr); return 2; }
-  if (!outdir) trace = true;
+  if (!outdir && !pstats) trace = true;
+  if (!step) step = every;
 
   FILE *f = fopen(path, "rb");
   if (!f) { fprintf(stderr, "lpsim: cannot open %s\n", path); return 2; }
@@ -108,7 +152,8 @@ int main(int argc, char **argv) {
       for (uint16_t v : fr.px) fputc(std::min(255, (v + 128) >> 8), o);
       fclose(o);
     }
-    p.step(every);
+    if (pstats) print_pstats(t, p);
+    for (uint32_t d = 0; d < every; d += step) p.step(std::min(step, every - d));
   }
   return 0;
 }

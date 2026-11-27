@@ -38,8 +38,10 @@ raw_size over 1 MiB, corrupt zlib body.
 | 5 | `FX` | tints, scene brightness |
 | 6 | `MODS` | pixel modifiers |
 | 7 | `OBJS` | sprites, groups, objects, lines |
+| 8 | `PART` | surfaces, particle sources |
+| 9 | `SCEN` | scene parameters (warmup) |
 
-`scene.py` writes the non-empty ones in the order VALS, COND, LAYR, MAPS, FX, MODS, OBJS (each needs the earlier
+`scene.py` writes the non-empty ones in the order VALS, COND, LAYR, MAPS, FX, MODS, OBJS, PART, SCEN (each needs the earlier
 ones: a reader may rely on this order).
 
 ## Values and conditions
@@ -259,13 +261,81 @@ max_alive=1)`; `scene.line(a, b, rgba, layer)` (a, b: an object, `(object, dx, d
 Player API: `warnings()`, `object_count()`, `object_alive(i)` (lpsim trace: `"warnings"`, `"objs"` = live
 instances per object).
 
+### PART: surfaces and particle sources
+
+Section tag 8, after OBJS (a source may attach to an object). Record kinds (unknown kinds are skipped and counted
+in `warnings()`): 1 surface, 2 source; indices = order among records of a kind. A source's random stream is
+`stream(seed, source index, 0x50415254)`: every spawn (plane, position, colour, velocity, life, wobble phase), landing
+time and relaunch draw comes from it. One mechanism serves snow, rain, petals, leaves, sparks, bubbles and smoke.
+
+- **surface (1)**: `u16 max_lying (1..255), bitset over the canvas` (row-major, LSB first, `(w+2m)*(h+2m)` bits).
+  `scene.surface(mask, max_lying)`: `mask` = a list of cells, a `Rect`, a `Mask` or `Opaque(layer, state=0,
+  min_alpha=128)` (the cells where that layer state's alpha is at least min_alpha); visible coordinates, margin
+  reachable, an empty mask is a ValueError. A surface holds at most `max_lying` lying particles, all its planes
+  and sources together; its pool has 8 more slots for the ones melting.
+- **source (2)**: `u8 area (0 canvas, 1 rect, 2 attach), u8 blend (0 normal, 1 light), u8 motion (0 smooth, 1 snap),
+  u8 melt (0 one-by-one, 1 each), u8 max_alive (1..64), u8 follow (object, attach only), u16 cond, i32 dx, i32 dy,
+  u16 rx, ry, rw, rh (rect, canvas cells), u16 melt_ms, u8 relaunch value (0xFF none), i32 relaunch threshold,
+  u8 ncolours (1..8), ncolours x rgba, params rate, velocity, drift, wobble, life, lie_ms, u8 nplanes (1..8),
+  nplanes x (u8 layer, u16 share, u8 surface (0xFF none), i32 size, i32 speed, i32 bright)` (multipliers q8).
+  `scene.particles(colours, planes, rate, velocity=20, drift=0, wobble=0, life=0, area='canvas', attach=None,
+  lie_ms=Range(5000, 10000), melt='one-by-one', melt_ms=600, max_alive=32, relaunch=None, blend='normal',
+  motion='smooth', when=None)`, `Plane(layer, share=1, size=1, speed=1, bright=1, surface=None)`.
+
+**Particles.** `rate` particles per second (a number or `ByValue`: the weather sets the density; an accumulator
+turns it into whole spawns, so the count is exact, not random). `velocity` px/s along y, positive = down (a `Range`
+is drawn per particle; a negative one spawns on the bottom row: bubbles, smoke); `drift` px/s along x, read
+every step (`ByValue('wind', ...)` moves particles already in flight); `wobble` amplitude px of a sideways sway
+(each particle its own phase, period 1.5 .. 2.5 s); `life` ms (`Range` drawn per particle; 0 = until it lands or
+leaves the canvas; with a limited life the particle fades out over its last quarter). Planes: each spawn picks a
+plane by `share` (relative); the particle is drawn on the plane's **layer** (after the layer's own mix and objects, scaled
+by the layer fade), its square is `size` px on a side (1 = a single bilinear dot), its velocity and drift are
+multiplied by `speed`, its alpha by `bright` (at most opaque). Closer planes: larger, faster. Colour: each particle
+picks one of `colours` at spawn. Drawing: `smooth` gives every pixel its covered share of the square (bilinear for
+size 1), `snap` rounds to cells. Pixel weights go through the same blend as objects (`light` adds).
+**Area:** default the whole canvas width including the margin, on the top row (the bottom row for a negative
+velocity); `area=Rect(...)` (visible coordinates) a rectangle; `attach=(obj, dx, dy)`: the position of a live,
+visible instance of the object plus the offset (mirrored like an attached object: `parent width - dx - 1`), one
+instance chosen at random per spawn; with no live instance there are no spawns, and particles already flying
+**finish their life** (they do not vanish with the parent). A particle that is more than 16 cells outside the canvas is
+dropped. `max_alive` bounds the flying particles of a source (a full pool drops the spawn, no burst after).
+`when` stops spawning while false.
+
+**Surfaces.** A particle of a plane with a surface, while it moves down (`vy > 0`), lands on the **first free
+mask cell it reaches** (the path of a step is walked cell by cell, so a fast particle cannot skip the mask; a cell that
+already holds a lying particle is passed over, so a column fills from the first mask row down). It lies in that cell,
+drawn on the plane's layer, for `lie_ms` (`Range`, drawn per particle). Then it melts (alpha falls to 0 over `melt_ms`):
+`melt='one-by-one'`: the oldest expired particle of the source starts only when none of its own is melting (a source
+melts at most one particle per `melt_ms`: keep arrivals slower, or raise `max_lying`); `melt='each'`: each melts when
+its own time is up. When more than `max_lying` lie, the **oldest** (by landing order, a wrap-safe signed
+difference of a 32-bit counter that starts near the wrap) starts to melt at once. A plane without a surface: its
+particles leave the canvas.
+
+**Relaunch.** `relaunch=(value, threshold)`: while the value (a scene value, numeric, q8) is above the
+threshold every lying particle of the source takes off again with a chance of `(value - threshold) / 4` per second
+(per step: `excess * dt * 64 / 1000` in 1/65536), none at or below it; it flies on with a fresh velocity from the source and
+the drift of the moment, and cannot land again for 500 ms. No free flying slot: it stays. Task 7 lets the name also
+be a scene variable (the lookup is the same).
+
+**Warmup.** `scene.warmup(ms)` (0 .. 600000, longer is clamped): SCEN record kind 1, `u32 warmup_ms`. On the first
+step or render after load (and after `reseed`, once the values set at start are in) the core steps the whole
+scene `ms` ms in 40 ms steps (modifiers, objects, particles, fades), so lying particles are in place on the
+first frame; `time_ms()` still starts at 0. The wake-up costs `ms / 40` steps once.
+
+**Pools and counters.** Flying: `max_alive` per source; lying: `max_lying + 8` per surface; nothing is allocated
+after load. Particles keep only relative ms counters (age bounded by life, timers counting down), no absolute clock,
+so a scene that runs for days does not drift; the landing counter is compared by a signed difference. Player API:
+`parts()` (lpsim `--pstats`: per source `alive`, `lying`, `spawned`, `landed`, `died`, `relaunched`, `peak`, spawn column
+histogram `hx`, per-plane spawns `ps`, flying `fl` and lying `ly` particles; `--step MS` sets the simulation step
+apart from the output interval `--every`).
+
 ## Composition
 
 8.8 fixed point per channel (255 -> 65280); alpha-over: `out = (s*a + d*(255-a) + 127) / 255`.
 A layer is the weighted mix of its states (premultiplied, `out = d*(1 - sum w*a) + sum w*a*s`), times
 the layer fade. With full weight this is exactly the alpha-over above. Layers and tints are processed in
 z order (at equal z a tint goes before the layers, then layer index; a glow goes right after its layer).
-**Static-run cache**: layers with modifiers or objects and glows are dynamic and drawn every frame; the items between
+**Static-run cache**: layers with modifiers, objects or particle planes, and glows are dynamic and drawn every frame; the items between
 them (layers without modifiers, tints) form runs. A run is folded once into a per-pixel map
 `out = below * K + B` (K = remaining transparency q16, B = the run composed over black; with nothing below,
 B is exactly the sequential alpha-over) and recomposed only when a value changed or a fade is under

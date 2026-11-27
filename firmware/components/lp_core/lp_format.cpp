@@ -380,6 +380,103 @@ bool parse_objs(const uint8_t *p, size_t n, Scene &s, std::string &err) {
   return true;
 }
 
+bool parse_psrc(const uint8_t *q, size_t len, Scene &s, std::string &err) {
+  const char *tooshort = "PART source too short";
+  if (len < 32) return fail(err, tooshort);
+  PSrc o;
+  o.area = q[0];
+  o.blend = q[1];
+  o.motion = q[2];
+  o.melt = q[3];
+  o.max_alive = q[4];
+  o.follow = q[5];
+  o.cond = (uint16_t) rd16(q + 6);
+  o.dx = (int32_t) rd32(q + 8);
+  o.dy = (int32_t) rd32(q + 12);
+  o.rx = (uint16_t) rd16(q + 16);
+  o.ry = (uint16_t) rd16(q + 18);
+  o.rw = (uint16_t) rd16(q + 20);
+  o.rh = (uint16_t) rd16(q + 22);
+  o.melt_ms = (uint16_t) rd16(q + 24);
+  o.relaunch_vi = q[26];
+  o.relaunch_thr = (int32_t) rd32(q + 27);
+  o.ncol = q[31];
+  if (o.ncol < 1 || o.ncol > MAX_PART_COLOURS) return fail(err, "PART source: 1..8 colours");
+  size_t i = 32;
+  if (i + 4u * o.ncol > len) return fail(err, tooshort);
+  memcpy(o.col, q + i, 4u * o.ncol);
+  i += 4u * o.ncol;
+  size_t used = 0;
+  for (Param *pr : {&o.rate, &o.velocity, &o.drift, &o.wobble, &o.life, &o.lie_ms}) {
+    if (i >= len) return fail(err, tooshort);
+    if (!parse_param(q + i, len - i, used, *pr, err)) return false;
+    i += used;
+  }
+  if (i >= len) return fail(err, tooshort);
+  size_t np = q[i++];
+  if (np < 1 || np > (size_t) MAX_PLANES) return fail(err, "PART source: 1..8 planes");
+  if (i + 16 * np != len) return fail(err, "PART source size mismatch");
+  for (size_t k = 0; k < np; k++, i += 16) {
+    Plane pl;
+    pl.layer = q[i];
+    pl.share = (uint16_t) rd16(q + i + 1);
+    pl.surface = q[i + 3];
+    pl.size = (int32_t) rd32(q + i + 4);
+    pl.speed = (int32_t) rd32(q + i + 8);
+    pl.bright = (int32_t) rd32(q + i + 12);
+    if (!pl.share) return fail(err, "PART plane: share 0");
+    if (pl.size < 0 || pl.speed < 0 || pl.bright < 0) return fail(err, "PART plane: negative multiplier");
+    o.share_total += pl.share;
+    o.planes.push_back(pl);
+  }
+  s.psrcs.push_back(std::move(o));
+  return true;
+}
+
+bool parse_part(const uint8_t *p, size_t n, Scene &s, std::string &err) {
+  size_t i = 0;
+  const size_t bytes = ((size_t) s.cw() * s.ch() + 7) / 8;
+  while (i + 3 <= n) {
+    uint8_t kind = p[i];
+    size_t len = rd16(p + i + 1);
+    i += 3;
+    if (i + len > n) return fail(err, "PART record overruns section");
+    if (kind == 1) {  // surface: u16 max_lying, bitset over the canvas
+      if (len != 2 + bytes) return fail(err, "PART surface size does not match canvas");
+      Surface sf;
+      sf.max_lying = (uint16_t) rd16(p + i);
+      if (sf.max_lying < 1 || sf.max_lying > MAX_LYING) return fail(err, "PART surface: max_lying 1..255");
+      sf.bits.assign(p + i + 2, p + i + 2 + bytes);
+      if (s.surfs.size() >= 255) return fail(err, "more than 255 surfaces");
+      s.surfs.push_back(std::move(sf));
+    } else if (kind == 2) {
+      if (!parse_psrc(p + i, len, s, err)) return false;
+    } else {
+      s.warnings++;
+    }
+    i += len;
+  }
+  return true;
+}
+
+bool parse_scen(const uint8_t *p, size_t n, Scene &s, std::string &err) {
+  size_t i = 0;
+  while (i + 3 <= n) {
+    uint8_t kind = p[i];
+    size_t len = rd16(p + i + 1);
+    i += 3;
+    if (i + len > n) return fail(err, "SCEN record overruns section");
+    if (kind == 1) {  // warmup_ms
+      if (len != 4) return fail(err, "SCEN warmup size mismatch");
+      s.warmup_ms = std::min<uint32_t>(rd32(p + i), MAX_WARMUP_MS);
+    } else {
+      s.warnings++;
+    }
+    i += len;
+  }
+  return true;
+}
+
 bool check_refs(const Scene &s, std::string &err) {
   auto bad = [&](uint16_t c) { return c != NO_COND && c >= s.conds.size(); };
   auto badp = [&](const Param &p) { return p.kind == 1 && p.vi >= s.vals.size(); };
@@ -419,6 +516,22 @@ bool check_refs(const Scene &s, std::string &err) {
     if (l.layer >= s.layers.size()) return fail(err, "line names an unknown layer");
     for (const Anchor *a : {&l.a, &l.b})
       if (a->kind == 1 && a->obj >= s.objs.size()) return fail(err, "line names an unknown object");
+  }
+  for (const PSrc &o : s.psrcs) {
+    if (o.area > AREA_ATTACH || o.blend > BLEND_LIGHT || o.motion > MOTION_SNAP || o.melt > 1)
+      return fail(err, "particle source: unknown area, blend, motion or melt");
+    if (o.max_alive < 1 || o.max_alive > MAX_PART_ALIVE) return fail(err, "particle source: max_alive 1..64");
+    if (bad(o.cond)) return fail(err, "particle source names an unknown condition");
+    if (o.area == AREA_ATTACH && o.follow >= s.objs.size()) return fail(err, "particle source attaches to an unknown object");
+    if (o.area == AREA_RECT && (!o.rw || !o.rh || o.rx + o.rw > s.cw() || o.ry + o.rh > s.ch()))
+      return fail(err, "particle source: rect outside the canvas");
+    if (o.relaunch_vi != NO_IDX && o.relaunch_vi >= s.vals.size()) return fail(err, "particle source relaunch names an unknown value");
+    for (const Param *p : {&o.rate, &o.velocity, &o.drift, &o.wobble, &o.life, &o.lie_ms})
+      if (badp(*p)) return fail(err, "particle source param names an unknown value");
+    for (const Plane &pl : o.planes) {
+      if (pl.layer >= s.layers.size()) return fail(err, "particle plane names an unknown layer");
+      if (pl.surface != NO_IDX && pl.surface >= s.surfs.size()) return fail(err, "particle plane names an unknown surface");
+    }
   }
   return true;
 }
@@ -473,6 +586,10 @@ bool parse_scene(const uint8_t *data, size_t len, Scene &out, std::string &err) 
       if (!parse_mods(&body[i], n, s, err)) return false;
     } else if (tag == TAG_OBJS) {
       if (!parse_objs(&body[i], n, s, err)) return false;
+    } else if (tag == TAG_PART) {
+      if (!parse_part(&body[i], n, s, err)) return false;
+    } else if (tag == TAG_SCEN) {
+      if (!parse_scen(&body[i], n, s, err)) return false;
     } else if (tag == TAG_LAYR) {
       if (!parse_layr(&body[i], n, s, err)) return false;
     } else if (tag == TAG_MAPS) {
