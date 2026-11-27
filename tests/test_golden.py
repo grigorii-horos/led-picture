@@ -9,7 +9,12 @@ import pytest
 
 from conftest import ROOT
 
-GEN = sorted((ROOT / "generators" / "13x11").glob("*.py"))
+def _old_style(py):
+    """a generator that writes a .led (new-style ones expose `def scene():` and build an .lps: tests/core/test_scenes.py)"""
+    return "\ndef scene():" not in py.read_text()
+
+
+GEN = sorted(p for p in (ROOT / "generators" / "13x11").glob("*.py") if _old_style(p))
 ANIM = ROOT / "animations" / "13x11"
 GOLD = ROOT / "tests" / "golden" / "13x11"
 

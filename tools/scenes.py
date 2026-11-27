@@ -247,7 +247,8 @@ def lpsim_exe():
 
 def _frame(exe, path, sets, ms, seed):
     with tempfile.TemporaryDirectory() as d:
-        args = [str(exe), str(path), "--ms", str(ms), "--every", str(max(ms, 1)), "--out", d, "--seed", str(seed)]
+        args = [str(exe), str(path), "--ms", str(ms), "--every", str(max(ms, 1)), "--step", "40", "--out", d,
+                "--seed", str(seed)]   # 40 ms steps as on the board (the step defaults to --every)
         for k, v in sets:
             args += ["--set", f"{k}={v}"]
         r = subprocess.run(args, capture_output=True, text=True)

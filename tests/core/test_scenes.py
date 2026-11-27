@@ -1,0 +1,62 @@
+"""Every new-style generator (generators/<WxH>/<name>.py with scene()) builds, runs 60 s in lpsim at every combination of
+its string values (and at every threshold of its numeric ones) without warnings, and its cost estimate is under 10 ms."""
+import itertools
+import json
+
+import pytest
+
+from .lpshelper import ROOT
+from .test_tooling import load_tool
+
+scenes = load_tool("scenes")
+NEW = [py for py in scenes.generators(scenes.DEFAULT_GEN) if scenes.is_new_style(py)]
+COST_LIMIT_US = 10000
+
+
+@pytest.fixture(scope="module")
+def built(tmp_path_factory):
+    out = tmp_path_factory.mktemp("scenes")
+    return {py.stem: scenes.build_one(py, out) for py in NEW}
+
+
+def combos(path):
+    """[(k, v) ...] runs: every combination of the string values (each also unset), then each numeric threshold n and
+    the value just below it, with the strings unset"""
+    axes = scenes.sheet_axes(path)["strings"]
+    pools = [[None] + vals for vals in axes.values()]
+    out = [[(k, v) for k, v in zip(axes, c) if v is not None] for c in itertools.product(*pools)]
+    nums = {}
+    for key, op, rhs in scenes.scene_literals(path):
+        if op in ("<", ">", "<=", ">="):
+            n = float(rhs)
+            nums.setdefault(key, set()).update({n - 1, n, n + 1})
+    for key, vals in nums.items():
+        out += [[(key, f"{v:g}")] for v in sorted(vals)]
+    return out
+
+
+def test_new_style_generators_exist():
+    assert {"sakura", "campfire"} <= {py.stem for py in NEW}
+
+
+@pytest.mark.parametrize("py", NEW, ids=lambda p: f"{p.parent.name}/{p.stem}")
+def test_builds_clean_and_cheap(py, built):
+    r = built[py.stem]
+    assert not r.error, r.error
+    assert r.path and r.path.stat().st_size > 20
+    assert r.cost < COST_LIMIT_US, f"{r.name}: ~{r.cost:.0f} us/frame"
+
+
+@pytest.mark.parametrize("py", NEW, ids=lambda p: f"{p.parent.name}/{p.stem}")
+def test_runs_60s_at_every_value_combination(py, built, lpsim):
+    r = built[py.stem]
+    runs = combos(r.path)
+    assert runs
+    for sets in runs:
+        args = ["--ms", 60000, "--every", 20000, "--step", 40, "--trace"]
+        for k, v in sets:
+            args += ["--set", f"{k}={v}"]
+        res = lpsim(r.path, *args)
+        last = json.loads(res.stdout.splitlines()[-1])
+        assert last["t"] == 60000
+        assert last["warnings"] == 0 and last["ignored"] == 0, (sets, last["warnings"], last["ignored"])
