@@ -1,22 +1,29 @@
 #!/usr/bin/env python3
-"""Forest (remake of the static 'forest' from the first slideshow): blue sky with a sun,
-two fir trees drawn on the pixel grid (rows 1-1-3-3-5-5 wide), a big near fir on the
-right cut by the screen edge (objects may be cut by the edges, owner), grass below.
-Animated (owner picked all six): clouds drift (over the sun too), wind light runs over the
-crowns, the sun's glow breathes, pairs of birds fly by, a squirrel runs across the grass,
-a butterfly flutters in the gap between the left trunks.
-Layers (2026-11-17): the base is two 60 s segments, "calm" (usually) and "windy"
-(stronger wind light, eases in and out); two cloud layers (only over open sky), two bird
-layers in front of the trees (pairs, a wedge, a big bird, singles, a swallow; own wing
-rhythm and shade per bird), a squirrel layer (left / right / stops in the middle) and a
-butterfly layer (two places) - all random and independent. 100 ms frames."""
+"""Forest (scene v2; remake of the static 'forest' from the first slideshow): blue sky with a sun, two fir trees
+drawn on the pixel grid (rows 1-1-3-3-5-5 wide), a big near fir on the right cut by the screen edge (objects may be
+cut by the edges, owner), grass below. The old drawing is kept pixel for pixel (the sky and the front as two map
+layers, the clouds pass between them); the motion is redone with the scene model:
+
+- wind light runs over the crowns: calm usually, now and then a windy minute (an event; always windy at weather
+  >= 4) with stronger, faster light, eased in and out over 4 s;
+- the sun's glow breathes (a sprite on the sky, 10 s), the clouds drift over it;
+- pairs and flocks of birds fly in front of the trees (two sets, one bird at a time), a squirrel runs across the
+  grass either way or stops in the middle flicking its tail, a butterfly flutters between the left trunks or by
+  the middle trunk (events) - only while it is light and dry;
+- the shared outdoor pieces (outdoors.py): clouds, rain clouds, rain / snow at three depths over the whole width
+  (snow lies on the fir tops and the grass), lightning by events, the time-of-day tints and brightness by time and
+  weather;
+- warmup: the scene starts lived-in (a cloud on its way, snow lying).
+Inventory and the check against the old scene: forest.inventory.md."""
+import math
 import sys
 from pathlib import Path as _P
 sys.path.insert(0, str(_P(__file__).resolve().parents[2] / "tools" / "lib"))
-import math
-from ledlib import W, H, mix, smooth, render, render_overlay, write, Anim, EMPTY, sprite, dot, birds as flock, cloud_cross, random_crossings, ClipSpec, led_hex, butterfly as butterfly_clip
-import scenery as sc  # noqa: E402  (2026-11-18: values - time of day, weather)
+from ledlib import mix, smooth, render                                   # noqa: E402
+from scene import Scene, Range, Mask, Pass, Hover, Still                 # noqa: E402
+import outdoors as od                                                    # noqa: E402
 
+W, H = 13, 11
 GROUND = 9                                  # grass from this row
 # fir trees: (centre x, top y, colour top, colour bottom); half-width = rows below top // 2
 # each tree its own green so they don't merge: far left lighter, middle deeper
@@ -29,15 +36,10 @@ BIG = (13, 0, (15, 95, 35), (5, 65, 25))
 # row 5 between the two left trees read as one flat run of 3 leaf pixels: its middle one
 # a bit bluer separates the trees (owner)
 GAP = {(4, 5)}
-# the left tree's outer column had a single leaf pixel; one green-blue pixel above it (owner)
 SUN = (3, 1)                                # left, clear of the big tree (owner)
-F = 600
-T = F / 10
-# small and high: big ones washed out the tree tops (owner); x0, y, w, h, speed
-CLOUDS = [(0, 0.3, 1.8, .7, 1), (10, 1.6, 1.3, .5, 2), (18, 0.5, 2.0, .7, 1)]
-BIRDS = [(8, 2, 1), (38, 1, -1)]            # pairs: (start s, row, direction), in front of the trees
-SQUIRREL_T0 = 24.0                          # runs left -> right along the grass, 1 px / 0.25 s
-SQUIRREL_C = (230, 110, 25)
+SQUIRREL_C, TAIL_C = (230, 110, 25), (180, 80, 20)
+BFLY = ((255, 245, 150), (255, 255, 230))   # the butterfly's two colours, 200 ms each
+GLOW_PHASES = 40                            # the sun's breath: 40 steps of 250 ms = the old 10 s
 
 
 def fir(px, py, cx, top, extra=0):
@@ -46,55 +48,23 @@ def fir(px, py, cx, top, extra=0):
     return d >= 0 and py < GROUND - 1 and abs(px - cx) <= d // 2 + extra
 
 
-def birds(t):
-    out = set()
-    for t0, row, dr in BIRDS:
-        tt = t - t0
-        if not 0 <= tt < 10:
-            continue
-        step = int(tt / 0.3)
-        for off, dy in ((0, 0), (-3, 1)):
-            x = -2 + step // 2 + off
-            if dr < 0:
-                x = W - 1 - x
-            y = row + dy
-            wy = y - 1 if step % 2 == 0 else y
-            out |= {(x, y), (x - 1, wy), (x + 1, wy)}
-    return out
+def crown_px(px, py):
+    """the crowns the wind light runs over (the old condition)"""
+    return py < GROUND - 1 and (any(fir(px, py, fx, ft) for fx, ft, *_ in FIRS) or fir(px, py, 13, 0, 1))
 
 
-def squirrel(t):
-    """{pixel: colour}: a body pixel on the grass row and a tail pixel that bobs up."""
-    tt = t - SQUIRREL_T0
-    if not 0 <= tt < 4.5:
-        return {}
-    step = int(tt / 0.25)
-    x = -1 + step
-    tail_up = step % 2 == 0
-    out = {(x, GROUND): SQUIRREL_C}
-    tail = (x - 1, GROUND - 1) if tail_up else (x - 1, GROUND)
-    if tail not in TRUNKS:
-        out[tail] = (180, 80, 20)
-    return out
+def tree_px(px, py):
+    return (any(fir(px, py, fx, ft) for fx, ft, *_ in FIRS) or fir(px, py, 13, 0, 1)
+            or (px, py) in TRUNKS or (px, py) == (0, 6))
 
 
-def butterfly(t):
-    """Between the two left trunks (x 3..5), never over a trunk."""
-    return (4 + .9 * math.sin(2 * math.pi * t / 6) + .1 * math.sin(2 * math.pi * t / 1.2),
-            8.0 + .5 * math.sin(2 * math.pi * t / 4) + .2 * math.sin(2 * math.pi * t / 1.5))
+def sky_px(px, py):
+    return py < 6 and not tree_px(px, py)   # clouds only over open sky (over the sun too)
 
 
-def scene(k, windy=False):
-    """Base only (birds, squirrel and butterfly are overlays now)."""
-    p = k / F
-    t = p * T
-    a = 2 * math.pi * p
-    bd, sq, bx, by = set(), {}, -9, -9
-    glow = 1.8 + .35 * math.sin(a * 6)                                            # the glow breathes
-    # windy: clouds twice as fast (whole wraps, so the segment ends where calm starts),
-    # stronger and faster wind light that eases in and out over 4 s at the ends
-    gust = smooth(min(1.0, t / 4, (T - t) / 4)) if windy else 0.0
-    cspeed = 2 if windy else 1
+def base(breath):
+    """the old picture at rest (no wind light), the sun's glow at `breath` (-1..1 of its sine)"""
+    glow = 1.8 + .35 * breath
 
     def s(x, y):
         px, py = round(x), round(y)
@@ -103,12 +73,8 @@ def scene(k, windy=False):
         # under the crowns does not read as open sky (owner)
         c = mix(c, (40, 150, 120), smooth(min(1.0, max(0.0, (y - 5.5) / 3))))
         r2 = (px - SUN[0]) ** 2 + (py - SUN[1]) ** 2
-        c = mix(c, (255, 225, 130), (.4 + .08 * math.sin(a * 6)) * math.exp(-r2 / (2 * glow ** 2)))
+        c = mix(c, (255, 225, 130), (.4 + .08 * breath) * math.exp(-r2 / (2 * glow ** 2)))
         c = mix(c, (255, 240, 160), math.exp(-r2 / (2 * .8 ** 2)))                # bright core
-        for cx0, cy, w, h, sp in ():                                              # clouds are layers now
-            cx = (cx0 + p * 25 * sp * cspeed) % 25 - 6
-            kk = min(1.0, 1.8 * smooth(1 - math.hypot((x - cx) / w, (y - cy) / h)))
-            c = mix(c, (255, 255, 255), kk * max(0.0, 1 - (y - 4) / 2))
         if py >= GROUND:
             c = mix((25, 95, 15), (15, 75, 10), (py - GROUND) / 1.5)              # grass: dark, as in the first version (owner)
         for cx, top, c0, c1 in FIRS:
@@ -127,132 +93,111 @@ def scene(k, windy=False):
             c = mix(c0, c1, (py - top) / GROUND)
             if (py - top) % 2 == 0:
                 c = mix(c, (150, 230, 120), .15)
-        if py < GROUND - 1 and (any(fir(px, py, fx, ft) for fx, ft, *_ in FIRS) or fir(px, py, 13, 0, 1)):
-            wave = max(0.0, math.sin(px * .7 - a * (5 + 7 * gust) + py * .3)) ** 4  # wind light on the crowns
-            c = mix(c, (190, 255, 150), wave * (.22 + .25 * gust))
-        if (px, py) in bd:
-            c = (40, 30, 60)                                                       # birds in front of the trees (owner)
-        if (px, py) in sq:
-            c = sq[(px, py)]
-        wgt = max(0.0, 1 - abs(px - bx)) * max(0.0, 1 - abs(py - by))            # butterfly, bilinear
-        if wgt > 0:
-            c = mix(c, (255, 245, 150) if (k // 2) % 2 else (255, 255, 230), wgt)
         return c
-    return s
+    return od.frame_px(render(s, screen=True, ss=1))
 
 
-def ov_birds(direction):
-    """Pair of birds across the sky, 10 s: crisp flapping "v" on whole pixels."""
+def only(px, keep):
+    return [p if keep(i % W, i // W) else (0, 0, 0, 0) for i, p in enumerate(px)]
+
+
+def glow_sprite(sc):
+    """the sun's breathing glow: the sky pixels that change with it, a phase per 250 ms (10 s round)"""
+    frames = [base(math.sin(2 * math.pi * k / GLOW_PHASES)) for k in range(GLOW_PHASES)]
+    cells = {(x, y) for y in range(H) for x in range(W) if sky_px(x, y) and len({f[y * W + x] for f in frames}) > 1}
+    x0, y0 = min(x for x, _ in cells), min(y for _, y in cells)
+    x1, y1 = max(x for x, _ in cells), max(y for _, y in cells)
+    rows = [[[f[y * W + x] if (x, y) in cells else (0, 0, 0, 0) for x in range(x0, x1 + 1)] for y in range(y0, y1 + 1)]
+            for f in frames]
+    return sc.sprite(rows, phase_ms=10000 // GLOW_PHASES), (x0, y0)
+
+
+def squirrel_sprite(sc, plan):
+    """the squirrel (2 x 2, facing right: body bottom right, the tail behind it bobbing up / down a phase each, 250 ms
+    = a pixel's step) by a plan of phases: 'r' running, 's' sitting (the tail flicking), '.' not shown"""
+    body, tail = od.lc(SQUIRREL_C), od.lc(TAIL_C)
     out = []
-    for k in range(100):
-        tt = k / 10
-        step = int(tt / 0.3)
-        px_ = set()
-        for off, dy in ((0, 0), (-3, 1)):
-            x = -2 + step // 2 + off
-            if direction < 0:
-                x = W - 1 - x
-            y = (2 if direction > 0 else 1) + dy
-            wy = y - 1 if step % 2 == 0 else y
-            px_ |= {(x, y), (x - 1, wy), (x + 1, wy)}
-        out.append(render_overlay(lambda x, y, s_=px_: ((40, 30, 60), 1.0) if (round(x), round(y)) in s_ else None))
-    return out
+    for k, ch in enumerate(plan):
+        f = [[(0, 0, 0, 0)] * 2 for _ in range(2)]
+        if ch != ".":
+            f[1][1] = body
+            f[0 if k % 2 == 0 else 1][0] = tail
+        out.append(f)
+    return sc.sprite(out, phase_ms=250)
 
 
-def ov_squirrel():
-    out = []
-    for k in range(45):
-        global SQUIRREL_T0
-        sq = squirrel(SQUIRREL_T0 + k / 10)
-        out.append(render_overlay(lambda x, y, s_=sq: (s_[(round(x), round(y))], 1.0)
-                                  if (round(x), round(y)) in s_ else None))
-    return out
+def scene():
+    sc = Scene(W, H, seed=17)
+    rest = base(0)
+    # --- the sky with the breathing sun, the clouds and the rain clouds over it (only over open sky)
+    sky = sc.layer("sky", z=0)
+    sky.state(only(rest, sky_px))
+    spr, at = glow_sprite(sc)
+    sc.obj(spr, sky, Still(at), motion="snap")
+    od.clouds(sc, sc.layer("clouds", z=1), pause=(8000, 40000),
+              specs=[(0.3, 2.4, .8, 40), (1.6, 1.8, .6, 30), (0.0, 2.0, .7, 45), (1.0, 1.3, .5, 22)])
+    od.overcast(sc, layer_z=2)
+    bolts = sc.layer("bolts", z=4)
+    rain_far = sc.layer("rain-far", z=5)
+
+    # --- the firs, the trunks, the haze between them and the grass: in front of the clouds
+    front = sc.layer("front", z=6)
+    front.state(only(rest, lambda x, y: not sky_px(x, y)))
+
+    # --- wind light over the crowns: calm, or a windy minute now and then (always windy at weather >= 4)
+    sc.var("windy", 0)
+    sc.event(60000, "windy", 1, rise_ms=0, hold=56000, fall_ms=0, chance=.25)
+    crowns = Mask([crown_px(x, y) for y in range(H) for x in range(W)])
+    for name, cond, amp, speed in (("calm", "!windy+!weather>=4", .22, .75), ("windy", "windy,weather>=4", .47, 1.75)):
+        L = sc.layer(f"wind-{name}", z=7, when=cond, fade_ms=4000)
+        L.state([(0, 0, 0, 0)] * (W * H))
+        L.wave(crowns, "right", speed=speed, width=4, colour=od.lc((190, 255, 150), amp, floor=0))
+
+    # --- the squirrel on the grass: runs across either way, or (left to right) stops in the middle 2 s flicking its
+    # tail; the stop run is three pieces on one 4 px/s clock (sprite phases of 250 ms = a pixel's step): the parent
+    # starts 8 px further left and shows only for the last leg (from 4 s), its attached child 8 px ahead for the first
+    # leg (0-2 s), a linked sitter at x 6 for the 2 s between
+    animals = sc.layer("animals", z=8, when=od.OUTDOORS, fade_ms=1000)
+    grp = sc.group("animals", 1)
+    sc.obj(squirrel_sprite(sc, "rr"), animals, Pass([(-2, GROUND - 1), (W, GROUND - 1)], 4, dir="any",
+                                                    pause=Range(25000, 90000), flip=True),
+           group=grp, motion="snap")
+    plan = 28
+    runner = sc.obj(squirrel_sprite(sc, "." * 16 + "r" * (plan - 16)), animals,
+                    Pass([(-10, GROUND - 1), (W + 3, GROUND - 1)], 4, dir="fwd", pause=Range(60000, 170000),
+                         flip=False), group=grp, motion="snap")
+    sc.obj(squirrel_sprite(sc, "r" * 8 + "." * (plan - 8)), animals, attach=(runner, 8, 0), motion="snap")
+    sc.obj(squirrel_sprite(sc, "." * 8 + "s" * 8 + "." * (plan - 16)), animals, Still((6, GROUND - 1)),
+           link=runner, motion="snap")
+
+    # --- the butterfly: between the left trunks (8 s) or by the middle trunk (6 s), now and then, one at a time
+    sc.var("bfly_a", 0)
+    sc.var("bfly_b", 0)
+    sc.event(Range(14000, 42000), "bfly_a", 1, rise_ms=0, hold=8000, fall_ms=0, when="!bfly_b")
+    sc.event(Range(40000, 90000), "bfly_b", 1, rise_ms=0, hold=6000, fall_ms=0, when="!bfly_a")
+    bfly = sc.sprite([[[od.lc(c)]] for c in BFLY], phase_ms=200)
+    for var, spots in (("bfly_a", [(4, 8), (3, 8), (5, 8), (4, 7), (3, 9), (4, 9), (5, 9)]),
+                       ("bfly_b", [(8, 8), (9, 8), (8, 9), (9, 7), (9, 9), (8, 7)])):
+        sc.obj(bfly, animals, Hover(spots, speed=1.5, dwell=Range(200, 700)), when=var, fade_ms=800, motion="snap")
+
+    # --- birds in front of the trees (two sets, one bird at a time), rain / snow in front (snow lies on the fir tops
+    # and the grass), the time of day, lightning, brightness
+    birds = sc.layer("birds", z=9)
+    flock = sc.group("birds", 1)
+    od.birds(sc, birds, rows=(1, 2), seed=6, pause=(8000, 25000), group=flock)
+    od.birds(sc, birds, rows=(0, 3, 4), seed=7, pause=(12000, 35000), group=flock)
+    tops = [(x, min(y for y in range(H) if (tree_px(x, y) and (x, y) not in TRUNKS) or y >= GROUND))
+            for x in range(W)]
+    od.precip(sc, rain_far, sc.layer("rain", z=11), snow_on=tops, max_lying=10)
+    od.tints(sc, z=20)
+    od.levels(sc)
+    od.lightning(sc, bolts, sc.layer("light", z=22))
+    sc.warmup(40000)
+    return sc
 
 
-def ov_butterfly():
-    out = []
-    for k in range(80):
-        bx, by = butterfly(k / 10)
-        col = (255, 245, 150) if (k // 2) % 2 else (255, 255, 230)
-
-        def smp(x, y, bx=bx, by=by, col=col):
-            px, py = round(x), round(y)
-            w_ = max(0.0, 1 - abs(px - bx)) * max(0.0, 1 - abs(py - by))
-            return (col, w_) if w_ > 0 else None
-        out.append(render_overlay(smp))
-    return out
-
-
-def tree_px(px, py):
-    return (any(fir(px, py, fx, ft) for fx, ft, *_ in FIRS) or fir(px, py, 13, 0, 1)
-            or (px, py) in TRUNKS or (px, py) == (0, 6))
-
-
-sky_px = lambda px, py: py < 6 and not tree_px(px, py)   # clouds only over open sky (over the sun too)
-
-
-def squirrel_run(direction, stop=False):
-    """Squirrel along the grass, 1 px per 0.25 s, the tail bobbing up and down behind it;
-    stop = in the middle it sits 2 s flicking the tail, then runs on. A clip (2026-11-18):
-    body + tail sprite, 2 tail phases, whole-pixel steps; mirrored when running left."""
-    tail_c = led_hex((180, 80, 20))
-    body = {(1, 1): led_hex(SQUIRREL_C)}
-    phases = [{**body, (0, 0): tail_c}, {**body, (0, 1): tail_c}]   # tail up / down
-    x0, x1 = (-1, W + 1) if direction > 0 else (W, -2)                           # body column
-    left = (lambda x: x - 1) if direction > 0 else (lambda x: x)
-    pts, t = [(0, left(x0), GROUND - 1)], 0
-    if stop:
-        t = (7 - x0) * 250
-        pts += [(t, left(7), GROUND - 1), (t + 2000, left(7), GROUND - 1)]
-        t += 2000
-        x0 = 7
-    pts.append((t + abs(x1 - x0) * 250, left(x1), GROUND - 1))
-    return ClipSpec(2, 2, phases, pts, phase_ms=200, snap=True, flip=direction < 0)
-
-
-def butterfly_path(fx, fy, n):
-    return [dot(*(lambda t: (fx(t), fy(t)))(k / 10), (255, 245, 150) if (k // 2) % 2 else (255, 255, 230))
-            for k in range(n)]
-
-
-A = Anim()
-A.front_of = lambda px, py: not sky_px(px, py)   # 2026-11-18: front plane instead of masks
-A.seg("calm", A.add([render(scene(k), screen=True, ss=1) for k in range(F)]), "calm:3 windy:1", when="!weather>=4")
-A.seg("windy", A.add([render(scene(k, windy=True), screen=True, ss=1) for k in range(F)]), "calm")
-random_crossings(A, "clouds-a", {
-    "big": cloud_cross(0.3, 2.4, .8, 1, 40), "mid": cloud_cross(1.6, 1.8, .6, 1, 30)},
-    pause=(2000, 12000), count="clouds,all", when="!time=night")
-random_crossings(A, "clouds-b", {
-    "high": cloud_cross(0.0, 2.0, .7, 1, 45), "small": cloud_cross(1.0, 1.3, .5, 1, 22)},
-    pause=(6000, 20000), count="clouds,all", when="!time=night")
-sc.overcast(A)   # rain clouds by the weather, in front of the moon, behind the trees
-A.front()   # trees / houses / hills: in front of the clouds, behind birds and animals (layer order)
-# birds in front of the trees (owner); two independent layers, mixed kinds and shades
-from ledlib import bird_mix  # noqa: E402  (2026-11-18: random kinds, own wing beats)
-random_crossings(A, "birds-a", bird_mix((1, 2), 12, seed=6), pause=(8000, 25000), count="birds,all", when=sc.OUTDOORS)
-random_crossings(A, "birds-b", bird_mix((0, 3, 4), 12, seed=7), pause=(12000, 35000), count="birds,all", when=sc.OUTDOORS)
-A.layer("squirrel", when=sc.OUTDOORS)
-A.seg("squirrel-none", A.add([EMPTY], "--- hold 25000±15000 fade 0"),
-      "squirrel-none:1 squirrel-lr:1 squirrel-rl:1 squirrel-stop:1")
-A.seg("squirrel-lr", A.add(squirrel_run(1), "--- fade 0"), "squirrel-none", count="animals,all")
-A.seg("squirrel-rl", A.add(squirrel_run(-1), "--- fade 0"), "squirrel-none", count="animals,all")
-A.seg("squirrel-stop", A.add(squirrel_run(1, stop=True), "--- fade 0"), "squirrel-none", count="animals,all")
-A.layer("butterfly", when=sc.OUTDOORS)
-A.seg("butterfly-none", A.add([EMPTY], "--- hold 12000±8000 fade 800"),
-      "butterfly-none:1 butterfly-a:2 butterfly-b:1")
-# butterflies: clips (2026-11-18), the same paths as before: sums of sines
-A.seg("butterfly-a", butterfly_clip(4, 8.0, [("x", .9, 6), ("x", .1, 1.2), ("y", .5, 4), ("y", .2, 1.5)], 8),
-      "butterfly-none", count="animals,all")
-A.seg("butterfly-b", butterfly_clip(8.5, 8.0, [("x", .7, 5), ("y", .5, 3)], 6), "butterfly-none", count="animals,all")
-# counters (owner 2026-11-18): how many of these may be on screen at once
-A.counter("clouds", 2, 2, when="weather>=2")
-A.counter("clouds", 0, 1)
-A.counter("birds", 0, 1)
-A.counter("animals", 0, 1)
-A.counter("all", 1, 3)
-# values (2026-11-18): time of day over the scene, rain / storm / snow
-sc.tint(A, lit=())
-sc.precip(A)
-A.write("forest", "forest: blue sky with the sun, three pixel spruces, a big one on the right cut off by the edge, grass;\n"
-        "base: calm / windy (segments); layers: 2 cloud layers (only over the sky), 2 bird layers\n"
-        "(in front of the spruces), squirrel (3 variants), butterfly (2 spots) - all random and independent")
+if __name__ == "__main__":
+    out = _P(__file__).resolve().parents[2] / ".build" / "scenes" / "13x11" / "forest.lps"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    scene().write(out)
+    print(out)

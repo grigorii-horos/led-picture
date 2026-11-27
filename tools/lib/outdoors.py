@@ -61,14 +61,20 @@ def path_speed(spec):
 
 # --- the sky's companions --------------------------------------------------------------------------
 
-def clouds(sc, layer, pause=(20000, 90000), col=(235, 242, 255), seed="clouds", rows=None, most=2):
+def clouds(sc, layer, pause=(20000, 90000), col=(235, 242, 255), seed="clouds", rows=None, most=2, specs=None):
     """Fair-weather clouds crossing (old sakura: big / small / high, each with a random relative): one Pass
     object each, all in the group 'clouds' (1 at once, `most` while it rains), not at night.
     rows=[(y, half-width, half-height), ...]: the old shared set (scenery.clouds) instead: a white cloud per row
-    (30 + 6 i s across) and a grey one (34 + 6 i s, a third as often), and a random relative of each white one."""
+    (30 + 6 i s across) and a grey one (34 + 6 i s, a third as often), and a random relative of each white one.
+    specs=[(y, half-width, half-height, seconds across), ...]: a scene's own white clouds (the old
+    random_crossings of cloud_cross), each with a random relative as before."""
     rr = random.Random(seed)
     weight = []
-    if rows is None:
+    if specs is not None:
+        col = (255, 255, 255)
+        base = list(specs)
+        specs = [cloud_cross(y, w, h, 1, secs) for (y, w, h, secs) in base]
+    elif rows is None:
         specs = [cloud_cross(1.3, 2.6, .8, 1, 40, col=col), cloud_cross(2.6, 1.8, .55, 1, 26, col=col),
                  cloud_cross(0.4, 2.2, .7, 1, 45, col=col)]
         base = ((1.3, 2.6, .8, 40), (2.6, 1.8, .55, 26), (0.4, 2.2, .7, 45))
@@ -94,19 +100,23 @@ def clouds(sc, layer, pause=(20000, 90000), col=(235, 242, 255), seed="clouds", 
     return out
 
 
-def birds(sc, layer, rows=(0, 1, 2), n=12, seed=3, pause=(10000, 30000), kinds=None):
+def birds(sc, layer, rows=(0, 1, 2), n=12, seed=3, pause=(10000, 30000), kinds=None, group=None, specs=None,
+          when=OUTDOORS):
     """Birds of mixed kinds (ledlib.bird_mix: own wing beats, whole pixels), one at a time, while it is
     light and dry. Each kind is a Pass object; their pauses are n times the old pause, so together
-    they cross about as often as the old layer did."""
-    grp = sc.group("birds", 1)
+    they cross about as often as the old layer did. group: share another set's group (one bird at once over
+    both); specs={name: ClipSpec} the scene's own crossings (ledlib.birds) instead of bird_mix."""
+    grp = sc.group("birds", 1) if group is None else group
     out = []
-    for name, spec in bird_mix(rows, n, seed=seed, **({"kinds": kinds} if kinds else {})).items():
+    if specs is None:
+        specs = bird_mix(rows, n, seed=seed, **({"kinds": kinds} if kinds else {}))
+    for name, spec in specs.items():
         sp = sprite_of(sc, spec.phases, spec.w, spec.h, spec.phase_ms)
         path, speed = path_speed(spec)
         if path[0][0] > path[1][0]:
             path = path[::-1]                                   # drawn facing right; Pass mirrors it going left
         out.append(sc.obj(sp, layer, Pass(path, speed, dir="any", pause=Range(pause[0] * n, pause[1] * n), flip=True),
-                          when=OUTDOORS, group=grp, motion="trail" if spec.trail else "snap", max_alive=1))
+                          when=when, group=grp, motion="trail" if spec.trail else "snap", max_alive=1))
     return out
 
 

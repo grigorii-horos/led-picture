@@ -12,7 +12,8 @@ from .test_tooling import load_tool
 scenes = load_tool("scenes")
 NEW = [py for py in scenes.generators(scenes.DEFAULT_GEN) if scenes.is_new_style(py)]
 COST_LIMIT_US = {"sakura": 3100, "campfire": 550,     # us/frame; estimates 2026-11-27: 1545, 268
-                 "village": 3100, "field": 3400, "kite": 2600, "train": 3000}   # 1542, 1677, 1263, 1467
+                 "village": 3100, "field": 3400, "kite": 2600, "train": 3000,   # 1542, 1677, 1263, 1467
+                 "forest": 3000}                                                # 1516
 
 
 @pytest.fixture(scope="module")
