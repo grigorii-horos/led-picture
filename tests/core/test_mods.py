@@ -42,19 +42,20 @@ def flicker_scene(tmp_path, period, seed=7, n=6):
     sc = Scene(n, 1, seed=seed)
     L = blank(sc)
     L.flicker([(x, 0) for x in range(n)], colours=[(40, 0, 0), (255, 128, 0)], period_ms=period)
-    return write(tmp_path, sc)
+    return write(tmp_path, sc, f"f{seed}.lps")
 
 
 @pytest.mark.parametrize("period", [Range(300, 700), 500])
 def test_flicker_pixels_not_in_phase_and_within_colours(tmp_path, lpsim, period):
-    tr = lpsim.trace(flicker_scene(tmp_path, period), "--ms", 10000)
-    for i in range(6):
-        r, g = series(tr, i, 0), series(tr, i, 1)
-        assert 40 * 256 <= min(r) and max(r) <= 255 * 256 and max(r) - min(r) > 100 * 256   # actually flickers
-        assert 0 <= min(g) and max(g) <= 128 * 256
-    for i in range(6):
-        for j in range(i + 1, 6):
-            assert corr(series(tr, i), series(tr, j)) < 0.5, (i, j)
+    for seed in (7, 1, 2, 3, 99, 12345):
+        tr = lpsim.trace(flicker_scene(tmp_path, period, seed), "--ms", 10000)
+        for i in range(6):
+            r, g = series(tr, i, 0), series(tr, i, 1)
+            assert 40 * 256 <= min(r) and max(r) <= 255 * 256 and max(r) - min(r) > 100 * 256   # actually flickers
+            assert 0 <= min(g) and max(g) <= 128 * 256
+        for i in range(6):
+            for j in range(i + 1, 6):
+                assert corr(series(tr, i), series(tr, j)) < 0.5, (seed, i, j)
 
 
 def test_flicker_strength_dims_layer_pixel(tmp_path, lpsim):
@@ -272,6 +273,15 @@ def test_deterministic_per_seed(tmp_path, lpsim):
     assert [t["px"] for t in a] != [t["px"] for t in c]
     d = lpsim.trace(write(tmp_path, busy_scene(11), "d.lps"), "--ms", 4000, "--seed", 12)
     assert [t["px"] for t in d] == [t["px"] for t in c]          # --seed behaves like the header seed
+
+
+def test_deterministic_for_several_seeds_and_reseed(tmp_path, lpsim):
+    for seed in (1, 2):
+        runs = [[t["px"] for t in lpsim.trace(write(tmp_path, busy_scene(seed), f"s{seed}{k}.lps"), "--ms", 3000)]
+                for k in range(2)]
+        assert runs[0] == runs[1]
+        re = [t["px"] for t in lpsim.trace(write(tmp_path, busy_scene(5), f"r{seed}.lps"), "--ms", 3000, "--seed", seed)]
+        assert re == runs[0]                                     # reseed redraws the same streams
 
 
 def test_cache_on_off_identical_and_static_runs_not_rebuilt(tmp_path, lpsim):

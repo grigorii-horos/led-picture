@@ -149,7 +149,7 @@ canvas-sized, row-major).
 
 **Each targeted pixel lives on its own stream** `stream(seed, record index, canvas pixel index)`
 (wave and glow: purpose `0xFFFF0000`, one stream per modifier): phase, rhythm and every `Range` draw
-come from it, at the first frame after load (or `reseed`), so pixels are never in step and the same seed
+come from it, at the first frame after load (or `reseed`; all storage is sized at load, reseeding only refills it), so pixels are never in step and the same seed
 gives the same frames. Phases advance by integration, so a `ByValue` period changes the rate without a jump.
 Sines come from a 256-entry q15 table (linear interpolation); no float anywhere.
 
@@ -161,9 +161,9 @@ Sines come from a 256-entry q15 table (linear interpolation); no float anywhere.
 | 4 | `sway` | `param amp_px, param period_ms` |
 | 5 | `glow` | `u8 radius (1..4), param strength` |
 
-- **flicker**: position `w` in 0..1 is the mean of two sines of the pixel's own rhythm: its period is
-  `period_ms` times a per-pixel factor 0.75..1.25, the second sine runs at 0.45..0.85 of the first, random
-  phases. Strength mode: the layer pixel's colour is multiplied by `1 - strength * w` (strength clamped
+- **flicker**: position `w` in 0..1 is the mean of three sines of the pixel's own rhythm: the first has period
+  `period_ms` times a per-pixel factor 0.6..1.4, the others run at 0.45..0.85 and 1.4..2.2 times its speed,
+  all with random phases. Strength mode: the layer pixel's colour is multiplied by `1 - strength * w` (strength clamped
   0..1; alpha unchanged). Colour mode: the pixel's colour and alpha are replaced by the colour list
   interpolated at `w` (so it stays within the listed colours, and works on a transparent map pixel).
 - **blink**: the pixel alternates visible (the map's pixel) for `on_ms` and hidden for `off_ms`; each phase is

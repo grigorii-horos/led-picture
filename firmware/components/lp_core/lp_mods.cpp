@@ -61,9 +61,9 @@ int32_t blink_len(int32_t base_q8, int32_t jit_q8, Rng &r) {
   return ms < 1 ? 1 : (int32_t) ms;
 }
 
-// flicker position 0..256: two sines (the second at a per-pixel random fraction of the first speed)
+// flicker position 0..256: three sines (the others at per-pixel random multiples of the first speed)
 int32_t flicker_w(const PixelState &s) {
-  int32_t v = (sin_q15(s.ph1) + sin_q15(s.ph2)) >> 1;    // -32768..32767
+  int32_t v = (sin_q15(s.ph1) + sin_q15(s.ph2) + sin_q15(s.ph3)) / 3;    // -32768..32767
   return ((v + 32768) + 128) >> 8;                       // 0..256
 }
 
@@ -74,10 +74,10 @@ void mods_eval(const Scene &s, const Values &vals, std::vector<ModRT> &rt) {
     for (int k = 0; k < 3; k++) rt[i].cur[k] = eval_param(s.mods[i].p[k], vals);
 }
 
-void mods_init(const Scene &s, uint32_t seed, const Values &vals, std::vector<ModRT> &rt) {
+// All storage is sized here, at load; mods_init only refills it.
+void mods_alloc(const Scene &s, std::vector<ModRT> &rt) {
   rt.assign(s.mods.size(), ModRT());
   const int cw = s.cw(), ch = s.ch();
-  mods_eval(s, vals, rt);
   for (size_t mi = 0; mi < s.mods.size(); mi++) {
     const Mod &m = s.mods[mi];
     ModRT &r = rt[mi];
@@ -91,19 +91,35 @@ void mods_init(const Scene &s, uint32_t seed, const Values &vals, std::vector<Mo
       r.xmin = std::min(r.xmin, x); r.xmax = std::max(r.xmax, x);
       r.ymin = std::min(r.ymin, y); r.ymax = std::max(r.ymax, y);
     }
+    if (per_pixel(m)) r.ps.assign(n, PixelState());
+    for (int k = 0; k < 3; k++)
+      if (m.p[k].kind == 2) r.rv[k].assign(per_pixel(m) ? n : 1, 0);
+    if (m.kind == MOD_GLOW) r.gsrc.assign(n * 3, 0);
+  }
+}
+
+// Draw every pixel's phase, rhythm and Range values from the scene seed (no allocation).
+void mods_init(const Scene &s, uint32_t seed, const Values &vals, std::vector<ModRT> &rt) {
+  mods_eval(s, vals, rt);
+  for (size_t mi = 0; mi < s.mods.size(); mi++) {
+    const Mod &m = s.mods[mi];
+    ModRT &r = rt[mi];
+    const size_t n = m.px.size();
+    r.wacc = 0;
     if (per_pixel(m)) {
-      r.ps.assign(n, PixelState());
-      for (int k = 0; k < 3; k++)
-        if (m.p[k].kind == 2) r.rv[k].assign(n, 0);
       for (size_t i = 0; i < n; i++) {
         Rng g = stream(seed, (uint32_t) mi, m.px[i]);
         PixelState &p = r.ps[i];
         p.ph1 = g.next();
         p.ph2 = g.next();
+        p.ph3 = g.next();
+        p.ratio3 = 358 + g.next() % 205;                 // 1.4 .. 2.2
         p.ratio = 115 + g.next() % 104;                  // 0.45 .. 0.85
-        p.rate1 = 192 + g.next() % 129;                  // 0.75 .. 1.25: no two pixels share a rhythm
+        p.rate1 = 154 + g.next() % 205;                  // 0.6 .. 1.4: no two pixels share a rhythm
         for (int k = 0; k < 3; k++)
           if (m.p[k].kind == 2) r.rv[k][i] = draw(g, m.p[k]);
+        p.on = 1;
+        p.rem = 0;
         if (m.kind == MOD_BLINK) {
           int64_t on = std::max<int64_t>(1, val(m, r, 0, i)), off = std::max<int64_t>(1, val(m, r, 1, i));
           p.on = (g.next() % (uint64_t) (on + off)) < (uint64_t) on ? 1 : 0;
@@ -114,8 +130,7 @@ void mods_init(const Scene &s, uint32_t seed, const Values &vals, std::vector<Mo
     } else {
       Rng g = stream(seed, (uint32_t) mi, 0xFFFF0000u);
       for (int k = 0; k < 3; k++)
-        if (m.p[k].kind == 2) r.rv[k].assign(1, draw(g, m.p[k]));
-      if (m.kind == MOD_GLOW) r.gsrc.assign(n * 3, 0);
+        if (m.p[k].kind == 2) r.rv[k][0] = draw(g, m.p[k]);
     }
   }
 }
@@ -132,6 +147,7 @@ void mods_step(const Scene &s, std::vector<ModRT> &rt, uint32_t dt) {
         uint64_t inc = ((uint64_t) dt << 40) / (uint64_t) per * p.rate1 >> 8;   // 2^32 per period
         p.ph1 += (uint32_t) inc;
         p.ph2 += (uint32_t) ((inc * p.ratio) >> 8);
+        p.ph3 += (uint32_t) ((inc * p.ratio3) >> 8);
       }
     } else if (m.kind == MOD_BLINK) {
       for (size_t i = 0; i < r.ps.size(); i++) {

@@ -85,7 +85,7 @@ bool Player::load(const uint8_t *data, size_t len, std::string &err) {
   rowA_.assign(scene_.cw(), 0);
   rowS_.assign((size_t) scene_.cw() * 3, 0);
   rowT_.assign((size_t) scene_.cw() * 4, 0);
-  mrt_.clear();
+  mods_alloc(scene_, mrt_);
   mods_ready_ = false;
   canvas_.assign((size_t) scene_.cw() * scene_.ch() * 3, 0);
   dirty_ = true;

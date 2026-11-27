@@ -13,9 +13,9 @@
 namespace lp {
 
 struct PixelState {
-  uint32_t ph1 = 0, ph2 = 0;  // phases, 2^32 = one turn (flicker: two sines; sway: ph1)
-  uint32_t ratio = 0;         // flicker: second sine speed / first, q8
-  uint32_t rate1 = 256;       // own rhythm: this pixel's speed / the nominal one, q8 (0.75 .. 1.25)
+  uint32_t ph1 = 0, ph2 = 0, ph3 = 0;  // phases, 2^32 = one turn (flicker: three sines; sway: ph1)
+  uint32_t ratio = 0, ratio3 = 0;  // flicker: second / third sine speed over the first, q8
+  uint32_t rate1 = 256;       // own rhythm: this pixel's speed / the nominal one, q8 (0.6 .. 1.4)
   int32_t rem = 0;            // blink: ms left in the current phase
   uint32_t rng = 1;           // blink: this pixel's stream state
   uint8_t on = 1;             // blink
@@ -32,7 +32,9 @@ struct ModRT {
   int xmin = 0, xmax = 0, ymin = 0, ymax = 0;
 };
 
-// (Re)create the state of every modifier from the scene seed: per pixel from stream(seed, record
+// Size all state at load (the only allocation); mods_init then refills it from a seed.
+void mods_alloc(const Scene &s, std::vector<ModRT> &rt);
+// Redraw the state of every modifier from the scene seed: per pixel from stream(seed, record
 // index, canvas pixel index). `vals` gives ByValue params their initial value (blink starts in a
 // random phase of its duty cycle).
 void mods_init(const Scene &s, uint32_t seed, const Values &vals, std::vector<ModRT> &rt);
