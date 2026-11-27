@@ -101,6 +101,35 @@ def clouds(sc, layer, pause=(20000, 90000), col=(235, 242, 255), seed="clouds", 
     return out
 
 
+def relatives(items, layer):
+    """the old random_crossings' relatives: every cloud (a cloud_cross ClipSpec, or (spec, frame_ms)) gets one at another
+    height, size and speed, seeded by the old layer's name as before -> {name: ClipSpec}, the old ones first"""
+    rr = random.Random(f"clouds/{layer}")
+    out = {k: (v[0] if isinstance(v, tuple) else v) for k, v in items.items()}
+    for k in list(out):
+        args = getattr(out[k], "cloud_args", None)
+        if args and len(out) < 15:
+            y, w, h, d, secs, col = args
+            out[f"{k}-r"] = cloud_cross(max(-0.5, y + rr.uniform(-.6, .6)), w * rr.uniform(.75, 1.25),
+                                        h * rr.uniform(.8, 1.2), d, secs * rr.uniform(.8, 1.2), col)
+    return out
+
+
+def crossings(sc, layer, specs, pause, group=None, when=None):
+    """an old random_crossings layer -> one Pass object per crossing (a ClipSpec: its sprite, path and speed, always
+    the old way round; mirrored going left if the spec was), all in `group`; each waits the old pause x n (n crossings
+    shared the old layer's pauses). snap specs on whole pixels (with their trail), the others smooth."""
+    n = len(specs)
+    out = []
+    for spec in specs.values():
+        sp = sprite_of(sc, spec.phases, spec.w, spec.h, spec.phase_ms)
+        path, speed = path_speed(spec)
+        motion = ("trail" if spec.trail else "snap") if spec.snap else "smooth"
+        out.append(sc.obj(sp, layer, Pass(path, speed, dir="fwd", pause=Range(pause[0] * n, pause[1] * n),
+                                          flip=spec.flip), when=when, group=group, motion=motion))
+    return out
+
+
 def birds(sc, layer, rows=(0, 1, 2), n=12, seed=3, pause=(10000, 30000), kinds=None, group=None, specs=None,
           when=OUTDOORS, col=None, dark=False):
     """Birds of mixed kinds (ledlib.bird_mix: own wing beats, whole pixels), one at a time, while it is
