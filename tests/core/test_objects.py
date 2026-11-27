@@ -450,3 +450,75 @@ def test_trail_leaves_fading_copy(tmp_path, lpsim):
     assert abs(pxv(tr[k], 9, old[0], 0) - FULL / 3) <= 0.02 * FULL         # 1/3 colour where it stood
     assert pxv(tr[k + 5], 9, old[0], 0) < pxv(tr[k], 9, old[0], 0)         # fading
     assert pxv(tr[k + 11], 9, old[0], 0) == 0                              # gone within 200 ms
+
+
+# --- review fixes, round 1 --------------------------------------------------------------------------------
+
+def test_blocked_pass_spawns_promptly_after_25_days(tmp_path, lpsim):
+    sc = Scene(8, 1, seed=1)
+    sc.obj(sc.sprite(dot(), 100), sc.layer("a"), Pass([(-3, 0), (11, 0)], speed=5, dir="fwd", pause=Range(0, 0)),
+           when="season=winter")
+    # 29 steps of 1e8 ms (33 days) with the condition false, then it becomes true
+    tr = lpsim.trace(write(tmp_path, sc), "--ms", 3000000000, "--every", 100000000, "--set-at", "2900000000:season=winter")
+    assert not any(f["objs"][0] for f in tr[:29])
+    assert tr[30]["objs"][0] == 1                     # spawned at once, not after another 24.8 days
+
+
+def test_unknown_behaviour_on_link_child_does_not_crash(tmp_path, lpsim):
+    sc = Scene(4, 1, seed=1)
+    a = sc.obj(sc.sprite(dot(), 100), sc.layer("a"), Still((1, 0)))
+    sc.obj(sc.sprite(dot((0, 0, 255, 255)), 100), sc.layer("b"), Still((2, 0)), link=a)
+
+    def bad(body, at, n):
+        j, last = at + 4, None
+        while j < at + 4 + n:
+            if body[j] == 3:
+                last = j
+            j += 3 + int.from_bytes(body[j + 1:j + 3], "little")
+        end = last + 3 + int.from_bytes(body[last + 1:last + 3], "little")
+        body[end - 9] = 99
+    f = lpsim.trace(patched(tmp_path, sc, bad))[0]
+    assert f["warnings"] == 1 and lit(f, 4, 1) == [(1, 0)]
+
+
+def mirrored_attach(tmp_path, lpsim, path):
+    sc = Scene(12, 1, seed=1)
+    par = sc.obj(sc.sprite([[[(255, 0, 0, 255)] * 3]], 100), sc.layer("p"), Pass(path, speed=5, dir="fwd", pause=Range(0, 0)),
+                 motion="snap")
+    sc.obj(sc.sprite([[[(0, 255, 0, 255), (0, 0, 255, 255)]]], 100), sc.layer("c"), Still((0, 0)), motion="snap",
+           attach=(par, 1, 0))
+    tr = lpsim.trace(write(tmp_path, sc), "--ms", 3500, "--every", 20)
+    n = 0
+    for f in tr:
+        allp = lit(f, 12, 1)
+        g, b = lit(f, 12, 1, 1), lit(f, 12, 1, 2)
+        if len(allp) == 3 and len(g) == 1 and len(b) == 1:
+            n += 1
+            yield allp[0][0], g[0][0], b[0][0]
+    assert n > 10
+
+
+def test_attach_mirrors_with_parent(tmp_path, lpsim):
+    right = list(mirrored_attach(tmp_path, lpsim, [(-4, 0), (15, 0)]))       # parent moves right: not mirrored
+    assert all((g, b) == (l + 1, l + 2) for l, g, b in right)
+    left = list(mirrored_attach(tmp_path, lpsim, [(15, 0), (-4, 0)]))        # moves left: offset and sprite mirrored
+    assert all((b, g) == (l, l + 1) for l, g, b in left)
+
+
+def test_pass_with_zero_speed_does_not_spawn_nor_pin(tmp_path, lpsim):
+    sc = Scene(8, 1, seed=1)
+    sc.obj(sc.sprite(dot(), 100), sc.layer("a"),
+           Pass([(-3, 0), (11, 0)], speed=ByValue("wind", {0: 0, 10: 20}), dir="fwd", pause=Range(0, 0)))
+    tr = lpsim.trace(write(tmp_path, sc), "--ms", 10000, "--every", 100, "--set", "wind=0")
+    assert not any(f["objs"][0] for f in tr)                       # speed 0: no spawn
+    tr = lpsim.trace(write(tmp_path, sc), "--ms", 40000, "--every", 100, "--set", "wind=10", "--set-at", "300:wind=0")
+    assert tr[3]["objs"][0] == 1                                    # in flight when the wind drops
+    assert tr[-1]["objs"][0] == 0 or any(not f["objs"][0] for f in tr[10:])   # it still leaves slowly
+
+
+def test_hover_leave_chance_range(tmp_path, lpsim):
+    sc = Scene(9, 1, seed=5)
+    sc.obj(sc.sprite(dot(), 100), sc.layer("a"),
+           Hover([(2, 0), (6, 0)], speed=30, dwell=Range(100, 100), leave_chance=Range(1, 1), away=Range(500, 500)))
+    tr = lpsim.trace(write(tmp_path, sc), "--ms", 6000, "--every", 20)
+    assert any(f["objs"][0] and not lit(f, 9, 1) for f in tr)

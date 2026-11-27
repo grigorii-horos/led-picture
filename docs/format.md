@@ -232,7 +232,8 @@ max_alive=1)`; `scene.line(a, b, rgba, layer)` (a, b: an object, `(object, dx, d
   (sprite colour x tint / 255, alpha x tint alpha / 255).
 - **when / fade_ms**: each instance fades in/out like a layer; a Pass does not spawn while `cond` is false.
 - **Still**: one instance at a point, alive from the start. **Pass**: `speed` px/s (number, `ByValue` or
-  `Range`: drawn per crossing), `pause` ms (`Range` drawn per wait; the first crossing starts after one
+  `Range`: drawn per crossing; a speed of 0 or less spawns nothing, and a crossing already under way never
+  goes slower than 1 px/s, so it still leaves), `pause` ms (`Range` drawn per wait; the first crossing starts after one
   pause). It spawns at the first point (`dir='any'`: at random the first or the last, the path reversed),
   follows the path in straight lines, and goes on straight past the last point if that is still inside the
   canvas. **It is dropped only when its last pixel (smooth spread and trail included) has left the canvas
@@ -241,14 +242,14 @@ max_alive=1)`; `scene.line(a, b, rgba, layer)` (a, b: an object, `(object, dx, d
   enters and leaves through the margin and the edge pixel fades with the sub-pixel position, no pop.
   `flip=True`: mirrored when the crossing runs towards smaller x. **Hover**: starts at the first point,
   dwells `dwell` ms, then flies to another listed point at random at `speed`; with chance `leave_chance`
-  (0..1) at the end of a dwell it flies off through the nearest edge and returns after `away` ms to a
+  (0..1, a `Range` is drawn from the object's stream each time) at the end of a dwell it flies off through the nearest edge and returns after `away` ms to a
   random point (it stays alive while away).
 - **Instances**: a pool of `max_alive` per object, sized at load; no allocation after. **Groups**: an
   object with a group spawns only while the number of live instances in the group (all its objects, away
   hovers included) times 256 is below the group's `max` (q8, may be `ByValue`); a max that falls does not
   remove instances, it only stops new ones.
 - **attach=(parent, dx, dy)**: the child's instance k exists exactly while the parent's instance k
-  does; its position is the parent's plus the offset (no mirroring); its fade is its own `when` times the
+  does; its position is the parent's plus the offset; when the parent instance is mirrored (`flip`) the offset is mirrored (`parent width - dx - child width`) and so is the child's sprite (smoke stays on the chimney of a train running left); its fade is its own `when` times the
   parent's, so it fades with the parent's `when` and is gone when the parent is dropped. **link=other**:
   the same lifetime and phase clock (age) as `other`'s instance k, its own layer, sprite, blend and fade,
   at its own `Still` point. Attach or link, one parent, defined earlier; the child's `max_alive` is the

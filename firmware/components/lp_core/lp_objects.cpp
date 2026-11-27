@@ -123,7 +123,7 @@ void move_hover(const Scene &s, const Obj &o, ObjRT &r, ObjInst &in, const Value
   } else if (in.hstate == 1) {
     in.timer -= (int32_t) dt;
     if (in.timer > 0) return;
-    int64_t chance = std::max<int64_t>(0, std::min<int64_t>(256, eval_param(o.leave, v)));
+    int64_t chance = std::max<int64_t>(0, std::min<int64_t>(256, draw(o.leave, r.rng, v)));
     if ((int64_t) (r.rng.next() & 255) < chance) {
       int64_t cw = s.cw() * 256, ch = s.ch() * 256, dl = in.x, dr = cw - in.x, dtp = in.y, db = ch - in.y;
       int64_t m = std::min(std::min(dl, dr), std::min(dtp, db));
@@ -160,7 +160,13 @@ void step_follower(const Scene &s, const Obj &o, ObjRT &r, const ObjRT &m, const
       pick_variant(o, r.rng, in);
     }
     in.age_ms = p.age_ms;
-    if (o.follow_mode == FOLLOW_ATTACH) { in.x = p.x + o.dx; in.y = p.y + o.dy; }
+    if (o.follow_mode == FOLLOW_ATTACH) {
+      // a mirrored parent mirrors the offset (parent width - dx - child width) and the child's sprite
+      in.mirror = p.mirror;
+      int64_t pw = (int64_t) s.sprites[p.spr].w * 256, cw = (int64_t) s.sprites[in.spr].w * 256;
+      in.x = p.x + (p.mirror ? pw - o.dx - cw : o.dx);
+      in.y = p.y + o.dy;
+    }
     else { in.x = o.pts[0].x; in.y = o.pts[0].y; }
     approach(in.vis, cond_ok(s.conds, o.cond, mask) ? ONE : 0, rate(dt, o.fade_ms));
     in.mvis = (uint32_t) ((uint64_t) in.vis * p.mvis / ONE);
@@ -175,8 +181,9 @@ void step_obj(const Scene &s, const Obj &o, std::vector<ObjRT> &rt, size_t oi, c
   for (ObjInst &in : r.inst) {
     if (!in.alive) {
       if (o.behav != B_PASS) continue;
-      in.wait -= (int32_t) dt;
-      if (in.wait <= 0 && cond && group_ok(s, rt, v, o)) spawn(s, o, r, in, v, mask);
+      in.wait = (int32_t) std::max<int64_t>(0, (int64_t) in.wait - dt);  // clamped: a long block must not wrap
+      bool moves = o.speed.kind == 2 ? o.speed.hi > 0 : eval_param(o.speed, v) > 0;  // speed 0: no spawn
+      if (in.wait <= 0 && cond && moves && group_ok(s, rt, v, o)) spawn(s, o, r, in, v, mask);
       continue;
     }
     in.age_ms += dt;
@@ -184,6 +191,7 @@ void step_obj(const Scene &s, const Obj &o, std::vector<ObjRT> &rt, size_t oi, c
     in.mvis = in.vis;
     if (o.behav == B_STILL) continue;
     int64_t sp = o.speed.kind == 2 ? in.speed : eval_param(o.speed, v);
+    if (o.behav == B_PASS && sp < 256) sp = 256;  // a crossing never stalls: at least 1 px/s, it leaves
     int64_t tot = (sp > 0 ? sp * dt : 0) + in.carry, adv = tot / 1000;  // the remainder carries over
     in.carry = (int32_t) (tot % 1000);
     if (o.behav == B_PASS) move_pass(o, in, adv);
@@ -319,6 +327,7 @@ void objs_init(const Scene &s, uint32_t seed, const Values &v, uint32_t mask, st
 void objs_step(const Scene &s, const Values &v, uint32_t mask, std::vector<ObjRT> &rt, uint32_t dt_ms) {
   for (size_t i = 0; i < s.objs.size(); i++) {
     const Obj &o = s.objs[i];
+    if (o.behav == B_NONE) continue;  // unknown behaviour kind (also for a follower): never spawns
     if (o.follow_mode != FOLLOW_NONE) step_follower(s, o, rt[i], rt[o.follow], v, mask, dt_ms);
     else if (o.behav != B_NONE) step_obj(s, o, rt, i, v, mask, dt_ms);
   }
