@@ -61,12 +61,15 @@ def test_wrong_pixel_count(tmp_path):
         sc.layer("l").state([(0, 0, 0, 255)] * 3)
 
 
-def test_when_not_yet(tmp_path):
+def test_bad_when_and_limits(tmp_path):
     sc = Scene(1, 1)
-    with pytest.raises(NotImplementedError):
-        sc.layer("l").state([(0, 0, 0, 255)], when="season=winter")
-    with pytest.raises(NotImplementedError):
-        sc.layer("l2", when="season=winter")
+    with pytest.raises(ValueError, match="when"):
+        sc.layer("l", when="season =winter")
+    L = sc.layer("l2")
+    for i in range(8):
+        L.state([(0, 0, 0, 255)], when=f"k=v{i}")
+    with pytest.raises(ValueError, match="map states"):
+        L.state([(0, 0, 0, 255)])
 
 
 def test_chars_legend():

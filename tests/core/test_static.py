@@ -69,8 +69,9 @@ def test_static_cache_equivalent(tmp_path, lpsim):
     assert [t["px"] for t in on] == [t["px"] for t in off]
     assert {t["rebuilds"] for t in on} == {1}          # composed once
     assert off[-1]["rebuilds"] == len(off)              # no cache: every frame
+    # a key the scene does not name is ignored: no rebuild, same frames
     ch = lpsim.trace(f, "--ms", 400, "--set-at", "200:season=winter")
-    assert ch[0]["rebuilds"] == 1 and ch[-1]["rebuilds"] == 2   # rebuilt once, on the state change
+    assert {t["rebuilds"] for t in ch} == {1} and ch[-1]["ignored"] == 1
     assert [t["px"] for t in ch] == [t["px"] for t in on]
 
 

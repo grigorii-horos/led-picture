@@ -1,0 +1,354 @@
+[
+ {
+  "when": "!season=winter",
+  "alts": [
+   [
+    [],
+    [
+     "season=winter"
+    ]
+   ]
+  ]
+ },
+ {
+  "when": "!time=evening|night",
+  "alts": [
+   [
+    [],
+    [
+     "time=evening|night"
+    ]
+   ]
+  ]
+ },
+ {
+  "when": "!time=night",
+  "alts": [
+   [
+    [],
+    [
+     "time=night"
+    ]
+   ]
+  ]
+ },
+ {
+  "when": "!time=night+!weather>=2",
+  "alts": [
+   [
+    [],
+    [
+     "time=night",
+     "weather>=2"
+    ]
+   ]
+  ]
+ },
+ {
+  "when": "!time=night+!weather>=2+season=spring|summer",
+  "alts": [
+   [
+    [
+     "season=spring|summer"
+    ],
+    [
+     "time=night",
+     "weather>=2"
+    ]
+   ]
+  ]
+ },
+ {
+  "when": "!time=night|evening|morning+!weather>=2",
+  "alts": [
+   [
+    [],
+    [
+     "time=night|evening|morning",
+     "weather>=2"
+    ]
+   ]
+  ]
+ },
+ {
+  "when": "!weather>=1",
+  "alts": [
+   [
+    [],
+    [
+     "weather>=1"
+    ]
+   ]
+  ]
+ },
+ {
+  "when": "!weather>=4",
+  "alts": [
+   [
+    [],
+    [
+     "weather>=4"
+    ]
+   ]
+  ]
+ },
+ {
+  "when": "a,b,c,d",
+  "alts": [
+   [
+    [
+     "a"
+    ],
+    []
+   ],
+   [
+    [
+     "b"
+    ],
+    []
+   ],
+   [
+    [
+     "c"
+    ],
+    []
+   ],
+   [
+    [
+     "d"
+    ],
+    []
+   ]
+  ]
+ },
+ {
+  "when": "key>-1.5",
+  "alts": [
+   [
+    [
+     "key>-1.5"
+    ],
+    []
+   ]
+  ]
+ },
+ {
+  "when": "season=autumn",
+  "alts": [
+   [
+    [
+     "season=autumn"
+    ],
+    []
+   ]
+  ]
+ },
+ {
+  "when": "season=spring",
+  "alts": [
+   [
+    [
+     "season=spring"
+    ],
+    []
+   ]
+  ]
+ },
+ {
+  "when": "season=summer,!season=spring|autumn|winter",
+  "alts": [
+   [
+    [
+     "season=summer"
+    ],
+    []
+   ],
+   [
+    [],
+    [
+     "season=spring|autumn|winter"
+    ]
+   ]
+  ]
+ },
+ {
+  "when": "season=winter",
+  "alts": [
+   [
+    [
+     "season=winter"
+    ],
+    []
+   ]
+  ]
+ },
+ {
+  "when": "sun<=500,wind>8+!season=winter",
+  "alts": [
+   [
+    [
+     "sun<=500"
+    ],
+    []
+   ],
+   [
+    [
+     "wind>8"
+    ],
+    [
+     "season=winter"
+    ]
+   ]
+  ]
+ },
+ {
+  "when": "time=day+weather>=2",
+  "alts": [
+   [
+    [
+     "time=day",
+     "weather>=2"
+    ],
+    []
+   ]
+  ]
+ },
+ {
+  "when": "time=evening",
+  "alts": [
+   [
+    [
+     "time=evening"
+    ],
+    []
+   ]
+  ]
+ },
+ {
+  "when": "time=evening|night",
+  "alts": [
+   [
+    [
+     "time=evening|night"
+    ],
+    []
+   ]
+  ]
+ },
+ {
+  "when": "time=morning",
+  "alts": [
+   [
+    [
+     "time=morning"
+    ],
+    []
+   ]
+  ]
+ },
+ {
+  "when": "time=night",
+  "alts": [
+   [
+    [
+     "time=night"
+    ],
+    []
+   ]
+  ]
+ },
+ {
+  "when": "time=night+!weather>=4",
+  "alts": [
+   [
+    [
+     "time=night"
+    ],
+    [
+     "weather>=4"
+    ]
+   ]
+  ]
+ },
+ {
+  "when": "wash",
+  "alts": [
+   [
+    [
+     "wash"
+    ],
+    []
+   ]
+  ]
+ },
+ {
+  "when": "weather=1",
+  "alts": [
+   [
+    [
+     "weather=1"
+    ],
+    []
+   ]
+  ]
+ },
+ {
+  "when": "weather>=1",
+  "alts": [
+   [
+    [
+     "weather>=1"
+    ],
+    []
+   ]
+  ]
+ },
+ {
+  "when": "weather>=1+!weather>=4",
+  "alts": [
+   [
+    [
+     "weather>=1"
+    ],
+    [
+     "weather>=4"
+    ]
+   ]
+  ]
+ },
+ {
+  "when": "weather>=2",
+  "alts": [
+   [
+    [
+     "weather>=2"
+    ],
+    []
+   ]
+  ]
+ },
+ {
+  "when": "weather>=4",
+  "alts": [
+   [
+    [
+     "weather>=4"
+    ],
+    []
+   ]
+  ]
+ },
+ {
+  "when": "weather>=5+!season=winter",
+  "alts": [
+   [
+    [
+     "weather>=5"
+    ],
+    [
+     "season=winter"
+    ]
+   ]
+  ]
+ }
+]
