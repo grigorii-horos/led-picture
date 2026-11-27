@@ -17,7 +17,7 @@ import sys
 from pathlib import Path as _P
 sys.path.insert(0, str(_P(__file__).resolve().parents[2] / "tools" / "lib"))
 from ledlib import mix, render                                           # noqa: E402
-from scene import Scene, Range, Mask, Hover                              # noqa: E402
+from scene import Scene, Range, Mask, Hover, ByValue                              # noqa: E402
 import outdoors as od                                                    # noqa: E402
 
 W, H = 13, 11
@@ -78,7 +78,7 @@ def scene():
     # --- the sky, the clouds and the rain clouds over it (only over open sky)
     sc.layer("sky", z=0).state([p if sky_px(i % W, i // W) else (0, 0, 0, 0) for i, p in enumerate(rest)])
     # mixed clouds (owner): big ones high up, cut by the top edge; smaller ones lower, fully in view
-    od.clouds(sc, sc.layer("clouds", z=1), pause=(4000, 30000), dry=2,
+    od.clouds(sc, sc.layer("clouds", z=1), pause=(4000, 30000), dry=2, least=ByValue("weather", {0: 1, 2: 2}),
               specs=[(0.0, 3.0, 1.3, 45), (0.2, 2.4, 1.0, 40), (1.9, 2.2, .7, 32), (1.5, 1.8, .6, 28),
                      (1.3, 1.4, .55, 20)])
     od.overcast(sc, layer_z=2)

@@ -134,7 +134,8 @@ def scene():
     sky.state(only(rest, sky_px))
     spr, at = glow_sprite(sc)
     sc.obj(spr, sky, Still(at), motion="snap")
-    od.clouds(sc, sc.layer("clouds", z=1), pause=(8000, 40000),
+    everything = sc.group("all", 3)                           # the old counter `all`: at most 3 crossings at once
+    od.clouds(sc, sc.layer("clouds", z=1), pause=(8000, 40000), also=everything,
               specs=[(0.3, 2.4, .8, 40), (1.6, 1.8, .6, 30), (0.0, 2.0, .7, 45), (1.0, 1.3, .5, 22)])
     od.overcast(sc, layer_z=2)
     bolts = sc.layer("bolts", z=4)
@@ -161,11 +162,11 @@ def scene():
     grp = sc.group("animals", 1)
     sc.obj(squirrel_sprite(sc, "rr"), animals, Pass([(-2, GROUND - 1), (W, GROUND - 1)], 4, dir="any",
                                                     pause=Range(25000, 90000), flip=True),
-           group=grp, motion="snap")
+           group=(grp, everything), motion="snap")
     plan = 28
     runner = sc.obj(squirrel_sprite(sc, "." * 16 + "r" * (plan - 16)), animals,
                     Pass([(-10, GROUND - 1), (W + 3, GROUND - 1)], 4, dir="fwd", pause=Range(60000, 170000),
-                         flip=False), group=grp, motion="snap")
+                         flip=False), group=(grp, everything), motion="snap")
     sc.obj(squirrel_sprite(sc, "r" * 8 + "." * (plan - 8)), animals, attach=(runner, 8, 0), motion="snap")
     sc.obj(squirrel_sprite(sc, "." * 8 + "s" * 8 + "." * (plan - 16)), animals, Still((6, GROUND - 1)),
            link=runner, motion="snap")
@@ -184,8 +185,8 @@ def scene():
     # and the grass), the time of day, lightning, brightness
     birds = sc.layer("birds", z=9)
     flock = sc.group("birds", 1)
-    od.birds(sc, birds, rows=(1, 2), seed=6, pause=(8000, 25000), group=flock)
-    od.birds(sc, birds, rows=(0, 3, 4), seed=7, pause=(12000, 35000), group=flock)
+    od.birds(sc, birds, rows=(1, 2), seed=6, pause=(8000, 25000), group=(flock, everything))
+    od.birds(sc, birds, rows=(0, 3, 4), seed=7, pause=(12000, 35000), group=(flock, everything))
     tops = [(x, min(y for y in range(H) if (tree_px(x, y) and (x, y) not in TRUNKS) or y >= GROUND))
             for x in range(W)]
     od.precip(sc, rain_far, sc.layer("rain", z=11), snow_on=tops, max_lying=10)

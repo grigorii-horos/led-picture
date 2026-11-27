@@ -33,7 +33,7 @@ and the balloon layer (a graph of segments: centre / down with the burner / left
 | M9 | near peaks | rare (pause 22-75 s): 2 named + 12 random ridges, 3 rows tall, ~44-69 s, darker | present: layer `peaks-near` (z 3): the 14 old ridges as variants, rows 8-10, pause 22-75 s, the speed drawn the same way (.37-.65 px/s) |
 | M10 | birds high | bird_mix rows 1-3 (seed 9, all kinds incl. a plane), every 5-20 s | present: `od.birds` rows 1-3, seed 9, all kinds (the plane included), the old pause x 12, layer `birds-high` (z 6) |
 | M11 | birds low | bird_mix rows 7-9 (swallow, single, flock, sparrows, crow, pair; seed 10), every 10-30 s | present: `od.birds` rows 7-9, the old kinds, seed 10, pause x 12, layer `birds-low` (z 7) |
-| M12 | caps | counter `clouds` (all three cloud layers): at least 1, at most 2; counter `birds` (both bird layers): at most 1 | changed: one group `clouds` (max 2) over the three cloud layers, so two clouds of one layer may now show together (before: one per layer); the minimum of one cloud is not enforced (no group minimum); `birds` max 1 over both bird layers: present (group `birds`) |
+| M12 | caps | counter `clouds` (all three cloud layers): at least 1, at most 2; counter `birds` (both bird layers): at most 1 | present: one group `clouds` (min 1, max 2) over the three cloud layers, each cloud also in its layer group (`clouds-far`, `clouds-mid`, `clouds-near`, max 1: one per layer, as before); below the minimum a cloud starts without waiting for its pause; `birds` max 1 over both bird layers (group `birds`) |
 
 ## The new scene (scene v2)
 

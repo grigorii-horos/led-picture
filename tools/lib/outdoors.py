@@ -61,14 +61,17 @@ def path_speed(spec):
 
 # --- the sky's companions --------------------------------------------------------------------------
 
-def clouds(sc, layer, pause=(20000, 90000), col=(235, 242, 255), seed="clouds", rows=None, most=2, specs=None, dry=1):
+def clouds(sc, layer, pause=(20000, 90000), col=(235, 242, 255), seed="clouds", rows=None, most=2, specs=None, dry=1,
+           least=0, also=None):
     """Fair-weather clouds crossing (old sakura: big / small / high, each with a random relative): one Pass
     object each, all in the group 'clouds' (1 at once, `most` while it rains), not at night.
     rows=[(y, half-width, half-height), ...]: the old shared set (scenery.clouds) instead: a white cloud per row
     (30 + 6 i s across) and a grey one (34 + 6 i s, a third as often), and a random relative of each white one.
     specs=[(y, half-width, half-height, seconds across), ...]: a scene's own white clouds (the old
     random_crossings of cloud_cross), each with a random relative as before. dry: how many at once while it does not
-    rain (the old two-layer scenes allowed 2)."""
+    rain (the old two-layer scenes allowed 2). least: the group's minimum (a number or ByValue, default 0): below
+    it a cloud starts without waiting for its pause. also: a second group every cloud joins (a cap over several
+    kinds of crossing)."""
     rr = random.Random(seed)
     weight = []
     if specs is not None:
@@ -89,7 +92,7 @@ def clouds(sc, layer, pause=(20000, 90000), col=(235, 242, 255), seed="clouds", 
     for (y, w, h, secs) in base:
         specs.append(cloud_cross(max(-0.5, y + rr.uniform(-.6, .6)), w * rr.uniform(.75, 1.25),
                                  h * rr.uniform(.8, 1.2), 1, secs * rr.uniform(.8, 1.2), col))
-    grp = sc.group("clouds", most if dry == most else ByValue("weather", {1: dry, 2: most}))
+    grp = sc.group("clouds", most if dry == most else ByValue("weather", {1: dry, 2: most}), min=least)
     out = []
     for i, spec in enumerate(specs):
         sp = sprite_of(sc, spec.phases, spec.w, spec.h)
@@ -97,7 +100,7 @@ def clouds(sc, layer, pause=(20000, 90000), col=(235, 242, 255), seed="clouds", 
         k = weight[i] if i < len(weight) else 1                # a rarer cloud waits longer
         out.append(sc.obj(sp, layer, Pass(path, Range(speed * .85, speed * 1.15), dir="any",
                                           pause=Range(pause[0] * k, pause[1] * k), flip=False),
-                          when="!time=night", group=grp, max_alive=1))
+                          when="!time=night", group=grp if also is None else (grp, also), max_alive=1))
     return out
 
 

@@ -113,8 +113,9 @@ def scene():
     sc.layer("decor", z=3).state([p if (i % W, i // W) in decor else (0, 0, 0, 0) for i, p in enumerate(rest)])
 
     # --- fish: three layers, one fish of each at a time, both ways, whole pixels, bobbing
+    fish_group = sc.group("fish", 2, min=1)             # the old counter `fish`: 1-2 over the three layers
     for z, (name, pause, fishes) in enumerate(FISH, start=4):
-        layer, grp = sc.layer(name, z=z), sc.group(name, 1)
+        layer, grp = sc.layer(name, z=z), (sc.group(name, 1), fish_group)
         n = len(fishes)
         for shape, cols, row, dirn, secs, ph in fishes:
             spr, mnx, mny = fish_sprite(sc, shape, cols)

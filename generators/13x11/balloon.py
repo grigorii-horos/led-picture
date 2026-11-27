@@ -159,10 +159,10 @@ def scene():
                                                    screen=True)))
 
     # --- clouds (far behind the mountains, middle and near in front), at most two at once, left to right
-    clouds = sc.group("clouds", 2)
+    clouds = sc.group("clouds", 2, min=1)                       # the old counter: 1-2 over all, and one per layer
     od.crossings(sc, sc.layer("clouds-far", z=1), od.relatives({
         "big-high": cloud_cross(0.6, 4.5, 1.6, 1, 70), "big-mid": cloud_cross(4.5, 5.0, 1.7, 1, 80),
-        "big-low": cloud_cross(8.6, 4.8, 1.6, 1, 75)}, "clouds-far"), pause=(0, 6000), group=clouds)
+        "big-low": cloud_cross(8.6, 4.8, 1.6, 1, 75)}, "clouds-far"), pause=(0, 6000), group=(sc.group("clouds-far", 1), clouds))
     far = [([(2, 4.0, True), (6, 3.0, True), (9, 3.6, True)], 100, FAR),
            ([(2, 3.4, True), (5, 4.2, True)], 90, FAR),
            ([(2, 2.4, False), (6, 4.2, True), (10, 2.8, False)], 100, FAR)] + random_ridges(12, 4.4, 95, FAR, .9)
@@ -172,10 +172,10 @@ def scene():
     ridges(sc, sc.layer("peaks-near", z=3), near, 3, (22000, 75000))
     od.crossings(sc, sc.layer("clouds-mid", z=4), od.relatives({
         "mid-top": cloud_cross(1.8, 3.0, 1.1, 1, 35), "mid-centre": cloud_cross(6.2, 3.2, 1.1, 1, 38),
-        "mid-bottom": cloud_cross(10.0, 3.4, 1.2, 1, 33)}, "clouds-mid"), pause=(1000, 8000), group=clouds)
+        "mid-bottom": cloud_cross(10.0, 3.4, 1.2, 1, 33)}, "clouds-mid"), pause=(1000, 8000), group=(sc.group("clouds-mid", 1), clouds))
     od.crossings(sc, sc.layer("clouds-near", z=5), od.relatives({
         "near-a": cloud_cross(3.0, 4.0, 1.4, 1, 28), "near-b": cloud_cross(9.0, 3.6, 1.3, 1, 30)}, "clouds-near"),
-        pause=(6000, 20000), group=clouds)
+        pause=(6000, 20000), group=(sc.group("clouds-near", 1), clouds))
 
     # --- birds: high and low, one at a time over both
     birds = sc.group("birds", 1)

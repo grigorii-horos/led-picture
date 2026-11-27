@@ -22,7 +22,7 @@ import sys
 from pathlib import Path as _P
 sys.path.insert(0, str(_P(__file__).resolve().parents[2] / "tools" / "lib"))
 from ledlib import mix, birds                                            # noqa: E402
-from scene import Scene, Mask                                            # noqa: E402
+from scene import Scene, Mask, ByValue                                            # noqa: E402
 import outdoors as od                                                    # noqa: E402
 
 W, H = 13, 11
@@ -89,7 +89,8 @@ def scene():
     sc = Scene(W, H, seed=23)
     # --- the sky and what passes behind the mountains
     od.sky(sc, lambda x: 7.0, z=0)
-    od.clouds(sc, sc.layer("clouds", z=1), rows=((0.3, 3.0, 1.0), (1.4, 2.2, .7), (0.8, 1.5, .55)), dry=2)
+    od.clouds(sc, sc.layer("clouds", z=1), rows=((0.3, 3.0, 1.0), (1.4, 2.2, .7), (0.8, 1.5, .55)), dry=2,
+              least=ByValue("weather", {0: 1, 2: 2}))
     od.overcast(sc, layer_z=2)
     od.moon(sc, 6, 0, z=3)
     bolts = sc.layer("bolts", z=4)

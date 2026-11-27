@@ -178,7 +178,8 @@ def scene():
 
     # --- the sailboat on the horizon, either way (right to left twice as often), behind the lighthouse
     ships = sc.layer("ship", z=5)
-    grp = sc.group("ships", 1)
+    everything = sc.group("all", 2, min=1)                      # the old counter `all` (ship and gulls): 1-2
+    grp = (sc.group("ships", 1), everything)
     for d, pause in ((-1, Range(20000, 80000)), (1, Range(50000, 160000))):
         path = [(W, HZ - 2), (-3, HZ - 2)] if d < 0 else [(-3, HZ - 2), (W, HZ - 2)]
         sc.obj(ship_sprite(sc, d), ships, Pass(path, SHIP_SPEED, dir="fwd", pause=pause, flip=False),
@@ -204,7 +205,8 @@ def scene():
 
     # --- seagulls, dark against the sunset
     od.birds(sc, sc.layer("gulls", z=8), rows=(0, 1, 2), seed=8, pause=(12000, 35000), when=None,
-             kinds=("gull", "single", "pair", "big", "flock"), col=(20, 18, 24), dark=True)
+             kinds=("gull", "single", "pair", "big", "flock"), col=(20, 18, 24), dark=True,
+             group=(sc.group("birds", 1), everything))
     sc.warmup(40000)
     return sc
 

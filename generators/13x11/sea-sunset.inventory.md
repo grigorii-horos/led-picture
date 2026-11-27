@@ -35,7 +35,7 @@ column is filled in after the rewrite (present / changed: how / dropped: why).
 | M7 | lamp flash | when the beam faces the viewer the lamp flashes soft and long to (255,250,210), the halo grows (sigma .8 -> 1.5, .25 -> .65) | present: in the same sprite (the lamp pixel and the halo at the old flash curve sin^6) |
 | M8 | sailboat | 3 x 3 (sail of two rows, dark hull on row 6), whole pixels, 24 s across 13 px (.54 px/s), from fully outside to fully outside; after a pause of 12-48 s: right-to-left 2 : left-to-right 1 : another pause 1; drawn over the lighthouse | changed: two Pass objects (the old right-to-left and left-to-right sprites, whole pixels, .54 px/s, from x -3 / 13 fully outside) in group `ships` (1 at a time), the right-to-left one waiting 20-80 s, the other 50-160 s (twice as often, as the old 2 : 1); the boat now sails behind the lighthouse (the old one was drawn over it) |
 | M9 | seagulls | bird_mix rows 0-2 (gull, single, pair, big, flock), dark (20,18,24), seed 8, 12 crossings, one at a time, every 12-35 s | present: `od.birds` with the old kinds, rows, seed and colour (dark), one at a time, the old pause x 12 per crossing (now also with any values: `when` none) |
-| M10 | caps | counter `all` (ship and gulls): at least 1, at most 2 on screen | changed: the cap of 2 holds by itself (one boat, one gull); the minimum of one on screen is not enforced (the model has no group minimum, see the report) |
+| M10 | caps | counter `all` (ship and gulls): at least 1, at most 2 on screen | present: group `all` (min 1, max 2) over the two boats and the gulls, each also in its own group (`ships`, `birds`: one at a time); below the minimum a boat or a gull starts without waiting for its pause |
 
 ## The new scene (scene v2)
 

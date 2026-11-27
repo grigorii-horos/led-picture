@@ -105,12 +105,15 @@ def scene():
     # --- the sky and the sun (rows 0-4), the pink clouds over it
     sc.layer("sky", z=0).state([p if i // W < 5 else (0, 0, 0, 0) for i, p in enumerate(rest)])
     clouds = sc.layer("clouds", z=1)
+    cloud_group = sc.group("clouds", 2, min=1)                # the old counters: clouds 1-2, and over everything 1-3
+    everything = sc.group("all", 3, min=1)
+    both = (cloud_group, everything)
     pink, pale = (255, 160, 215), (255, 180, 225)
     od.crossings(sc, clouds, od.relatives({"long": cloud_cross(1.2, 2.4, .5, 1, 40, pink),
                                            "short": cloud_cross(2.3, 1.8, .45, 1, 28, pink)}, "clouds-a"),
-                 pause=(2000, 10000), group=sc.group("clouds-a", 1))
+                 pause=(2000, 10000), group=both)
     od.crossings(sc, clouds, od.relatives({"high": cloud_cross(0.6, 2.8, .55, 1, 50, pale)}, "clouds-b"),
-                 pause=(8000, 25000), group=sc.group("clouds-b", 1))
+                 pause=(8000, 25000), group=both)
 
     # --- the sea and the beach; the sun's path shimmers pixel by pixel, ripples run down it
     sea = sc.layer("sea", z=2)
@@ -146,7 +149,7 @@ def scene():
 
     # --- the sailboat far on the horizon, either way, one at a time, behind the palm
     od.crossings(sc, sc.layer("sail", z=5), {"lr": sail(1), "rl": sail(-1, 55)}, pause=(20000, 60000),
-                 group=sc.group("sail", 1))
+                 group=(sc.group("sail", 1), everything))
 
     # --- the palm: the frond tips lean right or left now and then, whole pixels
     sc.var("lean_r")
@@ -160,7 +163,8 @@ def scene():
 
     # --- seagulls, dark against the sunset, in front of the palm
     od.birds(sc, sc.layer("gulls", z=7), rows=(0, 1, 2), seed=17, pause=(10000, 30000), when=None,
-             kinds=("gull", "single", "pair", "big", "flock"), col=(20, 18, 24), dark=True)
+             kinds=("gull", "single", "pair", "big", "flock"), col=(20, 18, 24), dark=True,
+             group=(sc.group("birds", 1), everything))
     sc.warmup(40000)
     return sc
 
