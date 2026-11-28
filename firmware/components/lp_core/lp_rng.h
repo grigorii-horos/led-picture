@@ -59,12 +59,12 @@ struct Coin {
 struct Deck {
   static constexpr uint32_t NO_AVOID = 0xFFFFFFFFu;
   uint32_t used = 0;
-  uint8_t last = 0xFF;
+  uint32_t last = NO_AVOID;  // the full index (a deck of a sheet-wide rect may have thousands of columns)
   uint32_t pick(Rng &r, uint32_t n, uint32_t avoid = NO_AVOID) {
     if (n <= 1) return 0;
     if (n > 32) {
       uint32_t k = r.range(0, n - 2);
-      return last = (uint8_t) (k >= last ? k + 1 : k), last;
+      return last = (k >= last ? k + 1 : k), last;
     }
     uint32_t all = n == 32 ? 0xFFFFFFFFu : (1u << n) - 1;
     uint32_t ban = (last < n ? 1u << last : 0) | (avoid < n ? 1u << avoid : 0);
@@ -75,7 +75,7 @@ struct Deck {
     for (;; q++)
       if ((free >> q & 1) && k-- == 0) break;
     used |= 1u << q;
-    last = (uint8_t) q;
+    last = q;
     return q;
   }
 };

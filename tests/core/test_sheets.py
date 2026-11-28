@@ -551,3 +551,37 @@ def test_lint_and_cost_see_the_sheet(tmp_path):
     plain = Scene(4, 3, margin=0)
     plain.layer("plain", dy=ByValue("p", {0: 0, 1: 1})).state([(0, 0, 0, 0)] * 12)
     assert plain.cost() == base.cost()                           # a default layer costs as before
+
+
+# --- review fixes -----------------------------------------------------------------------------------------
+
+def test_a_long_line_on_a_wide_sheet_keeps_its_slope(tmp_path, lpsim):
+    sc = Scene(13, 11, margin=2, seed=1)
+    lay = sc.layer("wide", size=(400, 15))
+    lay.state([CLEAR] * (400 * 15))
+    sc.line((0, 0), (300, 20), (0, 240, 0, 255), lay)                 # rises 0.8 px over the 13 visible columns
+    pts = lit_at(lpsim.trace(write(tmp_path, sc))[0], 13)
+    assert sorted({x for x, _ in pts}) == list(range(13))
+    for x, y in pts:
+        assert abs(y - (x + 2) * 20 / 300) <= 1, pts                  # canvas x = visible x + 2
+
+
+def test_a_rect_area_wider_than_256_spawns_over_its_whole_width(tmp_path, lpsim):
+    sc = Scene(4, 2, margin=0, seed=3)
+    lay = sc.layer("strip", size=(600, 2), at=(0, 0))
+    lay.state([CLEAR] * 1200)
+    sc.particles([(250, 250, 250, 255)], [Plane(lay)], rate=200, velocity=0, life=300, area=Rect(0, 0, 600, 1),
+                 max_alive=64)
+    st = lpsim.pstats(write(tmp_path, sc), "--ms", 6000, "--every", 100)
+    xs = {q[0] >> 8 for f in st for q in f["p"][0]["fl"]}
+    assert max(xs) > 500 and len([x for x in xs if x >= 256]) > 100
+
+
+def test_a_huge_offset_does_not_overflow(tmp_path, lpsim):
+    sc = Scene(4, 1, margin=0, seed=1)
+    sc.var("v", 0)
+    sc.event(every_ms=100, var="v", to=8000000, rise_ms=0, hold=100000, fall_ms=0)
+    lay = sc.layer("l", dx=ByVar("v", scale=200))
+    lay.state([(9, 9, 9, 255)] * 4)
+    r = lpsim(write(tmp_path, sc), "--ms", 1000, "--every", 500)
+    assert r.returncode == 0

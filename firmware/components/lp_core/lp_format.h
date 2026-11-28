@@ -57,10 +57,13 @@ struct Layer {
   std::vector<MapState> states;
 };
 
-// The layer's offset now: canvas position of sheet pixel (0, 0), q8.
+// The layer's offset now: canvas position of sheet pixel (0, 0), q8. Summed in 64 bits and clamped to
+// +-(32767 + 16382) px: far beyond any canvas, and every later sum stays in range.
 inline void layer_offset(const Layer &l, const Values &v, int32_t &x, int32_t &y) {
-  x = (int32_t) l.ox * 256 + eval_param(l.dx, v);
-  y = (int32_t) l.oy * 256 + eval_param(l.dy, v);
+  const int64_t LIM = (int64_t) (32767 + 16382) * 256;
+  int64_t a = (int64_t) l.ox * 256 + eval_param(l.dx, v), b = (int64_t) l.oy * 256 + eval_param(l.dy, v);
+  x = (int32_t) (a < -LIM ? -LIM : a > LIM ? LIM : a);
+  y = (int32_t) (b < -LIM ? -LIM : b > LIM ? LIM : b);
 }
 
 // A translucent colour veil at z: acts on the layers below it only.

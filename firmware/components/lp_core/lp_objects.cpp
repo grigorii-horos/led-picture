@@ -310,6 +310,38 @@ void draw_sprite(uint16_t *canvas, int cw, int ch, const Sprite &sp, int phase, 
   }
 }
 
+// round(a / b) for b > 0
+int64_t rdiv(int64_t a, int64_t b) {
+  int64_t n = 2 * a + b, d = 2 * b;
+  return n >= 0 ? n / d : -((-n + d - 1) / d);
+}
+
+// Liang-Barsky: clip the integer segment (x, y) - (x1, y1) to [lo_x, hi_x] x [lo_y, hi_y], the new ends rounded to
+// whole pixels. False when nothing of it is inside.
+bool clip_segment(int64_t &x, int64_t &y, int64_t &x1, int64_t &y1, int64_t lo_x, int64_t lo_y, int64_t hi_x,
+                  int64_t hi_y) {
+  const int64_t dx = x1 - x, dy = y1 - y;
+  int64_t n0 = 0, d0 = 1, n1 = 1, d1 = 1;  // t0 = n0 / d0, t1 = n1 / d1, denominators positive
+  const int64_t p[4] = {-dx, dx, -dy, dy}, q[4] = {x - lo_x, hi_x - x, y - lo_y, hi_y - y};
+  for (int i = 0; i < 4; i++) {
+    if (!p[i]) {
+      if (q[i] < 0) return false;
+      continue;
+    }
+    int64_t n = p[i] < 0 ? -q[i] : q[i], d = p[i] < 0 ? -p[i] : p[i];
+    if (p[i] < 0) {
+      if (n * d0 > n0 * d) { n0 = n; d0 = d; }  // t0 = max(t0, t)
+    } else if (n * d1 < n1 * d) { n1 = n; d1 = d; }  // t1 = min(t1, t)
+  }
+  if (n0 * d1 > n1 * d0) return false;
+  const int64_t ax = x + rdiv(dx * n0, d0), ay = y + rdiv(dy * n0, d0);
+  x1 = x + rdiv(dx * n1, d1);
+  y1 = y + rdiv(dy * n1, d1);
+  x = ax;
+  y = ay;
+  return true;
+}
+
 // An anchor in canvas coordinates (q8): a fixed point of the line's sheet through its layer's offset (lx, ly), or the
 // object's position through its own layer's offset plus the anchor's offset.
 bool anchor_pos(const Scene &s, const std::vector<ObjRT> &rt, const Values &v, const Anchor &a, int32_t lx, int32_t ly,
@@ -331,11 +363,14 @@ void draw_line(const Scene &s, const std::vector<ObjRT> &rt, const Values &v, co
   if (!A) return;
   uint64_t S[3] = {A * l.rgba[0], A * l.rgba[1], A * l.rgba[2]};
   int64_t x = rnd(ax), y = rnd(ay), x1 = rnd(bx), y1 = rnd(by);
-  // an object far outside (its path may be anywhere) must not make the line millions of steps long
+  // an end far outside (a wide sheet, an object far out on its path) must not make the line millions of steps long:
+  // such a segment is clipped to the window (one pixel around the canvas), which keeps its slope
   const int64_t sx0 = -(int64_t) s.cw() - LINE_SLACK, sx1 = 2 * (int64_t) s.cw() + LINE_SLACK;
   const int64_t sy0 = -(int64_t) s.ch() - LINE_SLACK, sy1 = 2 * (int64_t) s.ch() + LINE_SLACK;
-  x = std::max(sx0, std::min(x, sx1)), x1 = std::max(sx0, std::min(x1, sx1));
-  y = std::max(sy0, std::min(y, sy1)), y1 = std::max(sy0, std::min(y1, sy1));
+  auto inband = [&](int64_t px, int64_t py) { return px >= sx0 && px <= sx1 && py >= sy0 && py <= sy1; };
+  if (!inband(x, y) || !inband(x1, y1)) {
+    if (!clip_segment(x, y, x1, y1, -1, -1, s.cw(), s.ch())) return;
+  }
   int64_t dx = std::abs(x1 - x), dy = -std::abs(y1 - y), sx = x < x1 ? 1 : -1, sy = y < y1 ? 1 : -1, err = dx + dy;
   const int cw = s.cw(), ch = s.ch();
   for (;;) {
