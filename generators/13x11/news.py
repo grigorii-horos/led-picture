@@ -267,11 +267,18 @@ def whale(sc, z, k):
     bg.state(px_of(cells))
     bg.wave(Rect(0, 6, W, 5), "right", speed=2, width=3, colour=L((90, 170, 240)))
     beast = sc.layer("wh-whale", z=z + 1, when=on, fade_ms=0)
-    body = {(1, 0): (60, 75, 100), (2, 0): (60, 75, 100), (0, 1): (60, 75, 100), (1, 1): (230, 235, 240),
-            (2, 1): (230, 235, 240), (3, 1): (60, 75, 100), (4, 0): (60, 75, 100)}
-    sc.obj(sprite_of(sc, {p: L(c) for p, c in body.items()}, 5, 2), beast,
-           Pass([(-6, 9), (1, 6), (4, 3), (7, 3), (10, 6), (14, 9)], 2.6, dir="fwd", pause=Range(800, 1800)), when=on,
-           fade_ms=0, motion="snap")
+    # a bigger whale (owner: it did not read), 7 x 3, head to the right: dark back, white belly, an eye, the tail
+    # fluke up behind; it breaches high, whole above the horizon against the light sky, spray falling off its tail
+    back, belly = (35, 50, 80), (235, 240, 248)
+    body = {(0, 0): back, (2, 0): back, (3, 0): back, (4, 0): back, (5, 0): back,
+            (1, 1): back, (2, 1): back, (3, 1): back, (4, 1): back, (5, 1): (245, 245, 250), (6, 1): back,
+            (2, 2): belly, (3, 2): belly, (4, 2): belly, (5, 2): belly}
+    jump = [(-2, 9), (0, 5), (2, 2), (4, 1), (6, 3), (7, 6), (8, 9)]   # out of the water and back in mid-picture
+    whale_o = sc.obj(sprite_of(sc, {p: L(c) for p, c in body.items()}, 7, 3), beast,
+                     Pass(jump, 3, dir="fwd", pause=Range(800, 1500), flip=False, hidden_ends=True), when=on,
+                     fade_ms=0, motion="snap")
+    sc.particles([L((235, 245, 255)), L((190, 225, 255), .8)], [Plane(beast)], rate=8, velocity=Range(1.5, 3),
+                 life=Range(400, 900), attach=(whale_o, 0, 1), when=on)
     front = sc.layer("wh-front", z=z + 2, when=on, fade_ms=0)
     front.state(px_of(fill(L((25, 95, 185), .95), 0, 7, W - 1, 10)))
     front.wave(Rect(0, 7, W, 1), "right", speed=2.5, width=2, colour=L((200, 230, 255)))
