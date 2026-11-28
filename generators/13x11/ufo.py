@@ -7,10 +7,11 @@ landing on the same spot is a convention, owner).
   come back from the edges and go in, then the two in sight (variables `walk`: rises 12 s, holds 22 s, falls 12 s,
   and `ret` inside it; each alien is a Pass object whose condition opens at its own time; paths start and end
   inside the saucer, hidden by it);
-- the flight (variable `alt`: climb 18 s, hold, descent 18 s; `east`: 0 -> EAST over 30 s while at the top, held
+- the flight (variable `alt`: climb 18 s, hold, descent 18 s; `east`: 0 -> EAST over 45 s while at the top, held
   through the descent and reset unseen on the ground): the field drops away and clouds pass while the sky is still
   blue, then it goes black with a few dim stars; the Moon comes in from the top on the climb; going right, the Moon
-  slides away and Saturn with its rings, Jupiter with its red spot and Neptune pass, each in part (a sheet wider
+  slides away and Saturn (a banded disc), Jupiter with its red spot and Neptune pass one at a time, with empty space
+  between them, each in part (a sheet wider
   than the picture, shifted by `east`); now and then a comet; on the descent they slide up and away, clouds and
   the field come back from below;
 - the Sun is 2 x 2: on the ground where the time of day puts it, on the climb it sinks to the bottom and stays
@@ -26,8 +27,8 @@ from scene import Scene, Range, Pass, ByVar, ByValue                     # noqa:
 import outdoors as od                                                    # noqa: E402
 
 W, H = 13, 11
-ALT, EAST = 40, 56                         # `alt` at the top; how far right the flight goes (px of the space strip)
-CLIMB, CRUISE, DESCENT = 18000, 30000, 18000
+ALT, EAST = 40, 90                         # `alt` at the top; how far right the flight goes (px of the space strip)
+CLIMB, CRUISE, DESCENT = 18000, 45000, 18000
 GROUND_Y = 9                               # the field: rows 9-10, flat (the saucer's legs stand on row 9)
 CLEAR = (0, 0, 0, 0)
 
@@ -148,25 +149,17 @@ def disc(w, h, cx, cy, r, col_at):
     return out
 
 
-def saturn():
-    """19 x 11: a banded planet in a tilted ring (the back of the ring behind the planet, the front over it)"""
-    w, h, cx, cy = 19, 11, 9, 5
+def saturn_disc(r=4.3):
+    """Saturn as a banded disc (owner: no rings), centre-relative cells {(dx, dy): rgba}"""
     bands = [(235, 205, 150), (215, 180, 120), (240, 215, 165), (200, 160, 100)]
-    out = disc(w, h, cx, cy, 3.6, lambda x, y, dx, dy: mix(bands[(y + 1) // 2 % 4], (60, 45, 30), max(0, dx) * .45))
-    for y in range(h):
-        for x in range(w):
-            e = ((x - cx) / 9.2) ** 2 + ((y - cy + (x - cx) * .18) / 2.3) ** 2      # tilted ellipse
-            if not .45 <= e <= 1.0:
-                continue
-            front = (y - cy + (x - cx) * .18) > 0
-            if not front and (x, y) in out and math.hypot(x - cx, y - cy) < 3.4:
-                continue                                                            # behind the planet
-            col = (225, 215, 185) if e < .72 else (175, 160, 130)
-            a = .85 if .5 < e < .95 else .5
-            if e > .62 and e < .68:
-                col, a = (90, 80, 65), .45                                           # the gap in the ring
-            out[(x, y)] = od.lc(col, a)
-    return out, w, h
+    out = {}
+    for y in range(-5, 6):
+        for x in range(-5, 6):
+            a = max(0.0, min(1.0, r - math.hypot(x, y) + .5))
+            if a > .05:
+                c = bands[(y + 5) // 2 % 4]
+                out[(x, y)] = od.lc(mix(c, (60, 45, 30), max(0, -x / r) * .45), a)
+    return out
 
 
 
@@ -268,10 +261,10 @@ def scene():
     psize, pat = (EAST + 20, 15), (-2, -2)
     planets = sc.layer("planets", z=5, when="alt>=1", fade_ms=0, size=psize, at=pat,
                        dy=ByVar("alt", scale=1, offset=-ALT), dx=ByVar("east", scale=-1))
-    sat, sw, shh = saturn()
-    cells = moved(sat, 16, -1)
-    cells.update(moved(jupiter(), 44, 10))
-    cells.update(moved(neptune(), 62, 3))
+    # one at a time, with about half a picture of empty space between them (owner)
+    cells = moved(saturn_disc(), 35, 3)
+    cells.update(moved(jupiter(), 65, 10))
+    cells.update(moved(neptune(), 96, 3))
     planets.state(sheet_px(cells, psize, pat))
 
     # --- comets (z 6), now and then, while out in space
