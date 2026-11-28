@@ -2,7 +2,7 @@
 """News (scene v2, 2026-11-29): the whole picture is a TV screen (no bezel: owner) showing the news, on a loop.
 
 - the anchor (10 s): head and shoulders behind a desk in a blue studio, the mouth moving as they talk, now and
-  then a blink; the channel's logo in the corner, a ticker running along the bottom, and a small box over the
+  then a blink; a still ticker along the bottom, and a small box over the
   shoulder previewing the next story;
 - a burst of static (0.6 s), then a story (18 s), static, the anchor again...
 - eight stories, picked at random but never one of the last two (an event group with no_repeat=2): the weather
@@ -93,9 +93,6 @@ def anchor_layers(sc, z):
     person.flicker([(6, 4)], colours=[L((130, 55, 50)), L((70, 25, 25)), L(SKIN), L((100, 40, 35))],
                    period_ms=Range(140, 260))                                           # talking
     person.flicker([(5, 3), (7, 3)], colours=[L((45, 30, 30))] * 7 + [L(SKIN)], period_ms=Range(2500, 4000))  # blinks
-    logo = sc.layer("logo", z=z + 2, when=on, fade_ms=0)
-    logo.state(px_of({(0, 0): L((220, 30, 30)), (1, 0): L((240, 240, 240)), (2, 0): L((220, 30, 30))}))
-    logo.blink([(2, 0)], on_ms=700, off_ms=500)                                            # the "live" dot
     ticker = sc.layer("ticker", z=z + 2, when=on, fade_ms=0)
     # a still ticker (owner: the running light read as a lamp): a red strip with white dashes like words
     strip = fill(L((150, 20, 25)), 0, 10, W - 1, 10)
