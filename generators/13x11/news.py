@@ -97,8 +97,10 @@ def anchor_layers(sc, z):
     logo.state(px_of({(0, 0): L((220, 30, 30)), (1, 0): L((240, 240, 240)), (2, 0): L((220, 30, 30))}))
     logo.blink([(2, 0)], on_ms=700, off_ms=500)                                            # the "live" dot
     ticker = sc.layer("ticker", z=z + 2, when=on, fade_ms=0)
-    ticker.state(px_of(fill(L((150, 20, 25)), 0, 10, W - 1, 10)))
-    ticker.wave(Rect(0, 10, W, 1), "left", speed=3, width=1, colour=L((255, 240, 230)))
+    # a still ticker (owner: the running light read as a lamp): a red strip with white dashes like words
+    strip = fill(L((150, 20, 25)), 0, 10, W - 1, 10)
+    strip.update({(x, 10): L((235, 225, 220)) for x in (1, 2, 4, 5, 6, 8, 10, 11)})
+    ticker.state(px_of(strip))
     # the preview box (4 x 3, top right) showing the next story
     box = sc.layer("preview", z=z + 3, when=on, fade_ms=0)
     for k, icon in enumerate(PREVIEWS):
