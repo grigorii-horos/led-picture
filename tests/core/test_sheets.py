@@ -577,6 +577,59 @@ def test_a_rect_area_wider_than_256_spawns_over_its_whole_width(tmp_path, lpsim)
     assert max(xs) > 500 and len([x for x in xs if x >= 256]) > 100
 
 
+def test_objects_are_clipped_to_their_sheet(tmp_path, lpsim):
+    sc = Scene(13, 11, margin=0, seed=1)
+    lay = sc.layer("tile", size=(5, 5), at=(4, 3))
+    lay.state([CLEAR] * 25)
+    sc.obj(sc.sprite(DOT, 100), lay, Hover([(6, 5)], speed=10, dwell=300, leave_chance=1, away=60000), motion="snap")
+    tr = lpsim.trace(write(tmp_path, sc), "--ms", 5000, "--every", 100)
+    for f in tr:
+        assert all(4 <= x < 9 and 3 <= y < 8 for x, y in lit_at(f, 13)), (f["t"], lit_at(f, 13))
+    assert not lit_at(tr[-1], 13)                                     # away: unseen, not parked beside the tile
+    # particles and lines too
+    sc = Scene(13, 11, margin=0, seed=1)
+    lay = sc.layer("tile", size=(5, 5), at=(4, 3))
+    lay.state([CLEAR] * 25)
+    sc.line((-3, 2), (8, 2), (0, 240, 0, 255), lay)
+    sc.particles([(0, 240, 0, 255)], [Plane(lay)], rate=20, velocity=4, max_alive=32)
+    for f in lpsim.trace(write(tmp_path, sc), "--ms", 3000, "--every", 100):
+        assert all(4 <= x < 9 and 3 <= y < 8 for x, y in lit_at(f, 13)), (f["t"], lit_at(f, 13))
+
+
+def test_an_object_half_over_a_fractional_sheet_edge_is_half_drawn(tmp_path, lpsim):
+    sc = Scene(6, 1, margin=0, seed=1)
+    sc.layer("bg").state([(0, 0, 0, 255)] * 6)
+    lay = sc.layer("tile", size=(3, 1), at=(2, 0), dx=0.5)          # the sheet covers canvas x 2.5 .. 5.5
+    lay.state([CLEAR] * 3)
+    sc.obj(sc.sprite(DOT, 100), lay, Still((1.5, 0)))               # canvas x 1.5 + 0.5 = 2: half inside the sheet
+    g = green(lpsim.trace(write(tmp_path, sc))[0], 6)[0]
+    assert abs(g[2] - 120 * 256) <= 2 * 256 and g[1] == 0
+
+
+def test_a_long_strip_buffers_only_its_window(tmp_path, lpsim):
+    def needed(sw):
+        sc = Scene(13, 11, seed=1)
+        lay = sc.layer("strip", size=(sw, 15), dx=ByValue("p", {0: 0, 1000: -1000}))
+        lay.state([(9, 9, 9, 255)] * (sw * 15))
+        lay.sway([(x, 3) for x in range(-2, sw - 2, 7)], 2, 900)
+        lay.flicker(Rect(-2, 5, sw, 1), strength=0.4)
+        p = write(tmp_path, sc, f"n{sw}.lps")
+        r = lpsim(p, "--needed")
+        import json
+        return json.loads(r.stdout)
+    small, big = needed(100), needed(1000)
+    assert small["needed"] == small["measured"] and big["needed"] == big["measured"]
+    # the buffer is the window's columns, not the strip's: 900 more columns cost only the modifiers' own state
+    assert big["block"] < 100 * 1024
+    # a swaying pixel just left of the window (sheet column 34, the window starts at 36) still swings into view
+    sc = Scene(4, 1, margin=0, seed=1)
+    lay = sc.layer("strip", size=(1000, 1), at=(0, 0), dx=-36)
+    lay.state([(240, 0, 0, 255) if x == 34 else CLEAR for x in range(1000)])
+    lay.sway([(34, 0)], 2.5, 1000)
+    tr = lpsim.trace(write(tmp_path, sc), "--ms", 2000, "--every", 50)
+    assert max(f["px"][0] for f in tr) > 100 * 256
+
+
 def test_a_huge_offset_does_not_overflow(tmp_path, lpsim):
     sc = Scene(4, 1, margin=0, seed=1)
     sc.var("v", 0)

@@ -43,14 +43,16 @@ void mods_init(const Scene &s, uint32_t seed, const Values &vals, std::vector<Mo
 void mods_eval(const Scene &s, const Values &vals, std::vector<ModRT> &rt);   // refresh cur[]
 void mods_step(const Scene &s, std::vector<ModRT> &rt, uint32_t dt_ms);
 
-// Apply modifier `m` (not glow) to row y of its layer: A (alpha sum, scale 255*65536) and S (3 colour
-// sums per pixel, same scale x colour) of cw pixels; vis = the layer fade (0..65536). tmp: 4*cw uint64.
+// Apply modifier `m` (not glow) to row y of its layer (cw = the row's full width): A (alpha sum, scale 255*65536) and
+// S (3 colour sums per pixel, same scale x colour) hold only its columns [c0, c1) (A[0] is column c0); pixels outside
+// them are left alone; vis = the layer fade (0..65536). tmp: 4*(c1 - c0) uint64.
 void mod_apply_row(const Mod &m, const ModRT &rt, int cw, int y, uint32_t vis, uint64_t *A, uint64_t *S,
-                   uint64_t *tmp);
+                   uint64_t *tmp, int c0, int c1);
 
-// Vertical sway over the sheet rows [lo, hi) held in A / S (sw wide, row lo first): each targeted pixel of those rows
+// Vertical sway over the sheet rows [lo, hi) held in A / S (the columns [c0, c1) of a sheet sw wide, row lo first):
+// each targeted pixel of those rows and columns
 // is lifted out and put back at y + amp * sin, split between two rows of its column.
-void mod_sway_y(const Mod &m, ModRT &rt, int sw, int lo, int hi, uint64_t *A, uint64_t *S);
+void mod_sway_y(const Mod &m, ModRT &rt, int sw, int lo, int hi, uint64_t *A, uint64_t *S, int c0, int c1);
 
 // Glow: add light from the composed canvas pixels of `m` to their neighbours (8.8 RGB, cw x ch). The targets are
 // sheet pixels (sheet width sw); sheet pixel (x, y) is canvas (x + ix, y + iy), the whole-pixel part of the offset.

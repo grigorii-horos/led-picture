@@ -6,6 +6,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include <algorithm>
 #include <vector>
 
 #include "lp_format.h"
@@ -50,8 +51,24 @@ void objs_step(const Scene &s, const Values &v, uint32_t mask, std::vector<ObjRT
 void objs_draw_layer(const Scene &s, const std::vector<ObjRT> &rt, const Values &v, int layer, uint32_t lvis,
                      uint16_t *canvas);
 unsigned objs_alive(const ObjRT &r);
+// The canvas rectangle a layer's sheet covers now ([x0, x1) x [y0, y1), q8, fractional edges): what is drawn for the
+// layer (objects, trails, lines, particles) is clipped to it, a pixel on a fractional edge by its covered share.
+// `full`: it covers the whole canvas (no clipping, the drawing is exactly as without it).
+struct SheetClip {
+  int64_t x0 = 0, y0 = 0, x1 = 0, y1 = 0;
+  bool full = true;
+  uint32_t cover(int64_t X, int64_t Y) const {  // the share of canvas pixel (X, Y) inside, 0..65536
+    if (full) return 65536;
+    int64_t ox = std::min(x1, (X + 1) * 256) - std::max(x0, X * 256), oy = std::min(y1, (Y + 1) * 256) - std::max(y0, Y * 256);
+    return ox <= 0 || oy <= 0 ? 0 : (uint32_t) (ox * oy);
+  }
+};
+SheetClip sheet_clip(const Scene &s, const Layer &l, int32_t lx, int32_t ly);
+
 // One blended contribution to a canvas pixel (A = sum weight*alpha, scale 255*65536; S = same x colour), shared
 // with the particle drawing.
 void obj_blend_px(uint16_t *d, uint64_t A, const uint64_t *S, uint8_t mode);
+// the same, scaled first by a clip cover (0..65536; 65536 changes nothing)
+void obj_blend_px_clip(uint16_t *d, uint64_t A, const uint64_t *S, uint8_t mode, uint32_t cover);
 
 }  // namespace lp

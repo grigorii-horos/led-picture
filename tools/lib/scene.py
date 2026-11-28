@@ -275,6 +275,7 @@ class Layer:
         self.states = []  # (cond, fade_ms, rgba bytes of the whole sheet)
         self.mods = []    # (kind, bytes after the layer index): pixel modifiers, in file order
         self.sway_y = False   # a vertical sway (the core then uses the sheet buffer)
+        self.xpad = 0         # how far a sideways sway can bring a pixel into the window (the buffered sheet columns)
 
     @property
     def canvas_sheet(self):
@@ -406,6 +407,16 @@ class Layer:
         s._check_param(amp_px, True)
         s._check_param(period_ms, True)
         self.sway_y |= axis == "y"
+        if axis == "x":
+            if isinstance(amp_px, Range):
+                a = max(abs(amp_px.lo), abs(amp_px.hi))
+            elif isinstance(amp_px, ByValue):
+                a = max([0] + [abs(v) for _, v in amp_px.points])
+            elif isinstance(amp_px, ByVar):
+                a = self.sw            # unknown here: the core bounds it by the variable's events
+            else:
+                a = abs(amp_px)
+            self.xpad = min(self.sw, max(self.xpad, math.ceil(a) + 1))
         return self._mod(MOD_SWAY, pixels, s._param(amp_px), s._param(period_ms), b"\x01" if axis == "y" else b"")
 
     def glow(self, pixels, radius=1, strength=0.0):
@@ -1244,7 +1255,8 @@ class Scene:
         us += len(dyn) * t["dynamic_layer"]
         for layer in self.layers:      # a sheet-path layer also mixes the sheet rows under the window into its buffer
             if self._sheet_path(layer):
-                us += layer.sw * min(layer.sh, self.ch + 1) * t["pixel_layer"]
+                cols = min(layer.sw, self.cw + 1 + 2 * layer.xpad)     # the window's columns plus the sway pad
+                us += cols * min(layer.sh, self.ch + 1) * t["pixel_layer"]
         if crosstalk:
             us += c * XT_PASSES * t["xt_pass"]
         return us

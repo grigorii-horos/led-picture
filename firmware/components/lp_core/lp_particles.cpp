@@ -402,7 +402,7 @@ namespace {
 
 // A square of side `size` (q8 px) at (x, y) q8: every canvas pixel takes its covered area as weight.
 void draw_box(uint16_t *canvas, int cw, int ch, int64_t x, int64_t y, int64_t size, const uint8_t *col, uint64_t pa,
-              uint64_t alpha, uint8_t blend) {
+              uint64_t alpha, uint8_t blend, const SheetClip &clip) {
   if (size <= 0 || !pa || !alpha) return;
   int64_t x1 = x + size, y1 = y + size;
   for (int64_t Y = y >> 8; Y <= (y1 - 1) >> 8; Y++) {
@@ -414,7 +414,8 @@ void draw_box(uint16_t *canvas, int cw, int ch, int64_t x, int64_t y, int64_t si
       uint64_t A = (uint64_t) (ox * oy) * pa * alpha / ONE;
       if (!A) continue;
       uint64_t S[3] = {A * col[0], A * col[1], A * col[2]};
-      obj_blend_px(canvas + ((size_t) Y * cw + X) * 3, A, S, blend);
+      uint32_t cv = clip.cover(X, Y);
+      if (cv) obj_blend_px_clip(canvas + ((size_t) Y * cw + X) * 3, A, S, blend, cv);
     }
   }
 }
@@ -429,6 +430,7 @@ void parts_draw_layer(const Scene &s, const PartRT &rt, const Values &v, int lay
   const int cw = s.cw(), ch = s.ch();
   int32_t lox, loy;  // canvas = sheet + the layer's offset
   layer_offset(s.layers[layer], v, lox, loy);
+  const SheetClip clip = sheet_clip(s, s.layers[layer], lox, loy);  // drawn only where the sheet is
   for (const SurfRT &sf : rt.surf)
     for (const Lying &l : sf.pool) {
       if (l.state == LY_FREE) continue;
@@ -437,7 +439,7 @@ void parts_draw_layer(const Scene &s, const PartRT &rt, const Values &v, int lay
       if (P.layer != layer) continue;
       uint64_t alpha = (uint64_t) l.vis * lvis / ONE;
       draw_box(canvas, cw, ch, (int64_t) l.x * 256 + lox, (int64_t) l.y * 256 + loy, P.size, S.col + 4 * l.col,
-               part_alpha(S.col + 4 * l.col, P), alpha, S.blend);
+               part_alpha(S.col + 4 * l.col, P), alpha, S.blend, clip);
     }
   for (size_t i = 0; i < s.psrcs.size(); i++) {
     const PSrc &S = s.psrcs[i];
@@ -458,7 +460,7 @@ void parts_draw_layer(const Scene &s, const PartRT &rt, const Values &v, int lay
       y += loy;
       if (S.motion == MOTION_SNAP) { x = (int64_t) cell(x) * 256; y = (int64_t) cell(y) * 256; }
       const uint8_t *col = S.col + 4 * p.col;
-      draw_box(canvas, cw, ch, x, y, P.size, col, part_alpha(col, P), alpha, S.blend);
+      draw_box(canvas, cw, ch, x, y, P.size, col, part_alpha(col, P), alpha, S.blend, clip);
     }
   }
 }

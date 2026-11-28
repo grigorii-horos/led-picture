@@ -280,8 +280,14 @@ void blend_px(uint16_t *d, uint64_t A, const uint64_t *S, uint8_t mode) {
 
 // The sprite phase laid over the canvas at (px, py) q8: whole pixels (snap) or bilinear, the premultiplied
 // sprite resampled so a solid interior stays solid; weights (1-|dx|)(1-|dy|).
+void blend_clip(uint16_t *d, uint64_t A, const uint64_t *S, uint8_t mode, uint32_t cover) {
+  if (cover >= 65536) { blend_px(d, A, S, mode); return; }
+  uint64_t s2[3] = {S[0] * cover >> 16, S[1] * cover >> 16, S[2] * cover >> 16};
+  blend_px(d, A * cover >> 16, s2, mode);
+}
+
 void draw_sprite(uint16_t *canvas, int cw, int ch, const Sprite &sp, int phase, const uint8_t *tint, bool mirror,
-                 bool mirror_y, int64_t px, int64_t py, bool snap, uint32_t alpha, uint8_t blend) {
+                 bool mirror_y, int64_t px, int64_t py, bool snap, uint32_t alpha, uint8_t blend, const SheetClip &clip) {
   int64_t x0 = snap ? rnd(px) : px >> 8, y0 = snap ? rnd(py) : py >> 8;
   int fx = snap ? 0 : (int) (px & 255), fy = snap ? 0 : (int) (py & 255);
   const uint8_t *img = sp.rgba.data() + (size_t) phase * sp.w * sp.h * 4;
@@ -305,7 +311,9 @@ void draw_sprite(uint16_t *canvas, int cw, int ch, const Sprite &sp, int phase, 
           for (int c = 0; c < 3; c++) S[c] += w * pa * ((uint32_t) p[c] * tint[c] / 255);
         }
       }
-      if (A) blend_px(canvas + ((size_t) Y * cw + X) * 3, A, S, blend);
+      if (!A) continue;
+      uint32_t cv = clip.cover(X, Y);
+      if (cv) blend_clip(canvas + ((size_t) Y * cw + X) * 3, A, S, blend, cv);
     }
   }
 }
@@ -355,7 +363,7 @@ bool anchor_pos(const Scene &s, const std::vector<ObjRT> &rt, const Values &v, c
 }
 
 void draw_line(const Scene &s, const std::vector<ObjRT> &rt, const Values &v, const Line &l, int32_t lx, int32_t ly,
-               uint32_t lvis, uint16_t *canvas) {
+               uint32_t lvis, uint16_t *canvas, const SheetClip &clip) {
   int64_t ax, ay, bx, by;
   uint32_t vis = ONE;
   if (!anchor_pos(s, rt, v, l.a, lx, ly, ax, ay, vis) || !anchor_pos(s, rt, v, l.b, lx, ly, bx, by, vis)) return;
@@ -374,7 +382,10 @@ void draw_line(const Scene &s, const std::vector<ObjRT> &rt, const Values &v, co
   int64_t dx = std::abs(x1 - x), dy = -std::abs(y1 - y), sx = x < x1 ? 1 : -1, sy = y < y1 ? 1 : -1, err = dx + dy;
   const int cw = s.cw(), ch = s.ch();
   for (;;) {
-    if (x >= 0 && x < cw && y >= 0 && y < ch) blend_px(canvas + ((size_t) y * cw + x) * 3, A, S, BLEND_NORMAL);
+    if (x >= 0 && x < cw && y >= 0 && y < ch) {
+      uint32_t cv = clip.cover(x, y);
+      if (cv) blend_clip(canvas + ((size_t) y * cw + x) * 3, A, S, BLEND_NORMAL, cv);
+    }
     if (x == x1 && y == y1) break;
     int64_t e2 = 2 * err;
     if (e2 >= dy) { err += dy; x += sx; }
@@ -385,6 +396,19 @@ void draw_line(const Scene &s, const std::vector<ObjRT> &rt, const Values &v, co
 }  // namespace
 
 void obj_blend_px(uint16_t *d, uint64_t A, const uint64_t *S, uint8_t mode) { blend_px(d, A, S, mode); }
+void obj_blend_px_clip(uint16_t *d, uint64_t A, const uint64_t *S, uint8_t mode, uint32_t cover) {
+  blend_clip(d, A, S, mode, cover);
+}
+
+SheetClip sheet_clip(const Scene &s, const Layer &l, int32_t lx, int32_t ly) {
+  SheetClip c;
+  c.x0 = lx;
+  c.y0 = ly;
+  c.x1 = (int64_t) lx + (int64_t) l.sw * 256;
+  c.y1 = (int64_t) ly + (int64_t) l.sh * 256;
+  c.full = c.x0 <= 0 && c.y0 <= 0 && c.x1 >= (int64_t) s.cw() * 256 && c.y1 >= (int64_t) s.ch() * 256;
+  return c;
+}
 
 unsigned objs_alive(const ObjRT &r) {
   unsigned n = 0;
@@ -438,8 +462,9 @@ void objs_draw_layer(const Scene &s, const std::vector<ObjRT> &rt, const Values 
   const int cw = s.cw(), ch = s.ch();
   int32_t lx, ly;
   layer_offset(s.layers[layer], v, lx, ly);
+  const SheetClip clip = sheet_clip(s, s.layers[layer], lx, ly);
   for (const Line &l : s.lines)
-    if (l.layer == layer) draw_line(s, rt, v, l, lx, ly, lvis, canvas);
+    if (l.layer == layer) draw_line(s, rt, v, l, lx, ly, lvis, canvas, clip);
   for (size_t i = 0; i < s.objs.size(); i++) {
     const Obj &o = s.objs[i];
     if (o.layer != layer) continue;
@@ -452,9 +477,10 @@ void objs_draw_layer(const Scene &s, const std::vector<ObjRT> &rt, const Values 
       if (in.has_trail) {
         uint32_t ta = (uint32_t) ((uint64_t) alpha * (in.trail_ms - in.trail_age) / (3ull * in.trail_ms));
         draw_sprite(canvas, cw, ch, sp, ph, in.tint, in.mirror, in.mirror_y, (int64_t) in.tx * 256 + lx,
-                    (int64_t) in.ty * 256 + ly, true, ta, o.blend);
+                    (int64_t) in.ty * 256 + ly, true, ta, o.blend, clip);
       }
-      draw_sprite(canvas, cw, ch, sp, ph, in.tint, in.mirror, in.mirror_y, in.x + lx, in.y + ly, snap, alpha, o.blend);
+      draw_sprite(canvas, cw, ch, sp, ph, in.tint, in.mirror, in.mirror_y, in.x + lx, in.y + ly, snap, alpha, o.blend,
+                  clip);
     }
   }
 }

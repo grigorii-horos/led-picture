@@ -188,13 +188,19 @@ void mods_step(const Scene &s, std::vector<ModRT> &rt, uint32_t dt) {
 }
 
 void mod_apply_row(const Mod &m, const ModRT &r, int cw, int y, uint32_t vis, uint64_t *A, uint64_t *S,
-                   uint64_t *tmp) {
-  const size_t b = r.rowstart[y], e = r.rowstart[y + 1];
+                   uint64_t *tmp, int c0, int c1) {
+  size_t b = r.rowstart[y], e = r.rowstart[y + 1];
   if (b == e) return;
+  if (c0 > 0 || c1 < cw) {  // only the targeted pixels of columns [c0, c1) (sorted by x within the row)
+    const uint32_t row = (uint32_t) y * cw;
+    b = (size_t) (std::lower_bound(m.px.begin() + b, m.px.begin() + e, row + (uint32_t) c0) - m.px.begin());
+    e = (size_t) (std::lower_bound(m.px.begin() + b, m.px.begin() + e, row + (uint32_t) c1) - m.px.begin());
+    if (b == e) return;
+  }
   if (m.kind == MOD_SWAY) {
     size_t cnt = 0;                      // lift the pixels out of the row, then drop them at x + offset
     for (size_t i = b; i < e; i++, cnt++) {
-      int x = (int) (m.px[i] % cw);
+      int x = (int) (m.px[i] % cw) - c0;
       tmp[cnt * 4] = A[x];
       tmp[cnt * 4 + 1] = S[x * 3];
       tmp[cnt * 4 + 2] = S[x * 3 + 1];
@@ -203,7 +209,7 @@ void mod_apply_row(const Mod &m, const ModRT &r, int cw, int y, uint32_t vis, ui
     }
     cnt = 0;
     for (size_t i = b; i < e; i++, cnt++) {
-      int x = (int) (m.px[i] % cw);
+      int x = (int) (m.px[i] % cw) - c0;
       int64_t off = (int64_t) val(m, r, 0, i) * sin_q15(r.ps[i].ph1) >> 15;   // q8 px
       int64_t pos = (int64_t) x * 256 + off;
       int64_t x0 = pos >> 8;
@@ -211,7 +217,7 @@ void mod_apply_row(const Mod &m, const ModRT &r, int cw, int y, uint32_t vis, ui
       for (int t = 0; t < 2; t++) {
         int64_t xx = x0 + t;
         uint32_t w = t ? f : 256 - f;
-        if (xx < 0 || xx >= cw || !w) continue;
+        if (xx < 0 || xx >= c1 - c0 || !w) continue;
         A[xx] += tmp[cnt * 4] * w >> 8;
         for (int c = 0; c < 3; c++) S[xx * 3 + c] += tmp[cnt * 4 + 1 + c] * w >> 8;
       }
@@ -219,7 +225,7 @@ void mod_apply_row(const Mod &m, const ModRT &r, int cw, int y, uint32_t vis, ui
     return;
   }
   for (size_t i = b; i < e; i++) {
-    int x = (int) (m.px[i] % cw);
+    int x = (int) (m.px[i] % cw) - c0;
     uint64_t &a = A[x];
     uint64_t *s = S + x * 3;
     if (m.kind == MOD_FLICKER) {
@@ -262,19 +268,22 @@ void mod_apply_row(const Mod &m, const ModRT &r, int cw, int y, uint32_t vis, ui
   }
 }
 
-void mod_sway_y(const Mod &m, ModRT &r, int sw, int lo, int hi, uint64_t *A, uint64_t *S) {
+void mod_sway_y(const Mod &m, ModRT &r, int sw, int lo, int hi, uint64_t *A, uint64_t *S, int c0, int c1) {
   const size_t b = r.rowstart[lo], e = r.rowstart[hi];
+  const int bw = c1 - c0;
   uint64_t *t = r.lift.data();
   for (size_t i = b; i < e; i++) {  // lift the pixels out of the rows, then drop them at y + offset
-    const int x = (int) (m.px[i] % sw), y = (int) (m.px[i] / sw);
-    const size_t at = (size_t) (y - lo) * sw + x;
+    const int x = (int) (m.px[i] % sw) - c0, y = (int) (m.px[i] / sw);
+    if (x < 0 || x >= bw) continue;
+    const size_t at = (size_t) (y - lo) * bw + x;
     uint64_t *q = t + (i - b) * 4;
     q[0] = A[at];
     for (int c = 0; c < 3; c++) q[1 + c] = S[at * 3 + c];
     A[at] = S[at * 3] = S[at * 3 + 1] = S[at * 3 + 2] = 0;
   }
   for (size_t i = b; i < e; i++) {
-    const int x = (int) (m.px[i] % sw), y = (int) (m.px[i] / sw);
+    const int x = (int) (m.px[i] % sw) - c0, y = (int) (m.px[i] / sw);
+    if (x < 0 || x >= bw) continue;
     int64_t off = (int64_t) val(m, r, 0, i) * sin_q15(r.ps[i].ph1) >> 15;   // q8 px
     int64_t pos = (int64_t) y * 256 + off, y0 = pos >> 8;
     uint32_t f = (uint32_t) (pos & 255);
@@ -283,7 +292,7 @@ void mod_sway_y(const Mod &m, ModRT &r, int sw, int lo, int hi, uint64_t *A, uin
       int64_t yy = y0 + k;
       uint32_t w = k ? f : 256 - f;
       if (yy < lo || yy >= hi || !w) continue;
-      const size_t at = (size_t) (yy - lo) * sw + x;
+      const size_t at = (size_t) (yy - lo) * bw + x;
       A[at] += q[0] * w >> 8;
       for (int c = 0; c < 3; c++) S[at * 3 + c] += q[1 + c] * w >> 8;
     }

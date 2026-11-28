@@ -92,8 +92,8 @@ class Player {
     std::vector<char> lsheet;  // per layer: composed through the sheet buffer (else the row path)
     std::vector<Seg> plan;
     std::vector<std::pair<size_t, size_t>> runs;  // items [first, last) of each static run
-    size_t sheet_px = 0;  // the sheet buffer: the most pixels a sheet-path layer needs (min(sh, ch + 1) x sw)
-    size_t row_w = 0;     // the widest row a modifier works on (the canvas or a sheet): sway scratch
+    size_t sheet_px = 0;  // the sheet buffer: the most a sheet-path layer needs, min(sh, ch + 1) x sheet_cols()
+    size_t row_w = 0;     // the widest row a modifier works on (the canvas or a buffered sheet row): sway scratch
   };
   static void plan_stack(const Scene &s, Stack &st);
 
@@ -103,7 +103,11 @@ class Player {
   void mix_row(const Layer &l, const LayerRT &r, int y, int32_t dy, uint64_t *A, uint64_t *S) const;
   // The sheet path: the sheet rows under the canvas window (with the layer's modifiers applied) into the sheet
   // buffer, then a canvas row resampled from it (bilinear by the offset).
-  void fill_sheet(size_t li, int32_t offy, bool mods);
+  void fill_sheet(size_t li, int32_t offx, int32_t offy, bool mods);
+  // the sheet columns a sheet-path layer buffers: the window's cw + 1 plus its sway pad either side, at most sw
+  static int sheet_cols(const Scene &s, const Layer &l) {
+    return (int) std::min<int64_t>(l.sw, (int64_t) s.cw() + 1 + 2 * (int64_t) l.xpad);
+  }
   void sheet_row(size_t li, int32_t offx, int32_t offy, int y, uint64_t *A, uint64_t *S) const;
   // canvas row y of layer li (either path) as premultiplied sums; layer_begin before the first row
   void layer_begin(size_t li, int32_t offx, int32_t offy, bool mods);
@@ -129,8 +133,8 @@ class Player {
   PartRT parts_;
   std::vector<char> lobj_;  // per layer: it holds objects or lines (dynamic)
   std::vector<char> lsheet_;  // per layer: composed through the sheet buffer
-  std::vector<uint64_t> shA_, shS_;  // the sheet buffer: alpha and colour sums of the rows [sh_lo_, sh_hi_)
-  int sh_lo_ = 0, sh_hi_ = 0;
+  std::vector<uint64_t> shA_, shS_;  // the sheet buffer: sums of rows [sh_lo_, sh_hi_) x columns [sh_c0_, sh_c1_)
+  int sh_lo_ = 0, sh_hi_ = 0, sh_c0_ = 0, sh_c1_ = 0;
   std::vector<uint64_t> rowA_, rowS_, rowT_;  // one row of a layer: alpha, colour sums, sway scratch
   bool mods_ready_ = false, has_dyn_ = false;
   void (*tick_)() = nullptr;

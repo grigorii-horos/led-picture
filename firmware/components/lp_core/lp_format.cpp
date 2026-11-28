@@ -749,6 +749,27 @@ bool check_refs(Scene &s, std::string &err) {
     if (p.kind == 1 && p.fade_ms > 0) p.slot = (int16_t) (slots < MAX_FADES ? slots++ : (ok = false, -1));
   });
   if (!ok) return fail(err, "param names an unknown variable (or more than 64 fading params)");
+  // the sheet path mixes only the columns under the window plus how far a sideways sway can bring a pixel in
+  auto amax = [&](const Param &p) -> int64_t {  // the largest |value| the param can take (q8)
+    auto ab = [](int64_t v) { return v < 0 ? -v : v; };
+    if (p.kind == 0) return ab(p.c);
+    if (p.kind == 2) return std::max(ab(p.lo), ab(p.hi));
+    if (p.kind == 3) {  // linear in the variable, which stays between its rest and the highest `to` of its events
+      int64_t lo = s.vars[p.vi].rest, hi = lo;
+      for (const Event &e : s.events)
+        if (e.var == p.vi) hi = std::max<int64_t>(hi, e.to);
+      return std::max(ab(p.offset + (lo * p.scale >> 8)), ab(p.offset + (hi * p.scale >> 8)));
+    }
+    int64_t m = 0;  // by value: one of its points, or 0 (no match)
+    for (const Param::Pt &pt : p.pts) m = std::max(m, ab(pt.res));
+    return m;
+  };
+  for (const Mod &m : s.mods) {
+    if (m.kind != MOD_SWAY || m.axis != 0) continue;
+    Layer &l = s.layers[m.layer];
+    int64_t pad = (amax(m.p[0]) + 255) / 256 + 1;
+    l.xpad = (int32_t) std::min<int64_t>(l.sw, std::max<int64_t>(l.xpad, pad));
+  }
   return true;
 }
 

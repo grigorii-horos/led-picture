@@ -54,6 +54,7 @@ struct Layer {
   Param dx;                 // horizontal pixel offset (q8)
   uint16_t sw = 0, sh = 0;  // the sheet (the parser sets the canvas when the record has none)
   int16_t ox = 0, oy = 0;   // canvas position of the sheet's top-left pixel
+  int32_t xpad = 0;         // set at load: the most px a sideways sway of the layer moves a pixel (+1), at most sw
   std::vector<MapState> states;
 };
 

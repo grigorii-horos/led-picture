@@ -80,8 +80,9 @@ void Player::plan_stack(const Scene &sc, Stack &st) {
     bool still = l.dy.kind == 0 && !l.dy.c;
     st.lsheet[i] = !sc.canvas_sheet(l) || (mods && (!still || swy));
     if (!st.lsheet[i]) continue;
-    st.sheet_px = std::max(st.sheet_px, (size_t) std::min<int>(l.sh, sc.ch() + 1) * l.sw);
-    if (mods) st.row_w = std::max(st.row_w, (size_t) l.sw);
+    const size_t cols = (size_t) sheet_cols(sc, l);
+    st.sheet_px = std::max(st.sheet_px, (size_t) std::min<int>(l.sh, sc.ch() + 1) * cols);
+    if (mods) st.row_w = std::max(st.row_w, cols);
   }
   auto dynamic = [&](const Item &it) {
     return it.kind == 2 || (it.kind == 0 && (!st.lmods[it.idx].empty() || st.lobj[it.idx]));
@@ -209,7 +210,7 @@ void Player::load_scene(Scene &&s) {
   rowT_.assign(st.row_w * 4, 0);
   shA_.assign(st.sheet_px, 0);
   shS_.assign(st.sheet_px * 3, 0);
-  sh_lo_ = sh_hi_ = 0;
+  sh_lo_ = sh_hi_ = sh_c0_ = sh_c1_ = 0;
   mods_alloc(scene_, mrt_);
   objs_alloc(scene_, objs_);
   events_alloc(scene_, evs_);
@@ -364,23 +365,27 @@ void Player::mix_row(const Layer &l, const LayerRT &r, int y, int32_t dy, uint64
 }
 
 // The sheet path, first half: the sheet rows that canvas rows 0 .. ch-1 sample (ch + 1 of them, fewer at the sheet's
-// edges) mixed into the sheet buffer, then the layer's modifiers applied to them in file order.
-void Player::fill_sheet(size_t li, int32_t offy, bool mods) {
+// edges), only the columns the window samples plus the sway pad either side, mixed into the sheet buffer, then the
+// layer's modifiers applied to them in file order.
+void Player::fill_sheet(size_t li, int32_t offx, int32_t offy, bool mods) {
   const Layer &l = scene_.layers[li];
   const LayerRT &r = rt_[li];
   const int sw = l.sw, sh = l.sh;
-  const int64_t r0 = (-(int64_t) offy) >> 8;  // the sheet row under canvas row 0 (floor)
+  const int64_t r0 = (-(int64_t) offy) >> 8, x0 = (-(int64_t) offx) >> 8;  // the sheet row / column under canvas 0
   sh_lo_ = (int) std::max<int64_t>(0, std::min<int64_t>(r0, sh));
   sh_hi_ = (int) std::max<int64_t>(0, std::min<int64_t>(r0 + scene_.ch() + 1, sh));
+  sh_c0_ = (int) std::max<int64_t>(0, std::min<int64_t>(x0 - l.xpad, sw));
+  sh_c1_ = (int) std::max<int64_t>(0, std::min<int64_t>(x0 + scene_.cw() + 1 + l.xpad, sw));
+  const int bw = sh_c1_ - sh_c0_;
   for (int sy = sh_lo_; sy < sh_hi_; sy++) {
-    uint64_t *A = shA_.data() + (size_t) (sy - sh_lo_) * sw, *S = shS_.data() + (size_t) (sy - sh_lo_) * sw * 3;
-    std::fill(A, A + sw, 0);
-    std::fill(S, S + (size_t) sw * 3, 0);
+    uint64_t *A = shA_.data() + (size_t) (sy - sh_lo_) * bw, *S = shS_.data() + (size_t) (sy - sh_lo_) * bw * 3;
+    std::fill(A, A + bw, 0);
+    std::fill(S, S + (size_t) bw * 3, 0);
     for (size_t k = 0; k < l.states.size(); k++) {
       uint32_t wk = (uint32_t) ((uint64_t) r.w[k] * r.vis / ONE);
       if (!wk) continue;
-      const uint8_t *p = l.states[k].rgba.data() + (size_t) sy * sw * 4;
-      for (int x = 0; x < sw; x++, p += 4) {
+      const uint8_t *p = l.states[k].rgba.data() + ((size_t) sy * sw + sh_c0_) * 4;
+      for (int x = 0; x < bw; x++, p += 4) {
         uint64_t wa = (uint64_t) wk * p[3];
         A[x] += wa;
         S[x * 3] += wa * p[0];
@@ -389,24 +394,24 @@ void Player::fill_sheet(size_t li, int32_t offy, bool mods) {
       }
     }
   }
-  if (!mods) return;
+  if (!mods || !bw) return;
   for (uint16_t mi : lmods_[li]) {
     const Mod &m = scene_.mods[mi];
     if (m.kind == MOD_SWAY && m.axis == 1) {
-      mod_sway_y(m, mrt_[mi], sw, sh_lo_, sh_hi_, shA_.data(), shS_.data());
+      mod_sway_y(m, mrt_[mi], sw, sh_lo_, sh_hi_, shA_.data(), shS_.data(), sh_c0_, sh_c1_);
       continue;
     }
     for (int sy = sh_lo_; sy < sh_hi_; sy++)
-      mod_apply_row(m, mrt_[mi], sw, sy, r.vis, shA_.data() + (size_t) (sy - sh_lo_) * sw,
-                    shS_.data() + (size_t) (sy - sh_lo_) * sw * 3, rowT_.data());
+      mod_apply_row(m, mrt_[mi], sw, sy, r.vis, shA_.data() + (size_t) (sy - sh_lo_) * bw,
+                    shS_.data() + (size_t) (sy - sh_lo_) * bw * 3, rowT_.data(), sh_c0_, sh_c1_);
   }
 }
 
 // The sheet path, second half: canvas row y from the sheet buffer, bilinear: canvas (x, y) shows sheet position
 // (x - offx, y - offy) (q8); a tap outside the sheet is transparent.
 void Player::sheet_row(size_t li, int32_t offx, int32_t offy, int y, uint64_t *A, uint64_t *S) const {
-  const Layer &l = scene_.layers[li];
-  const int cw = scene_.cw(), sw = l.sw;
+  (void) li;
+  const int cw = scene_.cw(), bw = sh_c1_ - sh_c0_;
   std::fill(A, A + cw, 0);
   std::fill(S, S + (size_t) cw * 3, 0);
   const int64_t sy = (int64_t) y * 256 - offy, sx = -(int64_t) offx;
@@ -416,14 +421,14 @@ void Player::sheet_row(size_t li, int32_t offx, int32_t offy, int y, uint64_t *A
   for (int ty = 0; ty < 2; ty++) {
     const int64_t row = y0 + ty;
     if (!wy[ty] || row < sh_lo_ || row >= sh_hi_) continue;
-    const uint64_t *ra = shA_.data() + (size_t) (row - sh_lo_) * sw, *rs = shS_.data() + (size_t) (row - sh_lo_) * sw * 3;
+    const uint64_t *ra = shA_.data() + (size_t) (row - sh_lo_) * bw, *rs = shS_.data() + (size_t) (row - sh_lo_) * bw * 3;
     for (int tx = 0; tx < 2; tx++) {
       if (!wx[tx]) continue;
       const uint64_t w = (uint64_t) wy[ty] * wx[tx];
-      // the canvas columns whose tap falls on the sheet: 0 <= x0 + x + tx < sw
-      const int64_t c0 = std::max<int64_t>(0, -(x0 + tx)), c1 = std::min<int64_t>(cw, sw - (x0 + tx));
-      for (int64_t x = c0; x < c1; x++) {
-        const int64_t col = x0 + x + tx;
+      // the canvas columns whose tap falls on the buffered columns: c0 <= x0 + x + tx < c1
+      const int64_t a0 = std::max<int64_t>(0, sh_c0_ - (x0 + tx)), a1 = std::min<int64_t>(cw, sh_c1_ - (x0 + tx));
+      for (int64_t x = a0; x < a1; x++) {
+        const int64_t col = x0 + x + tx - sh_c0_;
         A[x] += ra[col] * w;
         S[x * 3] += rs[col * 3] * w;
         S[x * 3 + 1] += rs[col * 3 + 1] * w;
@@ -438,8 +443,7 @@ void Player::sheet_row(size_t li, int32_t offx, int32_t offy, int y, uint64_t *A
 }
 
 void Player::layer_begin(size_t li, int32_t offx, int32_t offy, bool mods) {
-  (void) offx;
-  if (lsheet_[li]) fill_sheet(li, offy, mods);
+  if (lsheet_[li]) fill_sheet(li, offx, offy, mods);
 }
 
 // Canvas row y of a layer. The row path (a canvas-sized sheet at (0, 0) that does not move sideways, and modifiers
@@ -450,7 +454,7 @@ void Player::layer_row(size_t li, int32_t offx, int32_t offy, int y, bool mods, 
   mix_row(l, rt_[li], y, offy, A, S);
   if (!mods) return;
   for (uint16_t mi : lmods_[li])
-    mod_apply_row(scene_.mods[mi], mrt_[mi], scene_.cw(), y, rt_[li].vis, A, S, rowT_.data());
+    mod_apply_row(scene_.mods[mi], mrt_[mi], scene_.cw(), y, rt_[li].vis, A, S, rowT_.data(), 0, scene_.cw());
 }
 
 // Static runs: fold each run's layers and tints (bottom to top) into K and B per pixel. Over a zero

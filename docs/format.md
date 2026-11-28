@@ -44,7 +44,9 @@ player allocate or loop over.
 
 Line anchors are clamped, not refused: a fixed anchor to its layer's sheet (the canvas for a default layer) plus 16
 pixels around it, an object offset to the canvas size plus 16 either way (`scene.py` refuses anchors past that); when
-drawn, both ends are clamped to a canvas-sized band around the canvas (an object may be far out on its path).
+drawn, a line with an end beyond a canvas-sized band around the canvas (an object far out on its path, a long
+line on a wide sheet) is clipped to the window, one pixel around the canvas, keeping its slope; a line within the
+band is drawn whole (Bresenham, the off-canvas pixels skipped).
 
 **Memory.** `Player::needed(scene)` gives, for a parsed scene and without allocating it, the exact bytes the
 load and the first render allocate (value table, layer state, the static-run buffers, row scratch, modifier
@@ -176,16 +178,23 @@ to an older one.
 **Everything of a layer is in its sheet's coordinates** and moves with it: map states, modifier targets (applied on
 the sheet before it is resampled; a glow's pixels are translated by the whole-pixel part (floor) of the offset),
 objects and their paths and points, the fixed anchors of its lines, particles flying and lying on its planes,
-surfaces, clip frames.
+surfaces, clip frames. **What is drawn for a layer (objects, trails, lines, particles) is clipped to the canvas
+rectangle its sheet covers now**, `[ox + dx, ox + dx + sw) x [oy + dy, oy + dy + sh)`, a pixel on a fractional edge
+by its covered share (blend modes still act on the canvas). So leaving the sheet means leaving sight, also on a sheet
+that does not cover the picture: a Hover that is away, a Pass or a particle past the sheet's edge are not seen. A
+sheet that covers the whole canvas clips nothing.
 
-**Cost.** `scene.py`'s `cost()` adds, for a layer composed through the sheet buffer, its buffered sheet rows
-(`sw x min(sh, ch + 1)` pixels at the per-layer pixel rate); default layers cost as before. `lint()` checks every
+**Cost.** `scene.py`'s `cost()` adds, for a layer composed through the sheet buffer, its buffered pixels
+(`min(sw, cw + 1 + 2 * pad) x min(sh, ch + 1)` at the per-layer pixel rate); default layers cost as before. `lint()` checks every
 pixel of a sheet layer's states (any part may scroll into view), in visible coordinates of the sheet at rest.
 A layer whose sheet is the canvas at (0, 0) and does not move sideways is mixed row by row as before (two
 taps per state for a fractional `dy`), modifiers included while it does not move at all. Any other layer (a sheet of
 another size or place, a `dx`, modifiers on a moving layer, a vertical sway) is mixed through a **sheet buffer** of
-`min(sh, ch + 1) x sw` premultiplied pixels (32 bytes each, sized at load for the largest such layer): only the sheet
-rows the canvas window samples, the modifiers applied to them, then every canvas pixel resampled from four of them.
+`min(sh, ch + 1) x min(sw, cw + 1 + 2 * pad)` premultiplied pixels (32 bytes each, sized at load for the largest such
+layer): only the sheet rows and columns the canvas window samples, plus `pad` columns either side (how far a sideways
+sway of the layer can bring a pixel in: `ceil(max |amp_px|) + 1`, the bound of a `ByVar` taken from the variable's rest
+and its events' `to`; 0 without one), the modifiers applied to them, then every canvas pixel resampled from four of
+them. A long strip thus costs its window, not its length.
 A static sheet layer (no modifiers, objects, particles or clips) is still cached; the cache reads its `dx` like `dy`
 and rebuilds while it moves.
 
@@ -430,7 +439,7 @@ size 1), `snap` rounds to cells. Pixel weights go through the same blend as obje
 **Area:** default (`'canvas'`) the **window of the plane's sheet under the canvas** at the spawn (for a default
 layer the whole canvas incl. the margin, as before): its whole width on its top row (the bottom row for a negative
 velocity; axis 1: its whole height on its left column, the right one for a negative velocity); the spawn column
-(axis 1: row) comes from the deck over the canvas width (height), the window is not clipped to the sheet;
+(axis 1: row) comes from the deck over the canvas width (height), the window is not clipped to the sheet (a particle off the sheet is not drawn: the sheet clip, LAYR);
 `area=Rect(...)` (visible coordinates of the sheet at rest; all planes on layers with the same sheet) a rectangle;
 `attach=(obj, dx, dy)`: the drawn position of a live, visible instance of the object (its sheet position through its
 layer's offset) plus the offset (mirrored like an attached object: `parent width - dx - 1`, and with `flip_y`
