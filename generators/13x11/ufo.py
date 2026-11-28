@@ -358,8 +358,7 @@ def scene():
     aliens = sc.layer("aliens", z=13)
 
     def alien(head, body):
-        return sprite_of(sc, [{(0, 0): od.lc(head), (0, 1): od.lc(body)},
-                              {(0, 0): od.lc(head), (0, 1): od.lc(mix(body, (0, 0, 0), .25))}], 1, 2, phase_ms=350)
+        return sprite_of(sc, {(0, 0): od.lc(head), (0, 1): od.lc(body)}, 1, 2)   # steady, no stepping shimmer (owner)
 
     def timed(path, on, off):
         """the speed that ends the path inside the saucer 0.3 s before the condition closes (it then fades in
