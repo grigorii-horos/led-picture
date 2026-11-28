@@ -30,36 +30,88 @@ void events_init(const Scene &s, uint32_t seed, std::vector<EvRT> &rt) {
     r.rng = stream(seed, (uint32_t) i, 0xE7E70000u);
     r.luck.acc = (int32_t) (r.rng.next() & 0xFFFF) - 32768;   // a rare event may come early too
     r.wait = r.b_every.range(r.rng, s.events[i].every_lo, s.events[i].every_hi);
+    r.lead = (int16_t) i;
+    if (s.events[i].group != 0xFF)
+      for (size_t k = 0; k < i; k++)
+        if (s.events[k].group == s.events[i].group) { r.lead = (int16_t) k; break; }
   }
 }
 
+namespace {
+
+// a group's next firing: one of its members whose condition holds, from a bag of their weights (each member
+// `weight` times per bag), so the shares hold and streaks stay short; -1 when none may fire
+int pick_member(const Scene &s, uint32_t mask, std::vector<EvRT> &rt, size_t lead) {
+  const size_t n = std::min(s.events.size(), rt.size());
+  for (int pass = 0; pass < 2; pass++) {
+    uint32_t total = 0;
+    for (size_t k = lead; k < n; k++)
+      if (rt[k].lead == (int16_t) lead && cond_ok(s.conds, s.events[k].cond, mask)) total += rt[k].left;
+    if (total) {
+      uint32_t x = rt[lead].rng.range(0, total - 1);
+      for (size_t k = lead; k < n; k++) {
+        if (rt[k].lead != (int16_t) lead || !cond_ok(s.conds, s.events[k].cond, mask)) continue;
+        if (x < rt[k].left) { rt[k].left--; return (int) k; }
+        x -= rt[k].left;
+      }
+    }
+    bool any = false;   // the bag is out for the members that may fire now: a new bag
+    for (size_t k = lead; k < n; k++)
+      if (rt[k].lead == (int16_t) lead) { rt[k].left = s.events[k].weight; any |= cond_ok(s.conds, s.events[k].cond, mask); }
+    if (!any) return -1;
+  }
+  return -1;
+}
+
+}  // namespace
+
 bool events_step(const Scene &s, Values &v, uint32_t mask, std::vector<EvRT> &rt, uint32_t dt) {
-  for (size_t i = 0; i < s.events.size() && i < rt.size(); i++) {
+  const size_t n = std::min(s.events.size(), rt.size());
+  // the firings run on
+  for (size_t i = 0; i < n; i++) {
     const Event &e = s.events[i];
     EvRT &r = rt[i];
+    if (!r.phase) continue;
+    uint32_t rem = dt;
+    for (;;) {
+      uint32_t len = phase_len(e, r);
+      if (r.t + rem < len) { r.t += rem; break; }
+      rem -= len - r.t;
+      r.t = 0;
+      if (++r.phase == 4) { r.phase = 0; break; }
+    }
+  }
+  // the schedules: one per event, or one per group (its first event's every, chance, from_end and condition)
+  for (size_t i = 0; i < n; i++) {
+    EvRT &r = rt[i];
+    if (r.lead != (int16_t) i) continue;
+    const Event &e = s.events[i];
     const bool on = cond_ok(s.conds, e.cond, mask);
-    // the schedule runs while the condition holds, also during a firing; a firing due while the previous
-    // one is still going waits for it to finish
-    if (on && r.wait) r.wait = r.wait > dt ? r.wait - dt : 0;
-    if (r.phase) {
-      uint32_t rem = dt;
-      for (;;) {
-        uint32_t len = phase_len(e, r);
-        if (r.t + rem < len) { r.t += rem; break; }
-        rem -= len - r.t;
-        r.t = 0;
-        if (++r.phase == 4) { r.phase = 0; break; }
-      }
-    }
-    if (!r.phase && on && !r.wait) {
-      bool fire = r.luck.roll(r.rng, e.chance);
+    bool busy = false;
+    for (size_t k = i; k < n; k++) busy |= rt[k].lead == (int16_t) i && rt[k].phase;
+    if (r.redraw && !busy) {
+      r.redraw = false;
       r.wait = r.b_every.range(r.rng, e.every_lo, e.every_hi);
-      if (fire) {
-        r.phase = 1;
-        r.t = 0;
-        r.hold = r.b_hold.range(r.rng, e.hold_lo, e.hold_hi);
-      }
+      continue;   // the interval starts now
     }
+    // the schedule counts down while the condition holds (from_end: only between firings); a firing due while
+    // the last one is still going waits for it to finish
+    if (on && r.wait && !(e.from_end && (busy || r.redraw))) r.wait = r.wait > dt ? r.wait - dt : 0;
+    if (busy || r.redraw || !on || r.wait) continue;
+    bool fire = r.luck.roll(r.rng, e.chance);
+    int m = !fire ? -1 : e.group == 0xFF ? (int) i : pick_member(s, mask, rt, i);
+    if (m >= 0 && e.from_end) r.redraw = true;
+    else r.wait = r.b_every.range(r.rng, e.every_lo, e.every_hi);
+    if (m >= 0) {
+      EvRT &f = rt[(size_t) m];
+      f.phase = 1;
+      f.t = 0;
+      f.hold = f.b_hold.range(f.rng, s.events[(size_t) m].hold_lo, s.events[(size_t) m].hold_hi);
+    }
+  }
+  for (size_t i = 0; i < n; i++) {
+    const Event &e = s.events[i];
+    EvRT &r = rt[i];
     const int32_t rest = s.vars[e.var].rest;
     r.c = e.to > rest ? rest + (int32_t) ((int64_t) (e.to - rest) * progress(e, r) >> 16) : rest;
   }

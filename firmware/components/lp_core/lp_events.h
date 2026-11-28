@@ -18,6 +18,9 @@ struct EvRT {
   uint8_t phase = 0;  // 0 idle, 1 rise, 2 hold, 3 fall
   uint32_t t = 0, hold = 0, wait = 0;  // ms in the phase, drawn hold, ms to the next scheduled firing
   int32_t c = 0;  // contribution to the variable (q8)
+  int16_t lead = 0;     // the event that owns this one's schedule (itself, or its group's first event)
+  bool redraw = false;  // the owner of a from_end schedule: draw the next interval once its firing is over
+  uint8_t left = 0;     // a group member: firings left in the group's current bag of weights
 };
 
 void events_alloc(const Scene &s, std::vector<EvRT> &rt);

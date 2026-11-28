@@ -547,7 +547,8 @@ bool parse_evnt(const uint8_t *p, size_t n, Scene &s, std::string &err) {
       v.name.assign((const char *) p + i + 4, len - 4);
       s.vars.push_back(std::move(v));
     } else if (kind == 2) {  // event: u16 cond, u8 var, i32 to, u32 every lo/hi, rise, hold lo/hi, fall, chance
-      if (len != 35) return fail(err, "EVNT event size mismatch");
+                             // [, u8 flags, u8 group, u16 weight]
+      if (len != 35 && len != 39) return fail(err, "EVNT event size mismatch");
       if (s.events.size() >= (size_t) MAX_EVENTS) return fail(err, "more than 64 events");
       Event e;
       e.cond = (uint16_t) rd16(p + i);
@@ -559,6 +560,13 @@ bool parse_evnt(const uint8_t *p, size_t n, Scene &s, std::string &err) {
         if (*f[k] > MAX_EVENT_MS) return fail(err, "event duration over a day");
       if (e.every_lo > e.every_hi || e.hold_lo > e.hold_hi) return fail(err, "event range lo above hi");
       if (e.chance > 65536) e.chance = 65536;
+      if (len == 39) {
+        e.from_end = p[i + 35] & 1;
+        e.group = p[i + 36];
+        uint32_t w = rd16(p + i + 37);
+        if (!w || w > 255) return fail(err, "event weight not 1..255");
+        e.weight = (uint8_t) w;
+      }
       s.events.push_back(e);
     } else {
       s.warnings++;

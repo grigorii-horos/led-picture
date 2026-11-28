@@ -428,9 +428,11 @@ over fall".
 - **variable (1)**: `i32 rest_q8, name` (index = order among kind 1 records, at most 32). `scene.var(name, rest=0)`.
   **A variable must not have the name of a value** used in the scene (conditions, `ByValue`, set from outside):
   `scene.py` raises either way round; a relaunch name is looked up as a variable first.
-- **event (2)** (35 bytes, at most 64): `u16 cond, u8 var, i32 to_q8, u32 every_lo_ms, u32 every_hi_ms, u32 rise_ms,
-  u32 hold_lo_ms, u32 hold_hi_ms, u32 fall_ms, u32 chance` (`chance` 0..65536, 65536 = 1; each duration at most a day).
-  `scene.event(every_ms, var, to, rise_ms, hold, fall_ms, when=None, chance=1.0)`: every duration is in **ms**
+- **event (2)** (35 or 39 bytes, at most 64): `u16 cond, u8 var, i32 to_q8, u32 every_lo_ms, u32 every_hi_ms, u32 rise_ms,
+  u32 hold_lo_ms, u32 hold_hi_ms, u32 fall_ms, u32 chance` (`chance` 0..65536, 65536 = 1; each duration at most a day),
+  then optionally `u8 flags (bit 0 after_end), u8 group (0xFF none), u16 weight (1..255)`; the writer adds them only
+  when one differs from the default (`after_end=False, group=None, weight=1`).
+  `scene.event(every_ms, var, to, rise_ms, hold, fall_ms, when=None, chance=1.0, after_end=False, group=None, weight=1)`: every duration is in **ms**
   (`every_ms` and `hold` a number or `Range`; the clip `every` is in ms too) (drawn from the event's stream), `to` not below the variable's rest.
 
 Semantics (`lp_events.cpp`): the schedule draws `every` and counts down only while `cond` holds (also while a firing runs);
@@ -438,7 +440,13 @@ at zero a firing starts with probability `chance` (from the event's own stream, 
 and the next interval is drawn either way. The firing rises linearly rest -> `to` over `rise_ms`, holds a drawn
 `hold`, falls back over `fall_ms`. An event never overlaps itself: a firing due while the last one is still going
 waits until it has finished falling. Several events may drive one variable: its value is the **maximum** of its rest and
-all contributions. The variables are written every step before the fades and the other records are evaluated; `Player::var_q8(i)`,
+all contributions. **after_end**: the interval is drawn when the firing has finished, and counts from there, so the pause
+between two firings is exactly `every` (the countdown stops while a firing runs). **Groups**: the events with one `group`
+id share one schedule, the first one's (its `every`, `chance`, `after_end` and `cond` gate it; the others' `every`,
+`chance` and flags are ignored). When it is due and no member is firing, it picks one member whose own `cond` holds
+from a bag of the members' weights (each `weight` times per bag, refilled when the members that may fire now have
+none left) and fires it; a due firing waits while any member is still going. The bag and the pick use the first event's
+stream. all contributions. The variables are written every step before the fades and the other records are evaluated; `Player::var_q8(i)`,
 lpsim trace `"vars"` (q8, in declaration order).
 
 ## CLIP: frame clips (fallback)

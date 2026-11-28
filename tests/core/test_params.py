@@ -284,3 +284,58 @@ def test_core_rejects_param_naming_an_unknown_variable(tmp_path, lpsim):
     (tmp_path / "bad.lps").write_bytes(bad)
     r = lpsim(tmp_path / "bad.lps", "--ms", 0, check=False)
     assert r.returncode == 2 and "variable" in r.stderr
+
+
+# --- after_end and event groups ---------------------------------------------------------------------
+
+def firings(tr, i=0):
+    """[(start ms, end ms)] of the variable i above its rest"""
+    out, start = [], None
+    for t, x in vars_of(tr, i):
+        if x and start is None:
+            start = t
+        elif not x and start is not None:
+            out.append((start, t))
+            start = None
+    return out
+
+
+def test_after_end_counts_the_pause_from_the_end_of_a_firing(tmp_path, lpsim):
+    # a 1 s firing every 2 s: from the start it would be a 1 s pause, from the end a 2 s one
+    sc = wind_scene(every_ms=2000, rise_ms=0, hold=1000, fall_ms=0, after_end=True)
+    f = firings(lpsim.trace(write(tmp_path, sc), "--ms", 20000, "--every", 20))
+    gaps = [b[0] - a[1] for a, b in zip(f, f[1:])]
+    assert len(gaps) >= 5 and all(1960 <= g <= 2060 for g in gaps), gaps
+
+
+def group_scene(**kw):
+    sc = lone()
+    for v in ("a", "b", "c"):
+        sc.var(v, 0)
+    sc.event(Range(600, 900), "a", 1, rise_ms=0, hold=300, fall_ms=0, group="g", after_end=True, weight=2, **kw)
+    sc.event(None, "b", 1, rise_ms=0, hold=300, fall_ms=0, group="g")
+    sc.event(None, "c", 1, rise_ms=0, hold=300, fall_ms=0, group="g", when="weather>=2")
+    return sc
+
+
+def test_a_group_fires_one_member_at_a_time_within_its_bounds_by_weight(tmp_path, lpsim):
+    tr = lpsim.trace(write(tmp_path, group_scene()), "--ms", 60000, "--every", 20, "--set", "weather=3")
+    f = sorted((s, e, i) for i in range(3) for s, e in firings(tr, i))
+    gaps = [b[0] - a[1] for a, b in zip(f, f[1:])]
+    assert all(560 <= g <= 940 for g in gaps), gaps                  # never two at once, the pause in its bounds
+    n = [sum(1 for x in f if x[2] == i) for i in range(3)]
+    assert abs(n[0] - 2 * n[1]) <= 2 and abs(n[1] - n[2]) <= 1, n    # shares 2 : 1 : 1 by the bag
+
+
+def test_a_member_whose_condition_fails_is_skipped(tmp_path, lpsim):
+    tr = lpsim.trace(write(tmp_path, group_scene()), "--ms", 30000, "--every", 20, "--set", "weather=0")
+    assert firings(tr, 2) == [] and firings(tr, 0) and firings(tr, 1)
+
+
+def test_group_members_take_no_schedule_of_their_own():
+    sc = lone()
+    sc.var("a", 0)
+    sc.var("b", 0)
+    sc.event(1000, "a", 1, rise_ms=0, hold=100, fall_ms=0, group="g")
+    with pytest.raises(ValueError):
+        sc.event(1000, "b", 1, rise_ms=0, hold=100, fall_ms=0, group="g")

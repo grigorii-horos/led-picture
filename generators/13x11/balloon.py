@@ -6,7 +6,7 @@ drawing is kept pixel for pixel; the motion is redone with the scene model:
 
 - the balloon holds its place in the centre; the wind pushes it a pixel down (variable `dip` by an event: it sinks,
   after a second the burner comes on, it rises back and the burner burns a second more) or, more rarely, a pixel left
-  or right (`drift_l`, `drift_r`); the positions are map states crossfading over 100 ms as the old frames did;
+  or right (`drift_l`, `drift_r`), one shift at a time 6-10 s after the end of the last one (one event group); the positions are map states crossfading over 100 ms as the old frames did;
 - every 4-10 min an airliner (variable `fly`) crosses straight behind the balloon, either way, with a 1/3 trace and a
   blinking tail light; before it the air stirs (a pixel one way and the other), then the wake shakes the balloon
   (a hovering copy jumping whole pixels around the centre, the burner flaring now and then), and it calms back;
@@ -187,11 +187,12 @@ def scene():
     for v in ("dip", "drift_l", "drift_r", "fly", "flare"):
         sc.var(v)
     # down: `dip` counts 0 -> 36 over 3.6 s: sunk while below 26 (2.6 s), the burner from 10 (1 s) to the end
-    sc.event(Range(5000, 12000), "dip", 36, rise_ms=3600, hold=0, fall_ms=0, when="!drift_l+!drift_r+!fly")
-    sc.event(Range(25000, 60000), "drift_l", 1, rise_ms=0, hold=Range(1400, 2600), fall_ms=0,
-             when="!dip+!drift_r+!fly")
-    sc.event(Range(25000, 60000), "drift_r", 1, rise_ms=0, hold=Range(1400, 2600), fall_ms=0,
-             when="!dip+!drift_l+!fly")
+    # one wind for all three (owner 2026-11-28: no shift you wait for that does not come, no two at once): a shift
+    # 6-10 s after the end of the last one, down four times as often as left or right
+    sc.event(Range(6000, 10000), "dip", 36, rise_ms=3600, hold=0, fall_ms=0, when="!fly", after_end=True,
+             group="wind", weight=4)
+    sc.event(None, "drift_l", 1, rise_ms=0, hold=Range(1400, 2600), fall_ms=0, group="wind")
+    sc.event(None, "drift_r", 1, rise_ms=0, hold=Range(1400, 2600), fall_ms=0, group="wind")
     # the airliner: `fly` rises 0 -> 1 over 2.5 s (it comes in, the air stirs), holds while the wake shakes the balloon
     sc.event(Range(240000, 600000), "fly", 1, rise_ms=2500, hold=7600, fall_ms=0)
     sc.event(Range(500, 1500), "flare", 1, rise_ms=0, hold=Range(300, 900), fall_ms=0, when="fly>0.99")

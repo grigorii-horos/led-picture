@@ -397,6 +397,7 @@ class Scene:
         self._vals, self._lits, self._lit_recs, self._conds = [], [], [], []
         self._fades = 0
         self._vars, self._events = [], []   # EVNT: (name, rest q8), event records
+        self._egroups = []                  # event group names (index = the id in the records)
         self.clips = []                     # CLIP records
         self._mod_px = 0                    # targeted pixels of all modifiers (capped)
         self._dyn = set()                   # layer indexes particles and clips draw on (for cost())
@@ -833,12 +834,34 @@ class Scene:
             raise ValueError(f"more than {MAX_VARS} variables")
         self._vars.append((name, _q8(rest)))
 
-    def event(self, every_ms, var, to, rise_ms, hold, fall_ms, when=None, chance=1.0):
+    def event(self, every_ms, var, to, rise_ms, hold, fall_ms, when=None, chance=1.0, after_end=False, group=None,
+              weight=1):
         """Every `every_ms` ms (Range or number, drawn anew each time) while `when` holds: raise variable
         `var` to `to` over rise_ms, hold it for `hold` ms (Range or number), then lower it back over fall_ms.
         An event never overlaps itself: a firing that is due while the last is still falling waits for it. Several
         events may drive one variable: its value is the highest of its rest and all their contributions (so `to`
-        is at least the rest). chance (0..1): each scheduled firing happens with this probability."""
+        is at least the rest). chance (0..1): each scheduled firing happens with this probability.
+        after_end: the interval counts from the end of a firing, not its start (the pause you see is every_ms).
+        group (a name): the events of a group share one schedule, the first one's (every_ms, chance, after_end and
+        `when` gate it; the later ones pass every_ms=None): one firing at a time, each picking one member whose own
+        `when` holds, `weight` (1..255) times per round of the group's weights."""
+        if group is not None:
+            if not isinstance(group, str):
+                raise ValueError("event: group is a name")
+            first = group not in self._egroups
+            if first and len(self._egroups) >= 255:
+                raise ValueError("event: at most 255 groups")
+            if first:
+                self._egroups.append(group)
+            elif every_ms is not None or chance != 1.0 or after_end:
+                raise ValueError(f"event: group {group!r} runs on its first event's schedule: pass every_ms=None "
+                                 "(and no chance / after_end) for the others")
+            if not first:
+                every_ms = 0
+        if every_ms is None:
+            raise ValueError("event: every_ms is needed (None only for a later member of a group)")
+        if not isinstance(weight, int) or isinstance(weight, bool) or not 1 <= weight <= 255:
+            raise ValueError("event: weight 1..255")
         names = [n for n, _ in self._vars]
         if var not in names:
             raise ValueError(f"event: variable {var!r} is not declared (Scene.var)")
@@ -856,7 +879,11 @@ class Scene:
         if any(not 0 <= x <= MAX_EVENT_MS for x in ms):
             raise ValueError("event: durations 0..86400000 ms")
         cond = self._cond(when)
-        self._events.append(struct.pack("<HBi6II", cond, names.index(var), _q8(to), *ms, round(chance * 65536)))
+        rec = struct.pack("<HBi6II", cond, names.index(var), _q8(to), *ms, round(chance * 65536))
+        if after_end or group is not None or weight != 1:
+            rec += struct.pack("<BBH", int(bool(after_end)), 0xFF if group is None else self._egroups.index(group),
+                               weight)
+        self._events.append(rec)
 
     def _val(self, name):
         if any(n == name for n, _ in self._vars):
