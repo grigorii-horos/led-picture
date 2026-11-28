@@ -110,7 +110,7 @@ All of them are for a 13 x 11 grid and are drawn by Python generators in `genera
 | `train` | sometimes a passenger or freight train passes; at night its windows are lit |
 | `balloon` | a hot-air balloon among clouds and birds, mountains drifting below |
 | `rainbow` | rain clears up, the sun comes out, and sometimes a rainbow appears |
-| `ufo` | a flying saucer lands on a field, little green aliens walk about and go back in, it takes off past clouds into space (the Sun, the Moon, Saturn, comets) and comes back down |
+| `ufo` | a flying saucer lands on a field; four aliens come out, two walk off and come back; it flies a "П": up past the clouds and the Moon, right past Saturn, Jupiter and Neptune, down again |
 
 Most scenes react to `time`, `season`, `weather` and `moon`: night tint, the moon by its phase,
 clouds and rain by the weather level, thunderstorms.
