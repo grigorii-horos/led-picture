@@ -14,8 +14,9 @@ landing on the same spot is a convention, owner).
   between them, each in part (a sheet wider
   than the picture, shifted by `east`); now and then a comet; on the descent they slide up and away, clouds and
   the field come back from below;
-- the Sun is 2 x 2: on the ground where the time of day puts it, on the climb it sinks to the bottom and stays
-  there in space (it and the stars do not move sideways: they are infinitely far);
+- the Sun: on the ground one pixel where the time of day puts it (bottom left, top right, bottom right; none at
+  night); on the climb it grows to 2 x 2 and moves to the bottom left, where it stays in space (it and the stars
+  do not move sideways: they are infinitely far);
 - `walk` and the flight are one event group fired strictly in turn, 3-5 s apart; on the ground the sky follows
   the time of day and the field the season (snow in winter); no weather."""
 import math
@@ -84,11 +85,13 @@ def ground(season, x, y):
 
 SKY = {"night": ((12, 18, 60), (35, 45, 105), od.NIGHT), "morning": ((80, 130, 230), (255, 190, 160), od.MORNING),
        "evening": ((70, 55, 160), (255, 145, 75), od.EVENING), "day": ((40, 125, 255), (160, 215, 255), None)}
-# the Sun, 2 x 2: (top-left on the ground, colour, condition); on the climb each sinks to row SUN_LOW
-SUN = {"morning": ((1, 5), (255, 210, 140), od.MORNING), "evening": ((10, 5), (255, 150, 60), od.EVENING),
-       "day": ((1, 1), (255, 240, 170), "!time=night|morning|evening")}
-SUN_LOW = 8
-SPACE_SUN = ((1, SUN_LOW), (255, 240, 170))   # at night it is not up on the ground; in space it shows down there
+# the Sun on the ground (owner): one pixel, bottom left in the morning, top right by day, bottom right in the
+# evening, none at night. On the climb it grows to 2 x 2 (at alt SUN_GROW) and moves to SPACE_SUN (the top-left of
+# the 2 x 2, bottom left) over the whole climb, and back on the descent
+SUN = {"morning": ((1, 7), (255, 240, 190), od.MORNING), "day": ((11, 1), (255, 240, 170), "!time=night|morning|evening"),
+       "evening": ((11, 7), (255, 225, 150), od.EVENING)}   # light enough to show on the orange sky
+SUN_GROW = 6
+SPACE_SUN = ((1, 8), (255, 240, 170))         # at night it is not up on the ground; in space it shows down there
 
 
 def sky_frame(top, bot, stars):
@@ -243,10 +246,15 @@ def scene():
         sky.state(sky_frame(top, bot, nm == "night"), when=cond, fade_ms=3000)
     sky.flicker(od.STARS, strength=ByValue("time", {"night": .35}), period_ms=Range(2500, 6000))
 
-    # --- the Sun (z 3): one layer per time of day, each sinking to row SUN_LOW over the climb; at night one in space
+    # --- the Sun (z 3): per time of day a 1-px Sun and a 2 x 2 one at the same moving point (the 2 x 2 takes over
+    # at alt SUN_GROW), both moving from their place to SPACE_SUN over the climb; at night one in space
+    (tx, ty), _ = SPACE_SUN
     for nm, ((sx, sy), col, cond) in SUN.items():
-        L = sc.layer(f"sun-{nm}", z=3, when=cond, fade_ms=3000, dy=ByVar("alt", scale=(SUN_LOW - sy) / ALT))
-        L.state(px_of({(sx + i, sy + j): od.lc(col) for i in range(2) for j in range(2)}))
+        move = dict(dx=ByVar("alt", scale=(tx - sx) / ALT), dy=ByVar("alt", scale=(ty - sy) / ALT))
+        small = sc.layer(f"sun-{nm}", z=3, when=f"{cond}+!alt>={SUN_GROW}", fade_ms=1500, **move)
+        small.state(px_of({(sx, sy): od.lc(col)}))
+        big = sc.layer(f"sun-{nm}-big", z=3, when=f"{cond}+alt>={SUN_GROW}", fade_ms=1500, **move)
+        big.state(px_of({(sx + i, sy + j): od.lc(col) for i in range(2) for j in range(2)}))
     (sx, sy), col = SPACE_SUN
     L = sc.layer("sun-space", z=3, when="time=night+alt>=14", fade_ms=4000)
     L.state(px_of({(sx + i, sy + j): od.lc(col) for i in range(2) for j in range(2)}))
