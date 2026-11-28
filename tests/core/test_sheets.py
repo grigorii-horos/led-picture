@@ -213,3 +213,43 @@ def test_glow_moves_with_its_layer(tmp_path, lpsim):
     assert frame(0)[:3] == [100 * 256, 200 * 256, 100 * 256]
     g = frame(3)
     assert g[4] == 200 * 256 and g[3] == g[5] == 100 * 256 and g[:3] == [0, 0, 0]
+
+
+# --- sway along y -----------------------------------------------------------------------------------------
+
+def sway_scene(axis):
+    sc = Scene(5, 5, margin=0, seed=4)
+    sc.layer("bg").state([(0, 0, 0, 255)] * 25)
+    lay = sc.layer("l")
+    lay.state([(200, 0, 0, 255) if (x, y) == (2, 2) else CLEAR for y in range(5) for x in range(5)])
+    lay.sway([(2, 2)], 1, 1000, axis=axis)
+    return sc
+
+
+def test_sway_along_y_swings_vertically(tmp_path, lpsim):
+    for cache in ([], ["--no-cache"]):
+        tr = lpsim.trace(write(tmp_path, sway_scene("y")), "--ms", 2000, "--every", 50, *cache)
+        ys = []
+        for f in tr:
+            g = red(f, 5)
+            assert all(g[y][x] == 0 for y in range(5) for x in range(5) if x != 2)     # it stays in its column
+            tot = sum(g[y][2] for y in range(5))
+            assert abs(tot - 200 * 256) <= 3 * 256                                      # intensity is kept
+            ys.append(sum(y * g[y][2] for y in range(5)) / tot - 2)
+        assert max(ys) > 0.8 and min(ys) < -0.8 and max(abs(v) for v in ys) <= 1.01
+
+
+def test_sway_axis_in_the_file(tmp_path, lpsim):
+    mods = lambda sc: records(sections(sc.write(tmp_path / "a.lps"))[6][0])[0][1]
+    x, y = mods(sway_scene("x")), mods(sway_scene("y"))
+    assert y == x + b"\x01"                       # axis 'y' adds the trailing byte; 'x' writes the old record
+    with pytest.raises(ValueError, match="axis"):
+        sway_scene("z")
+    data = bytearray(sway_scene("y").write(tmp_path / "a.lps"))
+    body = bytearray(zlib.decompress(bytes(data[20:])))
+    i = body.index(y)
+    body[i + len(y) - 1] = 2                      # axis 2 does not exist
+    bad = bytes(data[:12]) + struct.pack("<I", len(body)) + bytes(data[16:20]) + zlib.compress(bytes(body))
+    (tmp_path / "b.lps").write_bytes(bad)
+    r = lpsim(tmp_path / "b.lps", check=False)
+    assert r.returncode == 2 and "axis" in r.stderr

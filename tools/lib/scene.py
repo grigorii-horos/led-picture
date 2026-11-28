@@ -393,12 +393,15 @@ class Layer:
             tail = b"\x00" + s._param(strength)
         return self._mod(MOD_WAVE, area, bytes([DIRECTIONS[direction]]), s._param(speed), s._param(width), tail)
 
-    def sway(self, pixels, amp_px, period_ms):
-        """Each pixel's content swings sideways by up to amp_px (split between two pixels), random phase."""
+    def sway(self, pixels, amp_px, period_ms, axis="x"):
+        """Each pixel's content swings by up to amp_px (split between two pixels), random phase: sideways (axis 'x')
+        or up and down (axis 'y': the layer is then composed through the sheet buffer)."""
         s = self.scene
+        if axis not in ("x", "y"):
+            raise ValueError(f"sway: axis is 'x' or 'y', got {axis!r}")
         s._check_param(amp_px, True)
         s._check_param(period_ms, True)
-        return self._mod(MOD_SWAY, pixels, s._param(amp_px), s._param(period_ms))
+        return self._mod(MOD_SWAY, pixels, s._param(amp_px), s._param(period_ms), b"\x01" if axis == "y" else b"")
 
     def glow(self, pixels, radius=1, strength=0.0):
         """The pixels spread light onto neighbours within `radius` (1..4, Chebyshev distance): a

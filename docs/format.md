@@ -246,7 +246,7 @@ Sines come from a 256-entry q15 table (linear interpolation); no float anywhere.
 | 1 | `flicker` | `u8 mode`; mode 0: `param strength`; mode 1: `u8 n (1..8), n x rgba`; then `param period_ms` |
 | 2 | `blink` | `param on_ms, param off_ms, param jitter` |
 | 3 | `wave` | `u8 dir (0 right, 1 left, 2 down, 3 up), param speed, param width, u8 mode`; mode 0: `param strength`, mode 1: `rgba` |
-| 4 | `sway` | `param amp_px, param period_ms` |
+| 4 | `sway` | `param amp_px, param period_ms [, u8 axis]` (0 x, the default; 1 y) |
 | 5 | `glow` | `u8 radius (1..4), param strength` |
 
 - **flicker**: position `w` in 0..1 is the mean of three sines of the pixel's own rhythm: the first has period
@@ -264,7 +264,10 @@ Sines come from a 256-entry q15 table (linear interpolation); no float anywhere.
   (alpha included) by `I`, also over a transparent map pixel.
 - **sway**: the pixel's content is lifted out and put back at `x + amp * sin` (a swing of up to `amp_px`),
   split between the two nearest pixels of the same row, so its centre moves by up to `amp_px` and
-  intensity is kept; the part that leaves the canvas is lost.
+  intensity is kept; the part that leaves the sheet is lost. With `axis` 1 it swings along y instead, between the
+  two nearest pixels of its column (the layer is then composed through the sheet buffer, so only the sheet rows the
+  canvas window samples take part: a pixel just outside them does not swing in; the margin hides that for
+  `amp_px` up to the margin). The axis byte is written only for 1.
 - **glow**: a pixel of the composed stack spreads light to the neighbours within Chebyshev `radius`;
   a neighbour at distance `d` gets `strength * (radius + 1 - d) / radius` of the source's colour added
   (radius 1: exactly `strength` on the 8 neighbours; strength clamped 0..1). **Off by default: strength 0**
@@ -279,7 +282,7 @@ Modifiers act on the layer's own mix (alpha and colour sums, before it is laid o
 order per layer. Parameters: number, `ByValue` (the same value for every pixel) or `Range` (per pixel).
 `scene.py`: `Layer.flicker(pixels, colours=None, strength=None, period_ms=Range(200, 600))`,
 `.blink(pixels, on_ms, off_ms, jitter=0.0)`, `.wave(area, direction, speed, width, colour=None, strength=None)`,
-`.sway(pixels, amp_px, period_ms)`, `.glow(pixels, radius=1, strength=0.0)`.
+`.sway(pixels, amp_px, period_ms, axis='x')`, `.glow(pixels, radius=1, strength=0.0)`.
 
 ### OBJS: sprites, groups, objects, lines
 
