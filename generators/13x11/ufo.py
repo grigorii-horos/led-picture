@@ -117,20 +117,42 @@ LEGS = {(4, 7): (90, 95, 105), (8, 7): (90, 95, 105), (3, 8): (90, 95, 105), (9,
 # --- the aliens: 1 x 2 (head, body); paths of the top-left: y 7 = standing on the field, y 5 = inside the saucer
 # (rows 5-6, behind the hull and the rim). They come out one by one: B (to the left edge), A (wanders left),
 # D (to the right edge), C (wanders right); `ret` brings B and D back; then C and A go in as `walk` falls.
-WALK_TO, WALK_RISE, WALK_HOLD, WALK_FALL = 12, 12000, 26000, 12000
-# `ret` falls slowly so the two from the edges go in one at a time (D, then B ~4.5 s later), and ends before the two
-# in sight go in (C at 40 s, A at 46 s into the walk): never two in the lift at once (owner)
-RET_TO, RET_RISE, RET_HOLD, RET_FALL = 12, 6000, 3000, 9000
+WALK_TO, WALK_RISE, WALK_HOLD, WALK_FALL = 12, 20000, 32000, 20000   # out every 5 s; ~72 s on the field
+# back one at a time, at least 6 s apart (owner): `ret` falls slowly so D (~40 s into the walk) and B (~48 s) come back
+# from beyond the edges, then C (~55 s) and A (~65 s) leave their corners as `walk` falls
+RET_TO, RET_RISE, RET_HOLD, RET_FALL = 12, 6000, 2000, 16000
 DOOR, OUT = (6, 5), (6, 7)                   # inside the saucer (rows 5-6, behind hull and rim); on the field
-WALKERS = [   # (path, `walk` threshold, head, body): in sight the whole walk, back in as `walk` falls past it
-    ([DOOR, OUT, (0, 7), (4, 7), (1, 7), (5, 7), (0, 7), (3, 7), (1, 7), (4, 7), (2, 7), (5, 7), OUT, DOOR], 4,
-     (130, 255, 90), (40, 170, 50)),
-    ([DOOR, OUT, (12, 7), (8, 7), (11, 7), (7, 7), (10, 7), (8, 7), OUT, DOOR], 10, (90, 255, 170), (30, 150, 90)),
+WALKERS = [   # (corner (outer x, inner x), `walk` threshold, head, body): they walk to their corner of the field and
+    # linger there, slowly (not huddled by the saucer: owner), then go back in as `walk` falls past them
+    ((0, 2), 4, (130, 255, 90), (40, 170, 50)),
+    ((12, 10), 10, (90, 255, 170), (30, 150, 90)),
 ]
+LINGER_SPEED = .6                            # px/s while lingering
 GOERS = [     # (out path, `walk` threshold, back path, `ret` threshold, head, body)
     ([DOOR, OUT, (-3, 7)], 1, [(-3, 7), OUT, DOOR], 1, (170, 255, 110), (60, 180, 60)),
     ([DOOR, OUT, (W + 2, 7)], 7, [(W + 2, 7), OUT, DOOR], 7, (110, 240, 210), (40, 160, 120)),
 ]
+
+
+def linger(corner, c):
+    """the path of an alien that walks to its corner, paces between its two columns and comes back, as long as its
+    window at about LINGER_SPEED"""
+    on, off = window(c, WALK_TO, WALK_RISE, WALK_HOLD, WALK_FALL)
+    budget = (off - on - 300) / 1000 * LINGER_SPEED
+    outer, inner = corner
+    back = abs(inner - OUT[0]) + (OUT[1] - DOOR[1])
+    path, length, x = [DOOR, OUT, (inner, 7)], (OUT[1] - DOOR[1]) + abs(inner - OUT[0]), inner
+    while True:
+        nx = outer if x == inner else inner
+        step = abs(nx - x)
+        if length + step + abs(nx - inner) + back > budget:
+            break
+        path.append((nx, 7))
+        length += step
+        x = nx
+    if x != inner:
+        path.append((inner, 7))
+    return path + [OUT, DOOR]
 
 
 def window(c, to, rise, hold, fall):
@@ -229,7 +251,7 @@ def scene():
     sc.event(Range(3000, 5000), "walk", WALK_TO, rise_ms=WALK_RISE, hold=WALK_HOLD, fall_ms=WALK_FALL,
              group="story", after_end=True, in_turn=True)
     sc.event(None, "alt", ALT, rise_ms=CLIMB, hold=1000 + CRUISE + 500, fall_ms=DESCENT, group="story")
-    sc.event(Range(4000, 6000), "ret", RET_TO, rise_ms=RET_RISE, hold=RET_HOLD, fall_ms=RET_FALL, when=f"walk>={WALK_TO}",
+    sc.event(Range(4500, 6000), "ret", RET_TO, rise_ms=RET_RISE, hold=RET_HOLD, fall_ms=RET_FALL, when=f"walk>={WALK_TO}",
              after_end=True)
     # `up`: the saucer a pixel higher in flight (owner), quickly after take-off and back just before it lands: it
     # rises 0.6 s from the moment `alt` leaves 0 and falls 0.6 s ending as `alt` gets back under 1
@@ -343,7 +365,8 @@ def scene():
         0.2 s, still hidden: from y 5 it needs about a second to reach the row above the dome)"""
         return path_len(path) / ((off - on - 300) / 1000)
 
-    for path, c, head, body in WALKERS:
+    for corner, c, head, body in WALKERS:
+        path = linger(corner, c)
         on, off = window(c, WALK_TO, WALK_RISE, WALK_HOLD, WALK_FALL)
         v = timed(path, on, off)
         sc.obj(alien(head, body), aliens, Pass(path, v, dir="fwd", pause=Range(0, 2000), flip=False,
