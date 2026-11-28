@@ -105,7 +105,7 @@ def scene():
 
     # --- water and sand, the rays over the water, the weed, the coral and pebbles in front
     sc.layer("water", z=0).state(rest)
-    sc.obj(ray_sprite(sc), sc.layer("rays", z=1), Pass([(-RAY_W, 0), (W, 0)], Range(.26, .4), dir="fwd",
+    sc.obj(ray_sprite(sc), sc.layer("rays", z=1), Pass([(-RAY_W, 0), (W, 0)], od.old_speed(Range(.26, .4)), dir="fwd",
                                                        pause=Range(5000, 40000), flip=False), max_alive=3)
     weed = sc.layer("weed", z=2)
     for wx, top, col, period in WEED:
@@ -120,7 +120,7 @@ def scene():
         for shape, cols, row, dirn, secs, ph in fishes:
             spr, mnx, mny = fish_sprite(sc, shape, cols)
             path, speed = fish_path(mnx, mny, row, dirn, secs, ph)
-            sc.obj(spr, layer, Pass(path, speed, dir="fwd", pause=Range(pause[0] * n, pause[1] * n), flip=True),
+            sc.obj(spr, layer, Pass(path, od.old_speed(speed), dir="fwd", pause=Range(pause[0] * n, pause[1] * n), flip=True),
                    group=grp, motion="snap")
 
     # --- bubbles: short columns from the coral now and then, rarely on the left, one column at a time

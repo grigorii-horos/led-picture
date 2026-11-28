@@ -53,6 +53,14 @@ def sprite_of(sc, phases, w, h, phase_ms=100):
     return sc.sprite(rows, phase_ms=max(1, phase_ms))
 
 
+def old_speed(v):
+    """A Pass speed as the approved scenes showed it: the core used to run every crossing at least 1 px/s (a hidden
+    floor, removed 2026-11-28 with the layer sheets), so the slower speeds written here kept that look; keep it."""
+    if isinstance(v, Range):
+        return Range(max(1.0, v.lo), max(1.0, v.hi))
+    return max(1.0, v)
+
+
 def path_speed(spec):
     """a ClipSpec's straight crossing -> (path [(x, y)], speed px/s)"""
     (t0, x0, y0), (t1, x1, y1) = spec.path[0], spec.path[-1]
@@ -98,7 +106,7 @@ def clouds(sc, layer, pause=(20000, 90000), col=(235, 242, 255), seed="clouds", 
         sp = sprite_of(sc, spec.phases, spec.w, spec.h)
         path, speed = path_speed(spec)
         k = weight[i] if i < len(weight) else 1                # a rarer cloud waits longer
-        out.append(sc.obj(sp, layer, Pass(path, Range(speed * .85, speed * 1.15), dir="any",
+        out.append(sc.obj(sp, layer, Pass(path, old_speed(Range(speed * .85, speed * 1.15)), dir="any",
                                           pause=Range(pause[0] * k, pause[1] * k), flip=False),
                           when="!time=night", group=grp if also is None else (grp, also), max_alive=1))
     return out
@@ -128,7 +136,7 @@ def crossings(sc, layer, specs, pause, group=None, when=None):
         sp = sprite_of(sc, spec.phases, spec.w, spec.h, spec.phase_ms)
         path, speed = path_speed(spec)
         motion = ("trail" if spec.trail else "snap") if spec.snap else "smooth"
-        out.append(sc.obj(sp, layer, Pass(path, speed, dir="fwd", pause=Range(pause[0] * n, pause[1] * n),
+        out.append(sc.obj(sp, layer, Pass(path, old_speed(speed), dir="fwd", pause=Range(pause[0] * n, pause[1] * n),
                                           flip=spec.flip), when=when, group=group, motion=motion))
     return out
 
@@ -149,7 +157,7 @@ def birds(sc, layer, rows=(0, 1, 2), n=12, seed=3, pause=(10000, 30000), kinds=N
         path, speed = path_speed(spec)
         if path[0][0] > path[1][0]:
             path = path[::-1]                                   # drawn facing right; Pass mirrors it going left
-        out.append(sc.obj(sp, layer, Pass(path, speed, dir="any", pause=Range(pause[0] * n, pause[1] * n), flip=True),
+        out.append(sc.obj(sp, layer, Pass(path, old_speed(speed), dir="any", pause=Range(pause[0] * n, pause[1] * n), flip=True),
                           when=when, group=grp, motion="trail" if spec.trail else "snap", max_alive=1))
     return out
 

@@ -149,7 +149,7 @@ def ridges(sc, layer, items, hs, pause):
         speeds.append((W + w) / secs)
     sprites.sort(key=lambda s: -s[0])                         # the widest first: it is the object's own (the cost)
     wmax = sprites[0][0]
-    sc.obj(sprites[0][1], layer, Pass([(W, H - hs), (-wmax, H - hs)], Range(min(speeds), max(speeds)), dir="fwd",
+    sc.obj(sprites[0][1], layer, Pass([(W, H - hs), (-wmax, H - hs)], od.old_speed(Range(min(speeds), max(speeds))), dir="fwd",
                                       pause=Range(*pause), flip=False), variants=[s for _, s in sprites])
 
 
@@ -200,7 +200,7 @@ def scene():
     plane = sc.layer("plane", z=8)
     lit = lambda ch, on: od.lc(PLANE_C[ch], floor=0) if ch != "." and (ch != "w" or on) else (0, 0, 0, 0)
     spr = sc.sprite([[[lit(ch, on) for ch in row] for row in PLANE] for on in (True, False)], phase_ms=400)
-    sc.obj(spr, plane, Pass([(-PLANE_W, PLANE_TOP), (W, PLANE_TOP)], PLANE_SPEED, dir="any",
+    sc.obj(spr, plane, Pass([(-PLANE_W, PLANE_TOP), (W, PLANE_TOP)], od.old_speed(PLANE_SPEED), dir="any",
                             pause=Range(60000, 60000), flip=True), when="fly", fade_ms=300, motion="trail")
 
     calm = sc.layer("balloon", z=9, when="!fly>0.99", fade_ms=400)

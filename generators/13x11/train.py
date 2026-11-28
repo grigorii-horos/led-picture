@@ -118,7 +118,7 @@ def scene():
     smoke = [od.lc((225, 225, 230), .7, floor=0), od.lc((205, 205, 212), .55, floor=0)]
     for kind in ("passenger", "freight"):
         t = sc.obj(train_sprite(sc, kind), trains,
-                   Pass([(-TRAIN_W, RAIL_Y - TRAIN_H), (W, RAIL_Y - TRAIN_H)], Range(speed * .9, speed * 1.1),
+                   Pass([(-TRAIN_W, RAIL_Y - TRAIN_H), (W, RAIL_Y - TRAIN_H)], od.old_speed(Range(speed * .9, speed * 1.1)),
                         dir="any", pause=Range(15000, 50000), flip=True),
                    group=grp, motion="snap")
         sc.obj(lights_sprite(sc, kind), trains, attach=(t, 0, 0), when="time=night", motion="snap")

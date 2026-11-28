@@ -143,7 +143,7 @@ def scene():
     clouds = sc.layer("clouds", z=1)
     for _, cy, w, h, dark in CLOUDS:
         spr, sw, top = cloud_sprite(sc, cy, w, h, dark)
-        sc.obj(spr, clouds, Pass([(-sw, top), (W, top)], Range(CLOUD_SPEED * .85, CLOUD_SPEED * 1.15), dir="fwd",
+        sc.obj(spr, clouds, Pass([(-sw, top), (W, top)], od.old_speed(Range(CLOUD_SPEED * .85, CLOUD_SPEED * 1.15)), dir="fwd",
                                  pause=Range(0, 6000), flip=False))
 
     # --- the sea and the sand: every sea pixel between trough and crest on its own rhythm, a swell, a glint
@@ -182,7 +182,7 @@ def scene():
     grp = (sc.group("ships", 1), everything)
     for d, pause in ((-1, Range(20000, 80000)), (1, Range(50000, 160000))):
         path = [(W, HZ - 2), (-3, HZ - 2)] if d < 0 else [(-3, HZ - 2), (W, HZ - 2)]
-        sc.obj(ship_sprite(sc, d), ships, Pass(path, SHIP_SPEED, dir="fwd", pause=pause, flip=False),
+        sc.obj(ship_sprite(sc, d), ships, Pass(path, od.old_speed(SHIP_SPEED), dir="fwd", pause=pause, flip=False),
                group=grp, motion="snap")
 
     # --- the lighthouse: rock, tower, lamp
