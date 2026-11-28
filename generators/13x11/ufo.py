@@ -200,7 +200,7 @@ def saturn():
 
 
 
-def jupiter(r=8.4):
+def jupiter(r=5.6):
     """a big banded disc with the red spot, centre (0, 0)-relative cells {(dx, dy): rgba}"""
     bands = [(230, 205, 170), (190, 140, 100), (240, 225, 200), (175, 120, 85), (225, 195, 155), (200, 150, 110)]
     out = {}
@@ -212,7 +212,7 @@ def jupiter(r=8.4):
             if a <= .05:
                 continue
             c = bands[int((y / r + 1) * 4.5) % 6]
-            if math.hypot(x - 3, y - 2.5) < 1.6:
+            if math.hypot(x - 2, y - 1.8) < 1.2:
                 c = (205, 95, 60)                                                     # the great red spot
             out[(x, y)] = od.lc(mix(c, (50, 35, 25), max(0, -x / r) * .45), a)
     return out
@@ -304,7 +304,7 @@ def scene():
     # one at a time, with about half a picture of empty space between them (owner)
     sat, _, _ = saturn()
     cells = moved(sat, 25 - 9, 3 - 5)
-    cells.update(moved(jupiter(), 55, 6))           # higher; its red spot low and to the side (owner)
+    cells.update(moved(jupiter(), 55, 5))           # higher; its red spot low and to the side (owner)
     cells.update(moved(dream(), 86, 3))
     planets.state(sheet_px(cells, psize, pat))
 
