@@ -105,10 +105,11 @@ def sky_frame(top, bot, stars):
 
 # --- the saucer --------------------------------------------------------------------------------------------------
 
-DOME = {(5, 4): (90, 190, 235), (6, 4): (150, 230, 255), (7, 4): (90, 190, 235)}
-HULL = {(x, 5): (175, 185, 200) for x in range(4, 9)}
-RIM = {(x, 6): (105, 110, 125) for x in range(3, 10)}
-LIGHTS = [(3, 6), (5, 6), (7, 6), (9, 6)]
+# a disc, not a cone (owner): a small dome on top, the widest row in the middle with the lights, a narrow underside
+DOME = {(5, 4): (70, 160, 215), (6, 4): (150, 230, 255), (7, 4): (70, 160, 215)}
+HULL = {(x, 5): (140, 148, 165) if x in (2, 10) else (180, 190, 205) for x in range(2, 11)}
+RIM = {(x, 6): (100, 105, 120) for x in range(4, 9)}
+LIGHTS = [(3, 5), (5, 5), (7, 5), (9, 5)]
 LIGHT_COLS = [(255, 60, 60), (255, 220, 40), (80, 230, 255), (90, 255, 120)]
 LEGS = {(4, 7): (90, 95, 105), (8, 7): (90, 95, 105), (3, 8): (90, 95, 105), (9, 8): (90, 95, 105)}
 BEAM = {(x, y): a for x, y, a in ((5, 7, .3), (6, 7, .45), (7, 7, .3), (5, 8, .3), (6, 8, .45), (7, 8, .3))}
@@ -328,7 +329,7 @@ def scene():
                                             od.lc((255, 230, 150), .5, floor=0)], period_ms=Range(120, 300))
     saucer = sc.layer("saucer", z=15)
     saucer.state(px_of({p: od.lc(c) for p, c in {**DOME, **HULL, **RIM}.items()}))
-    saucer.flicker(LIGHTS, colours=[od.lc(c) for c in LIGHT_COLS], period_ms=Range(350, 900))
+    saucer.flicker(LIGHTS, colours=[od.lc(c) for c in LIGHT_COLS], period_ms=Range(1800, 3200))   # smooth (owner)
     saucer.flicker(list(DOME), strength=.15, period_ms=Range(1500, 3000))
 
     sc.brightness(ByValue("time", {"day": 1, "night": -1}))
