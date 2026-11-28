@@ -274,6 +274,7 @@ class Layer:
         self.ox, self.oy = ox, oy
         self.states = []  # (cond, fade_ms, rgba bytes of the whole sheet)
         self.mods = []    # (kind, bytes after the layer index): pixel modifiers, in file order
+        self.sway_y = False   # a vertical sway (the core then uses the sheet buffer)
 
     @property
     def canvas_sheet(self):
@@ -404,6 +405,7 @@ class Layer:
             raise ValueError(f"sway: axis is 'x' or 'y', got {axis!r}")
         s._check_param(amp_px, True)
         s._check_param(period_ms, True)
+        self.sway_y |= axis == "y"
         return self._mod(MOD_SWAY, pixels, s._param(amp_px), s._param(period_ms), b"\x01" if axis == "y" else b"")
 
     def glow(self, pixels, radius=1, strength=0.0):
@@ -1127,10 +1129,17 @@ class Scene:
 
     # --- lint and cost -----------------------------------------------------------------------------------
 
-    def _state_px(self, rgba):
-        """canvas bytes -> list of (r, g, b, a) rows per canvas row"""
-        return [[tuple(rgba[4 * (y * self.cw + x):4 * (y * self.cw + x) + 4]) for x in range(self.cw)]
-                for y in range(self.ch)]
+    @staticmethod
+    def _state_px(rgba, w, h):
+        """sheet bytes (w x h) -> list of (r, g, b, a) rows"""
+        return [[tuple(rgba[4 * (y * w + x):4 * (y * w + x) + 4]) for x in range(w)] for y in range(h)]
+
+    @staticmethod
+    def _sheet_path(layer):
+        """the core composes the layer through its sheet buffer (docs/format.md, LAYR: Cost)"""
+        still = isinstance(layer.dy, (int, float)) and layer.dy == 0
+        mods = any(k != MOD_GLOW for k, _ in layer.mods)
+        return layer._sheet_fields() or (mods and (not still or layer.sway_y))
 
     def lint(self):
         """Style warnings from docs/drawing.md: a list of (code, message, where). Codes: white (all channels >= 250,
@@ -1140,14 +1149,21 @@ class Scene:
         with more than 16 instances)."""
         out, m = [], self.margin
         for layer in self.layers:
+            # a default layer: the visible picture; a sheet: all of it (any part may scroll into view), reported in
+            # visible coordinates of the sheet at rest
+            if layer.canvas_sheet:
+                x0, y0, xs, ys = m, m, range(self.w), range(self.h)
+            else:
+                x0, y0 = 0, 0
+                xs, ys = range(layer.ox - m, layer.ox - m + layer.sw), range(layer.oy - m, layer.oy - m + layer.sh)
             for si, (_, _, rgba) in enumerate(layer.states):
                 where = f"layer {layer.name!r} state {si}"
-                grid = self._state_px(rgba)
+                grid = self._state_px(rgba, layer.sw, layer.sh)
                 white = dark = None
                 nw = nd = 0
-                for y in range(self.h):
-                    for x in range(self.w):
-                        r, g, b, a = grid[y + m][x + m]
+                for yi, y in enumerate(ys):
+                    for xi, x in enumerate(xs):
+                        r, g, b, a = grid[yi + y0][xi + x0]
                         if a == 255 and min(r, g, b) >= LINT_WHITE_MIN:
                             nw += 1
                             white = white or (x, y)
@@ -1158,7 +1174,7 @@ class Scene:
                     out.append(("white", f"{nw} pure white pixel(s) (bluish and the brightest: use a warm tone), first at {white}", where))
                 if nd:
                     out.append(("dark", f"{nd} opaque pixel(s) with max channel < {LINT_DARK_MAX} (every LED a little lit), first at {dark}", where))
-                for (x, y, axis) in self._half_lines(grid):
+                for (x, y, axis) in self._half_lines(grid, layer):
                     kind = "columns" if axis == "v" else "rows"
                     out.append(("halfpixel", f"a line between two {kind} at ({x}, {y}): it splits 50/50 and fades; use whole pixels", where))
         for si, sp in enumerate(self.sprites):
@@ -1176,8 +1192,9 @@ class Scene:
                 out.append(("objpool", f"max_alive {o[9]} > {LINT_OBJ_ALIVE} instances is more than looks useful", f"object {i}"))
         return out
 
-    def _half_lines(self, grid):
-        """(x, y, 'v'|'h') of the first pixel of each half-pixel line run (visible coordinates)"""
+    def _half_lines(self, grid, layer):
+        """(x, y, 'v'|'h') of the first pixel of each half-pixel line run (visible coordinates of the sheet at rest)"""
+        W, H = layer.sw, layer.sh
         def half(p):
             return 96 <= p[3] <= 160
 
@@ -1185,10 +1202,10 @@ class Scene:
             return all(abs(p[i] - q[i]) <= 24 for i in range(3))
 
         def empty(x, y):
-            return not (0 <= x < self.cw and 0 <= y < self.ch) or grid[y][x][3] < 48
-        m, found = self.margin, []
+            return not (0 <= x < W and 0 <= y < H) or grid[y][x][3] < 48
+        found = []
         for axis in ("v", "h"):
-            n_main, n_cross = (self.cw, self.ch) if axis == "v" else (self.ch, self.cw)
+            n_main, n_cross = (W, H) if axis == "v" else (H, W)
             for main in range(n_main - 1):
                 run = 0
                 for cross in range(n_cross + 1):
@@ -1204,13 +1221,14 @@ class Scene:
                     else:
                         if run >= 2:
                             sx, sy = (main, cross - run) if axis == "v" else (cross - run, main)
-                            found.append((sx - m, sy - m, axis))
+                            found.append((sx + layer.ox - self.margin, sy + layer.oy - self.margin, axis))
                         run = 0
         return found
 
     def cost(self, crosstalk=False):
         """Estimated microseconds per frame on the board, from the per-feature table COST_US (calibrated on the board in
-        Task 13a): a fixed frame cost, visible pixels x layers composed, dynamic layers, modifier pixels, object instance pixels (max_alive
+        Task 13a): a fixed frame cost, visible pixels x layers composed (plus the buffered sheet rows of a layer composed through
+        the sheet buffer), dynamic layers, modifier pixels, object instance pixels (max_alive
         x sprite size), particles (max_alive of every source), crosstalk passes (when on)."""
         c, t = self.w * self.h, COST_US
         us = t["frame"] + c * len(self.layers) * t["pixel_layer"]
@@ -1224,6 +1242,9 @@ class Scene:
             for _, payload in layer.mods:
                 us += self._target_pixels(payload[1:]) * t["mod_pixel"]
         us += len(dyn) * t["dynamic_layer"]
+        for layer in self.layers:      # a sheet-path layer also mixes the sheet rows under the window into its buffer
+            if self._sheet_path(layer):
+                us += layer.sw * min(layer.sh, self.ch + 1) * t["pixel_layer"]
         if crosstalk:
             us += c * XT_PASSES * t["xt_pass"]
         return us

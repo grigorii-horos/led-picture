@@ -535,3 +535,19 @@ def test_clips_move_with_their_layer(tmp_path, lpsim):
     sc = clip_scene(size=(3, 1), at=(2, 0))
     with pytest.raises(ValueError, match="sheet"):
         sc.clip([[CLEAR] * 6], 100, sc.layers[1])                           # the visible picture is not the sheet
+
+
+# --- lint and cost ----------------------------------------------------------------------------------------
+
+def test_lint_and_cost_see_the_sheet(tmp_path):
+    sc = Scene(4, 3, margin=0)
+    lay = sc.layer("wide", size=(12, 3), at=(0, 0), dx=ByValue("p", {0: 0, 8: -8}))
+    lay.state([(255, 255, 255, 255) if x == 10 else (0, 0, 0, 0) for y in range(3) for x in range(12)])
+    codes = [(c, w) for c, _, w in sc.lint()]
+    assert ("white", "layer 'wide' state 0") in codes            # beyond the picture at rest, but it scrolls in
+    base = Scene(4, 3, margin=0)
+    base.layer("plain").state([(0, 0, 0, 0)] * 12)
+    assert sc.cost() > base.cost()                               # the sheet buffer costs its rows
+    plain = Scene(4, 3, margin=0)
+    plain.layer("plain", dy=ByValue("p", {0: 0, 1: 1})).state([(0, 0, 0, 0)] * 12)
+    assert plain.cost() == base.cost()                           # a default layer costs as before

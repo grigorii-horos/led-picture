@@ -10,8 +10,11 @@ on its own from a seed.
 ## The picture is a stack
 
 - **Layers**: the picture is composed bottom to top by `z`. A layer is a map of RGBA pixels
-  with a condition (`when`) and a fade time. A layer can be shifted vertically (`dy`, a number or
-  a value-driven parameter, with sub-pixel resampling).
+  with a condition (`when`) and a fade time. A layer is a **sheet**: by default the size of the
+  canvas, but it may be any size (a strip of space wider than the picture) placed anywhere, and it
+  can be shifted on both axes (`dx`, `dy`, a number or a value- or variable-driven parameter, with
+  sub-pixel resampling). Everything on a layer (its modifiers, objects, lines, particles, surfaces,
+  clips) lives on its sheet and moves with it.
 - **Map states**: a layer holds up to 8 pixel maps, each with its own condition. The first whose
   condition holds is shown; a change crossfades (a second change in the middle continues from the
   current mix). This is how a roof is bare in winter and green in summer.
@@ -38,15 +41,17 @@ on its own from a seed.
 
 Each targeted pixel of a layer runs on its own random stream, so pixels are never in step:
 **flicker** (windows, flames), **blink** (a lighthouse), **wave** (a crest running along a
-sea or a field), **sway** (a branch swinging), **glow** (light spreading to the neighbours).
+sea or a field), **sway** (a branch swinging sideways, or up and down), **glow** (light spreading to
+the neighbours).
 
 ## Objects and behaviours
 
 An **object** is a sprite (several phases, played in a loop) with a behaviour:
 
 - **Still**: stands at a point.
-- **Pass**: crosses the picture along a path, then waits a random pause (a boat, a bird, a
-  train, a cloud); can go either way and mirror itself; its speed may follow a value.
+- **Pass**: crosses the picture (or its layer's sheet) along a path, then waits a random pause (a
+  boat, a bird, a train, a cloud); can go either way and mirror itself (sideways, and upside down
+  when it climbs); its speed may follow a value, and a slow one is kept as slow as given.
 - **Hover**: dwells at a spot, flies to another, sometimes leaves through an edge and
   comes back (a dragonfly, a kite).
 
@@ -68,7 +73,8 @@ A source makes rain, snow, petals, leaves, sparks, bubbles or smoke from one mec
 a rate (by weather), a velocity, a drift (by wind, read every step, so wind bends flying
 particles), a wobble, a life, a colour list. A source draws on several **planes** (layers):
 each plane has its own size, speed and brightness (near drops large and fast, far ones small),
-so rain has depth. A **surface** is a mask where particles land: snow lies on a roof for a few
+so rain has depth. Particles fall vertically or fly horizontally (a source's axis: wind streaks,
+a stream of stars). A **surface** is a mask where particles land: snow lies on a roof for a few
 seconds and melts one by one, at most `max_lying` at once. Relaunch lifts the lying particles
 again in a gust. Sources can start from the canvas, a rectangle or a point attached to an
 object.

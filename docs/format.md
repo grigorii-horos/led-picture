@@ -178,7 +178,10 @@ the sheet before it is resampled; a glow's pixels are translated by the whole-pi
 objects and their paths and points, the fixed anchors of its lines, particles flying and lying on its planes,
 surfaces, clip frames.
 
-**Cost.** A layer whose sheet is the canvas at (0, 0) and does not move sideways is mixed row by row as before (two
+**Cost.** `scene.py`'s `cost()` adds, for a layer composed through the sheet buffer, its buffered sheet rows
+(`sw x min(sh, ch + 1)` pixels at the per-layer pixel rate); default layers cost as before. `lint()` checks every
+pixel of a sheet layer's states (any part may scroll into view), in visible coordinates of the sheet at rest.
+A layer whose sheet is the canvas at (0, 0) and does not move sideways is mixed row by row as before (two
 taps per state for a fractional `dy`), modifiers included while it does not move at all. Any other layer (a sheet of
 another size or place, a `dx`, modifiers on a moving layer, a vertical sway) is mixed through a **sheet buffer** of
 `min(sh, ch + 1) x sw` premultiplied pixels (32 bytes each, sized at load for the largest such layer): only the sheet
