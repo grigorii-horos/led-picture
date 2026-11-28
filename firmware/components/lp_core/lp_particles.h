@@ -16,15 +16,17 @@
 
 namespace lp {
 
+// A flying particle lives in its source's turned frame: x across the motion, y along it (axis 0: the sheet's x, y;
+// axis 1: the sheet's y, x), in the sheet of its plane's layer.
 struct Part {
   bool alive = false;
   uint8_t plane = 0, col = 0;
-  int32_t x = 0, y = 0;         // q8 canvas coordinates (the particle's top-left corner)
-  int32_t vy = 0;               // px/s q8, drawn at spawn and scaled by the plane
+  int32_t x = 0, y = 0;         // q8 across / along (the particle's top-left corner)
+  int32_t vy = 0;               // px/s q8 along the motion, drawn at spawn and scaled by the plane
   int32_t carry_x = 0, carry_y = 0;  // movement remainders (px/s x ms mod 1000)
   int32_t life = 0;             // ms; 0 = until it leaves the canvas or lands
   int32_t idle = 0;             // ms without moving (a particle with no life limit that cannot move is dropped)
-  int16_t tgt = 0;              // scatter: the canvas row it lands at (or below)
+  int16_t tgt = 0;              // scatter: the cell along the motion it lands at (or beyond)
   int32_t grace = 0;            // ms after a relaunch during which it does not land again
   uint32_t age_ms = 0;
   int32_t fin = 0;              // fade-in ms (drawn at spawn; 0 = at once)
@@ -36,7 +38,7 @@ enum : uint8_t { LY_FREE = 0, LY_LYING = 1, LY_MELT = 2 };
 
 struct Lying {
   uint8_t state = LY_FREE, src = 0, plane = 0, col = 0;
-  int16_t x = 0, y = 0;         // canvas cell
+  int16_t x = 0, y = 0;         // sheet cell
   int32_t timer = 0;            // ms of lying left
   uint32_t seq = 0;             // landing order (compared with a signed difference: wrap safe)
   uint32_t vis = 0;             // 0..65536, falls while melting
@@ -55,7 +57,7 @@ struct SrcRT {
 
 struct SurfRT {
   std::vector<Lying> pool;
-  std::vector<uint8_t> occ;     // bitset over the canvas: cells holding a lying or melting particle
+  std::vector<uint8_t> occ;     // bitset over the surface's sheet: cells holding a lying or melting particle
   uint32_t seq = 0, peak = 0;
 };
 
@@ -69,8 +71,11 @@ size_t parts_bytes(const Scene &s);              // exactly what parts_alloc all
 void parts_init(const Scene &s, uint32_t seed, PartRT &rt);
 void parts_step(const Scene &s, const Values &v, uint32_t mask, const std::vector<ObjRT> &objs, PartRT &rt,
                 uint32_t dt_ms);
-// Lying particles, then flying ones, of the planes on `layer`, over the composed canvas (8.8 RGB).
-void parts_draw_layer(const Scene &s, const PartRT &rt, int layer, uint32_t lvis, uint16_t *canvas);
+// Lying particles, then flying ones, of the planes on `layer`, over the composed canvas (8.8 RGB), through the
+// layer's offset now (from `v`).
+void parts_draw_layer(const Scene &s, const PartRT &rt, const Values &v, int layer, uint32_t lvis, uint16_t *canvas);
+// A flying particle's position in its plane's sheet (q8, without the wobble).
+void part_xy(const PSrc &S, const Part &p, int32_t &x, int32_t &y);
 unsigned parts_alive(const SrcRT &r);
 unsigned parts_lying(const PartRT &rt, size_t src);  // lying + melting particles of a source
 

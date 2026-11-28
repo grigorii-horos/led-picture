@@ -366,3 +366,148 @@ def test_flip_y_is_flag_bit_3(tmp_path):
     objs = [r for k, r in records(sections(sc.write(tmp_path / "a.lps"))[7][0]) if k == 3][0]
     i = 21 + objs[20] * 6
     assert objs[i] == 2 and objs[i + 1] == (1 | 8)       # Pass, flags: dir any + flip_y
+
+
+# --- particles on sheets, horizontal particles, sheet-sized surfaces --------------------------------------
+
+def rain(sc, lay, **kw):
+    args = dict(colours=[(250, 250, 250, 255)], planes=[Plane(lay)], rate=10, velocity=3, max_alive=32)
+    args.update(kw)
+    sc.particles(**args)
+
+
+def shifted_pair(tmp_path, lpsim, build, dx, args):
+    """the same scene with the particle layer at rest and shifted by dx: (pstats, frames) of each"""
+    out = []
+    for d in (0, dx):
+        p = write(tmp_path, build(d), f"s{d}.lps")
+        out.append((lpsim.pstats(p, *args), lpsim.trace(p, *args)))
+    return out
+
+
+def test_flying_particles_move_with_a_shifted_layer(tmp_path, lpsim):
+    def build(d):
+        sc = Scene(6, 6, margin=0, seed=8)
+        sc.layer("bg").state([(0, 0, 0, 255)] * 36)
+        rain(sc, sc.layer("l", dx=d), area=Rect(0, 0, 6, 1))
+        return sc
+    args = ["--ms", 3000, "--every", 500]
+    (st0, tr0), (st2, tr2) = shifted_pair(tmp_path, lpsim, build, 2, args)
+    assert [f["p"][0]["fl"] for f in st0] == [f["p"][0]["fl"] for f in st2]      # the same, in sheet coordinates
+    assert any(f["p"][0]["fl"] for f in st0)
+    for a, b in zip(tr0, tr2):
+        ga, gb = red(a, 6), red(b, 6)
+        assert all(gb[y][x + 2] == ga[y][x] for y in range(6) for x in range(4)) and all(gb[y][x] == 0 for y in range(6) for x in (0, 1))
+
+
+def test_lying_particles_move_with_a_shifted_layer(tmp_path, lpsim):
+    def build(d):
+        sc = Scene(6, 6, margin=0, seed=8)
+        sc.layer("bg").state([(0, 0, 0, 255)] * 36)
+        lay = sc.layer("l", dx=d)
+        ground = sc.surface(Rect(0, 4, 6, 1), 20, layer=lay)
+        rain(sc, lay, planes=[Plane(lay, surface=ground)], area=Rect(0, 0, 6, 1), lie_ms=60000)
+        return sc
+    args = ["--ms", 6000, "--every", 3000]
+    (st0, tr0), (st2, tr2) = shifted_pair(tmp_path, lpsim, build, 2, args)
+    ly = st0[-1]["p"][0]["ly"]
+    assert ly and ly == st2[-1]["p"][0]["ly"] and all(c[1] == 4 for c in ly)
+    row0, row2 = red(tr0[-1], 6)[4], red(tr2[-1], 6)[4]
+    assert row2[2:] == row0[:4] and row2[:2] == [0, 0]
+
+
+def test_canvas_area_is_the_window_of_the_sheet(tmp_path, lpsim):
+    sc = Scene(6, 3, margin=0, seed=8)
+    lay = sc.layer("l", size=(20, 3), at=(0, 0), dx=-10)
+    lay.state([CLEAR] * 60)
+    rain(sc, lay, rate=20)
+    st = lpsim.pstats(write(tmp_path, sc), "--ms", 2000, "--every", 100)
+    xs = [q[0] for f in st for q in f["p"][0]["fl"]]
+    assert xs and all(10 * 256 <= x < 16 * 256 for x in xs)                     # sheet columns 10..15 under the picture
+    hx = st[-1]["p"][0]["hx"]
+    assert len(hx) == 6 and min(hx) > 0                                         # every canvas column gets its share
+
+
+def test_particles_on_an_attached_parent_across_layers(tmp_path, lpsim):
+    sc = Scene(8, 4, margin=0, seed=8)
+    a, b = sc.layer("a", dx=3), sc.layer("b")
+    par = sc.obj(sc.sprite(DOT, 100), a, Still((1, 1)))
+    sc.particles([(250, 250, 250, 255)], [Plane(b)], rate=10, velocity=0, life=500, attach=(par, 0, 0), max_alive=8)
+    st = lpsim.pstats(write(tmp_path, sc), "--ms", 1000, "--every", 100)
+    pts = {(q[0], q[1]) for f in st for q in f["p"][0]["fl"]}
+    assert pts == {(4 * 256, 1 * 256)}                                          # the parent's drawn position
+
+
+def side_scene(velocity, surface=None, land="first", **kw):
+    sc = Scene(8, 3, margin=0, seed=9)
+    sc.layer("bg").state([(0, 0, 0, 255)] * 24)
+    lay = sc.layer("l")
+    sf = None if surface is None else sc.surface(surface, 30)
+    sc.particles([(250, 250, 250, 255)], [Plane(lay, surface=sf, land=land)], rate=10, velocity=velocity, axis="x",
+                 max_alive=32, lie_ms=60000, **kw)
+    return sc
+
+
+def test_horizontal_particles_spawn_on_the_left_or_right_edge(tmp_path, lpsim):
+    for vel, edge in ((5, 0), (-5, 7)):
+        st = lpsim.pstats(write(tmp_path, side_scene(vel)), "--ms", 3000, "--every", 40)
+        for f in st:
+            for x, y, _ in f["p"][0]["fl"]:
+                assert 0 <= y < 3 * 256                                         # across the motion: within the rows
+        first = next(f["p"][0]["fl"][0] for f in st if f["p"][0]["fl"])
+        assert abs((first[0] >> 8) - edge) <= 1                                 # one step in: still at the edge
+        hx = st[-1]["p"][0]["hx"]
+        assert hx[edge] == st[-1]["p"][0]["spawned"]                            # every spawn on that edge column
+        # each particle keeps its row and moves along x
+        tracks = {}
+        for f in st[:20]:
+            for x, y, _ in f["p"][0]["fl"]:
+                tracks.setdefault(y, []).append(x)
+        assert any(len(v) > 3 and (v == sorted(v) if vel > 0 else v == sorted(v, reverse=True)) for v in tracks.values())
+
+
+def test_horizontal_particles_land_sideways(tmp_path, lpsim):
+    st = lpsim.pstats(write(tmp_path, side_scene(5, Rect(5, 0, 2, 3))), "--ms", 10000, "--every", 1000)
+    ly = st[-1]["p"][0]["ly"]
+    assert ly and {c[0] for c in ly} == {5}                                     # the first cell along the row
+    assert {c[1] for c in ly} == {0, 1, 2}
+    st = lpsim.pstats(write(tmp_path, side_scene(5, Rect(4, 0, 3, 3), land="scatter")), "--ms", 20000, "--every", 1000)
+    assert {c[0] for c in st[-1]["p"][0]["ly"]} == {4, 5, 6}                    # scatter: any cell of the row
+
+
+def test_particle_axis_in_the_file(tmp_path, lpsim):
+    sc = side_scene(5)
+    rec = records(sections(sc.write(tmp_path / "a.lps"))[8][0])[-1][1]
+    assert rec[-1] == 1                                                          # the trailing axis byte
+    sc2 = Scene(8, 3, margin=0, seed=9)
+    sc2.layer("bg").state([(0, 0, 0, 255)] * 24)
+    sc2.particles([(250, 250, 250, 255)], [Plane(sc2.layer("l"))], rate=10, velocity=5, max_alive=32, lie_ms=60000)
+    rec2 = records(sections(sc2.write(tmp_path / "b.lps"))[8][0])[-1][1]
+    assert rec[:-1] == rec2                                                      # 'y' writes the old record
+    with pytest.raises(ValueError, match="axis"):
+        sc2.particles([(1, 1, 1, 255)], [Plane(sc2.layers[1])], rate=1, axis="z")
+
+
+def test_a_surface_must_match_its_planes_sheet(tmp_path, lpsim):
+    sc = Scene(4, 3, margin=0, seed=9)
+    a, b = sc.layer("a"), sc.layer("b", size=(9, 3), at=(0, 0))
+    canvas_sf, sheet_sf = sc.surface(Rect(0, 2, 4, 1), 10), sc.surface(Rect(0, 2, 9, 1), 10, layer=b)
+    with pytest.raises(ValueError, match="sheet"):
+        sc.particles([(1, 1, 1, 255)], [Plane(b, surface=canvas_sf)], rate=1)
+    with pytest.raises(ValueError, match="sheet"):
+        sc.particles([(1, 1, 1, 255)], [Plane(a, surface=sheet_sf)], rate=1)
+    sc.particles([(1, 1, 1, 255)], [Plane(b, surface=sheet_sf)], rate=1)        # fine
+    data = sc.write(tmp_path / "a.lps")
+    lpsim(tmp_path / "a.lps", "--ms", 0)
+    part = records(sections(data)[8][0])
+    assert len(part[1][1]) == 2 + (27 + 7) // 8 + 4 and struct.unpack("<HH", part[1][1][-4:]) == (9, 3)
+    assert len(part[0][1]) == 2 + (12 + 7) // 8                                  # a canvas surface: the old record
+    # the core refuses a plane whose layer's sheet differs from its surface: point the source's plane at layer a
+    body = bytearray(zlib.decompress(data[20:]))
+    pl = struct.pack("<BHBB", 1, 65535, 1, 0)
+    assert body.count(pl) == 1
+    body[body.index(pl)] = 0
+    bad = data[:12] + struct.pack("<I", len(body)) + data[16:20] + zlib.compress(bytes(body))
+    (tmp_path / "b.lps").write_bytes(bad)
+    r = lpsim(tmp_path / "b.lps", check=False)
+    assert r.returncode == 2 and "surface" in r.stderr

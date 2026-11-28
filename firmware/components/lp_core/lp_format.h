@@ -133,13 +133,15 @@ static const uint32_t DEFAULT_WARMUP_STEP_MS = 250;  // warmup steps this coarse
 static const uint32_t MAX_WARMUP_STEP_MS = 2000;    // a step of the scene's own choice is clamped to 1..2000
 enum : uint8_t { AREA_CANVAS = 0, AREA_RECT = 1, AREA_ATTACH = 2 };
 
-// A surface: the canvas cells where particles of a plane may lie, and how many lie at once.
+// A surface: the cells of a sheet where particles of a plane may lie, and how many lie at once. It is the size of the
+// sheet of every plane that uses it (default: the canvas).
 struct Surface {
   uint16_t max_lying = 1;
-  std::vector<uint8_t> bits;  // bitset over the canvas, row-major, LSB first
-  bool at(int x, int y, int cw, int ch) const {
-    if (x < 0 || y < 0 || x >= cw || y >= ch) return false;
-    size_t i = (size_t) y * cw + x;
+  uint16_t w = 0, h = 0;      // its sheet
+  std::vector<uint8_t> bits;  // bitset over w x h, row-major, LSB first
+  bool at(int x, int y) const {
+    if (x < 0 || y < 0 || x >= w || y >= h) return false;
+    size_t i = (size_t) y * w + x;
     return bits[i >> 3] >> (i & 7) & 1;
   }
 };
@@ -154,13 +156,14 @@ struct Plane {
 
 struct PSrc {
   uint8_t area = AREA_CANVAS, blend = BLEND_NORMAL, motion = MOTION_SMOOTH, max_alive = 1;
+  uint8_t axis = 0;  // 0 vertical (velocity along y, drift along x), 1 horizontal (velocity along x, drift along y)
   uint8_t follow = NO_IDX, relaunch_vi = NO_IDX, ncol = 0;
   uint16_t cond = NO_COND, melt_ms = 600, rx = 0, ry = 0, rw = 0, rh = 0;
   int32_t dx = 0, dy = 0, relaunch_thr = 0;
   uint8_t col[MAX_PART_COLOURS * 4] = {0};
   Param rate, velocity, drift, wobble, life, lie_ms;
   Param fade_in;           // ms a new particle takes to ramp from 0 to full (0 = at once)
-  Param rvel;              // relaunch velocity (px/s along y); used when has_rvel, else `velocity`
+  Param rvel;              // relaunch velocity (px/s along the motion); used when has_rvel, else `velocity`
   bool has_rvel = false;
   std::vector<Plane> planes;
   uint32_t share_total = 0;

@@ -44,6 +44,18 @@ uint32_t rate(uint32_t dt, uint32_t ms) {
 
 bool older(uint32_t a, uint32_t b) { return (int32_t) (a - b) < 0; }
 
+// The turned frame of a source on a plane: C cells across the motion, L along it, in the sheet of the plane's layer;
+// t: axis 1 (across = the sheet's y, along = its x).
+struct Turn { bool t; int C, L; };
+Turn turn(const Scene &s, const PSrc &S, const Plane &P) {
+  const Layer &l = s.layers[P.layer];
+  return S.axis ? Turn{true, l.sh, l.sw} : Turn{false, l.sw, l.sh};
+}
+template <class T> void to_sheet(bool t, T a, T l, T &x, T &y) {
+  if (t) { x = l; y = a; } else { x = a; y = l; }
+}
+bool surf_at(const Surface &d, bool t, int a, int l) { return t ? d.at(l, a) : d.at(a, l); }
+
 // A lying particle takes a free slot of the surface; with none left the one that is nearly gone (or the oldest) is dropped.
 void occ_set(SurfRT &sf, int cw, int x, int y, bool on) {
   size_t i = (size_t) y * cw + x;
@@ -70,9 +82,10 @@ Lying *take_slot(SurfRT &sf, int cw) {
   return best;
 }
 
-void land(const Scene &s, const PSrc &S, size_t si, SrcRT &R, SurfRT &sf, const Surface &def, Part &p, int cx, int cy,
+// lands in sheet cell (cx, cy)
+void land(const PSrc &S, size_t si, SrcRT &R, SurfRT &sf, const Surface &def, Part &p, int cx, int cy,
           const Values &v) {
-  Lying *l = take_slot(sf, s.cw());
+  Lying *l = take_slot(sf, def.w);
   *l = Lying();
   l->state = LY_LYING;
   l->src = (uint8_t) si;
@@ -83,7 +96,7 @@ void land(const Scene &s, const PSrc &S, size_t si, SrcRT &R, SurfRT &sf, const 
   l->timer = ms_of(draw(S.lie_ms, R.rng, v));
   l->seq = ++sf.seq;
   l->vis = ONE;
-  occ_set(sf, s.cw(), cx, cy, true);
+  occ_set(sf, def.w, cx, cy, true);
   p.alive = false;
   R.landed++;
   unsigned n = 0;
@@ -103,17 +116,19 @@ void kill(SrcRT &R, Part &p) {
   R.died++;
 }
 
-// scatter: a random mask cell of the particle's column (its row is the lowest the particle may land at)
-int16_t pick_target(const Scene &s, const Plane &P, Rng &rng, int32_t x) {
+// scatter: a random mask cell of the particle's line along the motion at `a` across (a column for axis 0, a row for
+// axis 1); that cell is the first along the motion the particle may land at
+int16_t pick_target(const Scene &s, const PSrc &S, const Plane &P, Rng &rng, int32_t a) {
   if (!P.scatter || P.surface == NO_IDX) return 0;
   const Surface &def = s.surfs[P.surface];
-  const int cw = s.cw(), ch = s.ch(), col = std::max(0, std::min<int>(cw - 1, x >> 8));
+  const Turn T = turn(s, S, P);
+  const int col = std::max(0, std::min<int>(T.C - 1, a >> 8));
   int n = 0;
-  for (int y = 0; y < ch; y++) n += def.at(col, y, cw, ch);
+  for (int l = 0; l < T.L; l++) n += surf_at(def, T.t, col, l);
   if (!n) return 0;
   int k = (int) rng.range(0, (uint32_t) n - 1);
-  for (int y = 0; y < ch; y++)
-    if (def.at(col, y, cw, ch) && !k--) return (int16_t) y;
+  for (int l = 0; l < T.L; l++)
+    if (surf_at(def, T.t, col, l) && !k--) return (int16_t) l;
   return 0;
 }
 
@@ -123,7 +138,7 @@ uint32_t deck_x(SrcRT &R, uint32_t w) {
   return col * 256 + R.rng.range(0, 255);
 }
 
-// a new particle takes a free slot; null when the pool is full
+// a new particle takes a free slot; null when the pool is full. At a parent, (px, py) is the canvas position (q8).
 Part *spawn(const Scene &s, const PSrc &S, SrcRT &R, const Values &v, int64_t px, int64_t py, bool at_parent) {
   Part *slot = nullptr;
   for (Part &p : R.p)
@@ -142,17 +157,28 @@ Part *spawn(const Scene &s, const PSrc &S, SrcRT &R, const Values &v, int64_t px
   q.life = ms_of(draw(S.life, R.rng, v));
   q.wph = (uint8_t) (R.rng.next() & 255);
   q.wper = (uint16_t) R.rng.range(1500, 2500);
-  if (at_parent) { q.x = (int32_t) px; q.y = (int32_t) py; }
-  else if (S.area == AREA_RECT) {
-    q.x = (int32_t) (S.rx * 256 + deck_x(R, (uint32_t) S.rw));
-    q.y = (int32_t) (S.ry * 256 + R.rng.range(0, S.rh * 256u - 1));
-  } else {
-    q.x = (int32_t) deck_x(R, (uint32_t) s.cw());
-    q.y = (int32_t) (R.rng.range(0, 255) + (vel >= 0 ? 0 : (s.ch() - 1) * 256));
+  const Turn T = turn(s, S, P);
+  int32_t lox, loy;  // the plane layer's offset: canvas = sheet + offset
+  layer_offset(s.layers[P.layer], v, lox, loy);
+  if (at_parent) {
+    int64_t x = px - lox, y = py - loy;
+    q.x = (int32_t) (T.t ? y : x);
+    q.y = (int32_t) (T.t ? x : y);
+  } else if (S.area == AREA_RECT) {  // a rectangle of the sheet
+    const uint32_t ra = T.t ? S.ry : S.rx, rl = T.t ? S.rx : S.ry, wa = T.t ? S.rh : S.rw, wl = T.t ? S.rw : S.rh;
+    q.x = (int32_t) (ra * 256 + deck_x(R, wa));
+    q.y = (int32_t) (rl * 256 + R.rng.range(0, wl * 256u - 1));
+  } else {  // the window of the sheet under the canvas, at its edge where the motion starts
+    const int64_t a0 = -(int64_t) (T.t ? loy : lox), l0 = -(int64_t) (T.t ? lox : loy);
+    const int ca = T.t ? s.ch() : s.cw(), cl = T.t ? s.cw() : s.ch();
+    q.x = (int32_t) (a0 + deck_x(R, (uint32_t) ca));
+    q.y = (int32_t) (l0 + R.rng.range(0, 255) + (vel >= 0 ? 0 : (cl - 1) * 256));
   }
-  q.tgt = pick_target(s, P, R.rng, q.x);
+  q.tgt = pick_target(s, S, P, R.rng, q.x);
   q.fin = ms_of(draw(S.fade_in, R.rng, v));  // last draw: a scene without fade-in keeps its stream
-  int col = std::max(0, std::min<int>(s.cw() - 1, q.x >> 8));
+  int32_t sx, sy;
+  to_sheet(T.t, q.x, q.y, sx, sy);
+  int col = std::max(0, std::min<int>(s.cw() - 1, (int32_t) (((int64_t) sx + lox) >> 8)));  // the canvas column
   R.hist[col]++;
   R.pspawn[pl]++;
   R.spawned++;
@@ -166,9 +192,9 @@ void advance_part(const Scene &s, size_t si, PartRT &rt, const Values &v, Part &
                   uint32_t dt) {
   const PSrc &S = s.psrcs[si];
   SrcRT &R = rt.src[si];
-  const int cw = s.cw(), ch = s.ch();
   const Plane &P = S.planes[p.plane];
-  int X0 = in_cell((int64_t) p.x + wobble(p, wamp), cw), Y0 = in_cell(p.y, ch);
+  const Turn T = turn(s, S, P);  // X across, Y along the motion
+  int X0 = in_cell((int64_t) p.x + wobble(p, wamp), T.C), Y0 = in_cell(p.y, T.L);
   p.age_ms += dt;
   int64_t vx = (int64_t) drift * P.speed >> 8;
   if (!p.life && !p.vy && !vx) {  // no life limit and no way to move: it would pin its slot for ever
@@ -184,7 +210,7 @@ void advance_part(const Scene &s, size_t si, PartRT &rt, const Values &v, Part &
   p.carry_x = (int32_t) (tx % 1000);
   p.y += (int32_t) (ty / 1000);
   p.x += (int32_t) (tx / 1000);
-  int X1 = in_cell((int64_t) p.x + wobble(p, wamp), cw), Y1 = in_cell(p.y, ch);
+  int X1 = in_cell((int64_t) p.x + wobble(p, wamp), T.C), Y1 = in_cell(p.y, T.L);
   if (P.surface != NO_IDX && p.vy > 0 && p.grace <= 0) {
     const Surface &def = s.surfs[P.surface];
     SurfRT &sf = rt.surf[P.surface];
@@ -192,21 +218,23 @@ void advance_part(const Scene &s, size_t si, PartRT &rt, const Values &v, Part &
     bool landed = false;
     for (int i = 1; i <= n && !landed; i++) {
       int cx = X0 + (X1 - X0) * i / n, cy = Y0 + (Y1 - Y0) * i / n;
-      if (!def.at(cx, cy, cw, ch) || (P.scatter && cy < p.tgt)) continue;
-      if (occupied(sf, cw, cx, cy)) { p.alive = false; R.absorbed++; }   // merges into the pile
-      else land(s, S, si, R, sf, def, p, cx, cy, v);
+      if (!surf_at(def, T.t, cx, cy) || (P.scatter && cy < p.tgt)) continue;
+      int sx, sy;
+      to_sheet(T.t, cx, cy, sx, sy);
+      if (occupied(sf, def.w, sx, sy)) { p.alive = false; R.absorbed++; }   // merges into the pile
+      else land(S, si, R, sf, def, p, sx, sy, v);
       landed = true;
     }
     if (landed) return;
   }
-  if (X1 < -KILL || X1 > cw + KILL || Y1 < -KILL || Y1 > ch + KILL) kill(R, p);
+  // more than KILL cells outside its sheet: dropped
+  if (X1 < -KILL || X1 > T.C + KILL || Y1 < -KILL || Y1 > T.L + KILL) kill(R, p);
 }
 
 void step_src(const Scene &s, size_t si, PartRT &rt, const Values &v, uint32_t mask, const std::vector<ObjRT> &objs,
               uint32_t dt) {
   const PSrc &S = s.psrcs[si];
   SrcRT &R = rt.src[si];
-  const int cw = s.cw(), ch = s.ch();
   const int32_t drift = (int32_t) eval_param(S.drift, v), wamp = (int32_t) eval_param(S.wobble, v);
   R.wamp = wamp;
   for (Part &p : R.p)
@@ -216,8 +244,9 @@ void step_src(const Scene &s, size_t si, PartRT &rt, const Values &v, uint32_t m
   int64_t val;
   if (S.relaunch_vi != NO_IDX && v.get_ref_q8(S.relaunch_vi, val) && val > S.relaunch_thr) {
     int64_t p16 = std::min<int64_t>(65535, (val - S.relaunch_thr) * dt * 64 / 1000);
-    for (SurfRT &sf : rt.surf)
-      for (Lying &l : sf.pool) {
+    for (size_t k = 0; k < rt.surf.size(); k++)
+      for (Lying &l : rt.surf[k].pool) {
+        SurfRT &sf = rt.surf[k];
         if (l.state != LY_LYING || l.src != si || (int64_t) (R.rng.next() & 0xFFFF) >= p16) continue;
         Part *slot = nullptr;
         for (Part &p : R.p)
@@ -227,13 +256,14 @@ void step_src(const Scene &s, size_t si, PartRT &rt, const Values &v, uint32_t m
         q.alive = true;
         q.plane = l.plane;
         q.col = l.col;
-        q.x = l.x * 256;
-        q.y = l.y * 256;
+        const bool tt = S.axis != 0;  // back into the turned frame
+        q.x = (tt ? l.y : l.x) * 256;
+        q.y = (tt ? l.x : l.y) * 256;
         q.vy = (int32_t) (draw(S.has_rvel ? S.rvel : S.velocity, R.rng, v) * S.planes[l.plane].speed >> 8);
         q.life = ms_of(draw(S.life, R.rng, v));
         q.grace = 500;
-        q.tgt = pick_target(s, S.planes[l.plane], R.rng, q.x);
-        occ_set(sf, s.cw(), l.x, l.y, false);
+        q.tgt = pick_target(s, S, S.planes[l.plane], R.rng, q.x);
+        occ_set(sf, s.surfs[k].w, l.x, l.y, false);
         q.wph = (uint8_t) (R.rng.next() & 255);
         q.wper = (uint16_t) R.rng.range(1500, 2500);
         *slot = q;
@@ -268,10 +298,13 @@ void step_src(const Scene &s, size_t si, PartRT &rt, const Values &v, uint32_t m
       while (R.acc >= ONE_P && cnt && !full) {
         R.acc -= ONE_P;
         int k = (int) R.rng.range(0, cnt - 1);
+        int32_t pox, poy;  // the parent's drawn position: its sheet position through its layer's offset
+        layer_offset(s.layers[s.objs[S.follow].layer], v, pox, poy);
         for (const ObjInst &in : po.inst) {
           if (!(in.alive && in.mvis) || k--) continue;
-          int64_t pw = (int64_t) s.sprites[in.spr].w * 256;
-          Part *q = spawn(s, S, R, v, in.x + (in.mirror ? pw - S.dx - 256 : S.dx), in.y + S.dy, true);
+          int64_t pw = (int64_t) s.sprites[in.spr].w * 256, ph = (int64_t) s.sprites[in.spr].h * 256;
+          Part *q = spawn(s, S, R, v, in.x + (in.mirror ? pw - S.dx - 256 : S.dx) + pox,
+                          in.y + (in.mirror_y ? ph - S.dy - 256 : S.dy) + poy, true);
           if (q) born(q, j++); else full = true;
           if (j >= (int64_t) R.p.size()) full = true;
           break;
@@ -316,7 +349,7 @@ void parts_alloc(const Scene &s, PartRT &rt) {
   rt.surf.assign(s.surfs.size(), SurfRT());
   for (size_t i = 0; i < s.surfs.size(); i++) {
     rt.surf[i].pool.assign(s.surfs[i].max_lying + LYING_SLACK, Lying());
-    rt.surf[i].occ.assign(((size_t) s.cw() * s.ch() + 7) / 8, 0);
+    rt.surf[i].occ.assign(((size_t) s.surfs[i].w * s.surfs[i].h + 7) / 8, 0);
   }
 }
 
@@ -325,7 +358,7 @@ size_t parts_bytes(const Scene &s) {
   for (const PSrc &ps : s.psrcs)
     b += ps.max_alive * sizeof(Part) + (size_t) s.cw() * sizeof(uint32_t) + ps.planes.size() * sizeof(uint32_t);
   for (const Surface &sf : s.surfs)
-    b += (size_t) (sf.max_lying + LYING_SLACK) * sizeof(Lying) + ((size_t) s.cw() * s.ch() + 7) / 8;
+    b += (size_t) (sf.max_lying + LYING_SLACK) * sizeof(Lying) + ((size_t) sf.w * sf.h + 7) / 8;
   return b;
 }
 
@@ -352,15 +385,15 @@ void parts_step(const Scene &s, const Values &v, uint32_t mask, const std::vecto
                 uint32_t dt) {
   for (size_t i = 0; i < s.psrcs.size(); i++) step_src(s, i, rt, v, mask, objs, dt);
   // every lying particle melts on its own when its lie time is up; a melted one frees its cell
-  for (SurfRT &sf : rt.surf)
-    for (Lying &l : sf.pool) {
+  for (size_t k = 0; k < rt.surf.size(); k++)
+    for (Lying &l : rt.surf[k].pool) {
       if (l.state == LY_LYING) {
         l.timer -= (int32_t) std::min<uint32_t>(dt, 1u << 30);
         if (l.timer <= 0) l.state = LY_MELT;
       } else if (l.state == LY_MELT) {
         uint32_t r = rate(dt, s.psrcs[l.src].melt_ms);
         if (l.vis > r) l.vis -= r;
-        else { occ_set(sf, s.cw(), l.x, l.y, false); l = Lying(); }
+        else { occ_set(rt.surf[k], s.surfs[k].w, l.x, l.y, false); l = Lying(); }
       }
     }
 }
@@ -390,8 +423,12 @@ uint64_t part_alpha(const uint8_t *col, const Plane &P) { return std::min<uint64
 
 }  // namespace
 
-void parts_draw_layer(const Scene &s, const PartRT &rt, int layer, uint32_t lvis, uint16_t *canvas) {
+void part_xy(const PSrc &S, const Part &p, int32_t &x, int32_t &y) { to_sheet(S.axis != 0, p.x, p.y, x, y); }
+
+void parts_draw_layer(const Scene &s, const PartRT &rt, const Values &v, int layer, uint32_t lvis, uint16_t *canvas) {
   const int cw = s.cw(), ch = s.ch();
+  int32_t lox, loy;  // canvas = sheet + the layer's offset
+  layer_offset(s.layers[layer], v, lox, loy);
   for (const SurfRT &sf : rt.surf)
     for (const Lying &l : sf.pool) {
       if (l.state == LY_FREE) continue;
@@ -399,8 +436,8 @@ void parts_draw_layer(const Scene &s, const PartRT &rt, int layer, uint32_t lvis
       const Plane &P = S.planes[l.plane];
       if (P.layer != layer) continue;
       uint64_t alpha = (uint64_t) l.vis * lvis / ONE;
-      draw_box(canvas, cw, ch, (int64_t) l.x * 256, (int64_t) l.y * 256, P.size, S.col + 4 * l.col, part_alpha(S.col + 4 * l.col, P),
-               alpha, S.blend);
+      draw_box(canvas, cw, ch, (int64_t) l.x * 256 + lox, (int64_t) l.y * 256 + loy, P.size, S.col + 4 * l.col,
+               part_alpha(S.col + 4 * l.col, P), alpha, S.blend);
     }
   for (size_t i = 0; i < s.psrcs.size(); i++) {
     const PSrc &S = s.psrcs[i];
@@ -415,7 +452,10 @@ void parts_draw_layer(const Scene &s, const PartRT &rt, int layer, uint32_t lvis
         if (q > 0 && left < q) alpha = alpha * (uint64_t) std::max<int64_t>(left, 0) / (uint64_t) q;
       }
       if (p.fin > 0 && (int64_t) p.age_ms < p.fin) alpha = alpha * p.age_ms / (uint64_t) p.fin;  // fade-in
-      int64_t x = (int64_t) p.x + wobble(p, rt.src[i].wamp), y = p.y;
+      int64_t x, y;  // the wobble is across the motion
+      to_sheet<int64_t>(S.axis != 0, (int64_t) p.x + wobble(p, rt.src[i].wamp), p.y, x, y);
+      x += lox;
+      y += loy;
       if (S.motion == MOTION_SNAP) { x = (int64_t) cell(x) * 256; y = (int64_t) cell(y) * 256; }
       const uint8_t *col = S.col + 4 * p.col;
       draw_box(canvas, cw, ch, x, y, P.size, col, part_alpha(col, P), alpha, S.blend);

@@ -382,26 +382,38 @@ in `warnings()`): 1 surface, 2 source; indices = order among records of a kind. 
 `stream(seed, source index, 0x50415254)`: every spawn (plane, position, colour, velocity, life, wobble phase), landing
 time and relaunch draw comes from it. One mechanism serves snow, rain, petals, leaves, sparks, bubbles and smoke.
 
-- **surface (1)**: `u16 max_lying (1..255), bitset over the canvas` (row-major, LSB first, `(w+2m)*(h+2m)` bits).
-  `scene.surface(mask, max_lying)`: `mask` = a list of cells, a `Rect`, a `Mask` or `Opaque(layer, state=0,
-  min_alpha=128)` (the cells where that layer state's alpha is at least min_alpha); visible coordinates, margin
-  reachable, an empty mask is a ValueError. A surface holds at most `max_lying` lying particles, all its planes
-  and sources together; its pool has 8 more slots for the ones melting.
+- **surface (1)**: `u16 max_lying (1..255), bitset over its sheet [, u16 w, u16 h]` (row-major, LSB first, `w*h`
+  bits; without the trailing size the sheet is the canvas, `(w+2m)*(h+2m)` bits, as in older files). The reader
+  takes a record exactly as long as a canvas-sized one for a canvas surface; the writer refuses the rare sheet size
+  whose record would be that long. Every plane that uses a surface must be on a layer whose sheet has the
+  surface's size (`check_refs` refuses the file otherwise: "its layer's sheet differs from its surface").
+  `scene.surface(mask, max_lying, layer=None)`: `mask` = a list of cells, a `Rect`, a `Mask` or `Opaque(layer,
+  state=0, min_alpha=128)` (the cells where that layer state's alpha is at least min_alpha); visible coordinates of
+  the sheet at rest of `layer` (default: the canvas, or Opaque's layer), margin reachable, an empty mask is a
+  ValueError. A surface holds at most `max_lying` lying particles, all its planes and sources together; its pool
+  has 8 more slots for the ones melting.
 - **source (2)**: `u8 area (0 canvas, 1 rect, 2 attach), u8 blend (0 normal, 1 light), u8 motion (0 smooth, 1 snap),
   u8 max_alive (1..64), u8 follow (object, attach only), u16 cond, i32 dx, i32 dy,
-  u16 rx, ry, rw, rh (rect, canvas cells), u16 melt_ms, u8 relaunch source (0xFF none, 0..0x7F a value, 0x80 + n variable n), i32 relaunch threshold,
+  u16 rx, ry, rw, rh (rect, cells of the planes' sheet; it must fit every plane's sheet), u16 melt_ms, u8 relaunch source (0xFF none, 0..0x7F a value, 0x80 + n variable n), i32 relaunch threshold,
   u8 ncolours (1..8), ncolours x rgba, params rate, velocity, drift, wobble, life, lie_ms, u8 nplanes (1..8),
   nplanes x (u8 layer, u16 share, u8 surface (0xFF none), u8 land (0 first, 1 scatter), i32 size, i32 speed, i32 bright)` (multipliers q8),
-  then an optional tail: `param fade_in_ms` (absent = 0) and, after it, `param relaunch_velocity` (absent = the
-  source's `velocity`).
+  then an optional tail: `param fade_in_ms` (absent = 0), after it `param relaunch_velocity` (absent = the
+  source's `velocity`), and last `u8 axis` (absent = 0; a single byte left is the axis, never a param).
   `scene.particles(colours, planes, rate, velocity=20, drift=0, wobble=0, life=0, area='canvas', attach=None,
   lie_ms=Range(5000, 10000), melt_ms=600, max_alive=32, relaunch=None, blend='normal',
-  motion='smooth', when=None, fade_in_ms=0, relaunch_velocity=None)`, `Plane(layer, share=1, size=1, speed=1, bright=1, surface=None, land='first')`.
+  motion='smooth', when=None, fade_in_ms=0, relaunch_velocity=None, axis='y')`, `Plane(layer, share=1, size=1, speed=1, bright=1, surface=None, land='first')`.
+  The axis byte is written only for `axis='x'`.
 
-**Particles.** `rate` particles per second (a number or `ByValue`: the weather sets the density; an accumulator
-turns it into whole spawns, so the count is exact, not random). `velocity` px/s along y, positive = down (a `Range`
-is drawn per particle; a negative one spawns on the bottom row: bubbles, smoke); `drift` px/s along x, read
-every step (`ByValue('wind', ...)` moves particles already in flight); `wobble` amplitude px of a sideways sway
+**Particles.** A particle lives in the sheet of its plane's layer (its position, its kill zone, its surface) and is
+drawn through that layer's offset, so it moves with the layer. **Axis**: 0 vertical (`axis='y'`, as before), 1
+horizontal (`axis='x'`): the particle code works in a turned frame, *across* and *along* the motion, which is (x, y)
+for axis 0 and (y, x) for axis 1, and maps to the sheet at its edges (spawn, surface lookups, occupancy, drawing).
+`rate` particles per second (a number or `ByValue`: the weather sets the density; an accumulator
+turns it into whole spawns, so the count is exact, not random). `velocity` px/s along the motion (axis 0: along y,
+positive = down, a negative one spawns on the bottom row: bubbles, smoke; axis 1: along x, positive = right, spawning
+on the left edge, a negative one on the right edge; a `Range` is drawn per particle); `drift` px/s across it (axis 0
+along x, axis 1 along y), read every step (`ByValue('wind', ...)` moves particles already in flight); `wobble`
+amplitude px of a sway across the motion
 (each particle its own phase, period 1.5 .. 2.5 s); `life` ms (`Range` drawn per particle; 0 = until it lands or
 leaves the canvas; with a limited life the particle fades out over its last quarter); `fade_in_ms` (number or `Range`
 drawn per particle, as the last draw of its spawn, so a source without it keeps its random stream): a new particle's
@@ -412,32 +424,37 @@ by the layer fade), its square is `size` px on a side (1 = a single bilinear dot
 multiplied by `speed`, its alpha by `bright` (at most opaque). Closer planes: larger, faster. Colour: each particle
 picks one of `colours` at spawn. Drawing: `smooth` gives every pixel its covered share of the square (bilinear for
 size 1), `snap` rounds to cells. Pixel weights go through the same blend as objects (`light` adds).
-**Area:** default the whole canvas width including the margin, on the top row (the bottom row for a negative
-velocity); `area=Rect(...)` (visible coordinates) a rectangle; `attach=(obj, dx, dy)`: the position of a live,
-visible instance of the object plus the offset (mirrored like an attached object: `parent width - dx - 1`), one
-instance chosen at random per spawn; with no live instance there are no spawns, and particles already flying
-**finish their life** (they do not vanish with the parent). A particle that is more than 16 cells outside the canvas is
-dropped. `max_alive` bounds the flying particles of a source (a full pool drops the spawn, no burst after).
+**Area:** default (`'canvas'`) the **window of the plane's sheet under the canvas** at the spawn (for a default
+layer the whole canvas incl. the margin, as before): its whole width on its top row (the bottom row for a negative
+velocity; axis 1: its whole height on its left column, the right one for a negative velocity); the spawn column
+(axis 1: row) comes from the deck over the canvas width (height), the window is not clipped to the sheet;
+`area=Rect(...)` (visible coordinates of the sheet at rest; all planes on layers with the same sheet) a rectangle;
+`attach=(obj, dx, dy)`: the drawn position of a live, visible instance of the object (its sheet position through its
+layer's offset) plus the offset (mirrored like an attached object: `parent width - dx - 1`, and with `flip_y`
+`parent height - dy - 1`), taken into the plane's sheet, one instance chosen at random per spawn; with no live
+instance there are no spawns, and particles already flying **finish their life** (they do not vanish with the
+parent). A particle that is more than 16 cells outside its plane's sheet is dropped. `max_alive` bounds the flying particles of a source (a full pool drops the spawn, no burst after).
 `when` stops spawning while false.
 
-**Surfaces.** A particle of a plane with a surface, while it moves down (`vy > 0`), lands on the **first mask
-cell it reaches** (the path of a step is walked cell by cell, so a fast particle cannot skip the mask). If that cell
+**Surfaces.** A particle of a plane with a surface, while it moves down (`vy > 0`; axis 1: while it moves right),
+lands on the **first mask cell it reaches** (axis 1: the first along its row in the direction of motion) (the path of a step is walked cell by cell, so a fast particle cannot skip the mask). If that cell
 already holds a lying particle the newcomer is **absorbed**: it disappears there, merging into the pile (counter
 `absorbed`); a particle never passes through a mask cell, so a full thin roof lets nothing through. Landing mode
 per plane: `land='first'` (default) the rule above; `land='scatter'`: at spawn the particle picks a random mask
-cell of the column it spawns in (from the source's stream) and lands on the first mask cell it meets at or below that
-row (absorbed if taken), so a several-row field fills in all rows. It lies in its cell, drawn on the plane's layer, for `lie_ms`
+cell of the column it spawns in (axis 1: of its row; from the source's stream) and lands on the first mask cell it
+meets at or beyond that cell in the direction of motion (absorbed if taken), so a several-row field fills in all rows. It lies in its cell, drawn on the plane's layer, for `lie_ms`
 (`Range`, drawn per particle), then **melts on its own** (alpha falls to 0 over `melt_ms`, the cell is freed): every
 particle fades individually after its own lie time, there is no queue. When more than `max_lying` lie, the **oldest**
 (by landing order, a wrap-safe signed difference of a 32-bit counter that starts near the wrap) starts to melt at
-once. A cell's occupancy is a bitset over the canvas per surface, kept up to date on landing, melting and relaunch.
-A plane without a surface: its particles leave the canvas. A particle with no `life` limit that cannot move (zero
+once. A cell's occupancy is a bitset over the surface's sheet, kept up to date on landing, melting and relaunch.
+A plane without a surface: its particles leave the sheet. A particle with no `life` limit that cannot move (zero
 velocity and drift) is dropped after 2 s, so it does not pin a pool slot for ever.
 
 **Relaunch.** `relaunch=(name, threshold)`: while the value (a scene value or a variable, numeric, q8) is above the
 threshold every lying particle of the source takes off again with a chance of `(value - threshold) / 4` per second
-(per step: `excess * dt * 64 / 1000` in 1/65536), none at or below it; it flies on with a fresh velocity from the source (`relaunch_velocity`,
-drawn per particle, when given: a negative one blows the lying particles up; else `velocity`) and
+(per step: `excess * dt * 64 / 1000` in 1/65536), none at or below it; it flies on with a fresh velocity along the
+motion from the source (`relaunch_velocity`, drawn per particle, when given: a negative one blows the lying particles
+up, or back to the left for axis 1; else `velocity`) and
 the drift of the moment, and cannot land again for 500 ms. No free flying slot: it stays. A name is a value or a variable (`scene.py`
 looks the name up in the declared variables first).
 
@@ -458,7 +475,8 @@ apart ("scene load ms", DEBUG) and keeps it out of the Render time sensor.
 after load. Particles keep only relative ms counters (age bounded by life, timers counting down), no absolute clock,
 so a scene that runs for days does not drift; the landing counter is compared by a signed difference. Player API:
 `parts()` (lpsim `--pstats`: per source `alive`, `lying`, `spawned`, `landed`, `died`, `relaunched`, `peak`, spawn column
-histogram `hx`, per-plane spawns `ps`, flying `fl` and lying `ly` particles; `--step MS` sets the simulation step
+histogram `hx` (canvas columns of the spawn position), per-plane spawns `ps`, flying `fl` (q8) and lying `ly` (cells)
+particles in the sheet of their plane's layer; `--step MS` sets the simulation step
 apart from the output interval `--every`).
 
 ## EVNT: variables and events

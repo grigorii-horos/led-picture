@@ -56,8 +56,8 @@ static void usage(FILE *f) {
 }
 
 // Particle diagnostics, one JSON line per output step: per source alive / lying counts, counters, the spawn
-// column histogram, per-plane spawn counts, flying particles [x, y, plane] and lying ones
-// [cell x, cell y, plane, state (1 lying, 2 melting), landing seq] in canvas cells.
+// column histogram (canvas columns), per-plane spawn counts, flying particles [x, y, plane] (q8) and lying ones
+// [cell x, cell y, plane, state (1 lying, 2 melting), landing seq], both in the sheet of the plane's layer.
 static void print_pstats(uint64_t t, const lp::Player &p) {
   const lp::PartRT &rt = p.parts();
   printf("{\"pt\":%llu,\"objs\":[", (unsigned long long) t);
@@ -74,7 +74,9 @@ static void print_pstats(uint64_t t, const lp::Player &p) {
     bool first = true;
     for (const lp::Part &q : r.p) {
       if (!q.alive) continue;
-      printf("%s[%d,%d,%u]", first ? "" : ",", q.x, q.y, q.plane);
+      int32_t x, y;  // in the sheet of the particle's plane
+      lp::part_xy(p.scene().psrcs[i], q, x, y);
+      printf("%s[%d,%d,%u]", first ? "" : ",", x, y, q.plane);
       first = false;
     }
     printf("],\"ly\":[");

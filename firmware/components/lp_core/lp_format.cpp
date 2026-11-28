@@ -513,15 +513,19 @@ bool parse_psrc(const uint8_t *q, size_t len, Scene &s, std::string &err) {
     o.share_total += pl.share;
     o.planes.push_back(pl);
   }
-  // optional tail: param fade_in [, param relaunch velocity]
-  if (i < len) {
+  // optional tail: param fade_in [, param relaunch velocity] [, u8 axis] (a param is never a single byte)
+  if (i < len && len - i != 1) {
     if (!parse_param(q + i, len - i, used, o.fade_in, err)) return false;
     i += used;
   }
-  if (i < len) {
+  if (i < len && len - i != 1) {
     if (!parse_param(q + i, len - i, used, o.rvel, err)) return false;
     i += used;
     o.has_rvel = true;
+  }
+  if (i + 1 == len) {
+    o.axis = q[i++];
+    if (o.axis > 1) return fail(err, "PART source: axis 0 (vertical) or 1 (horizontal)");
   }
   if (i != len) return fail(err, "PART source size mismatch");
   s.psrcs.push_back(std::move(o));
@@ -530,15 +534,24 @@ bool parse_psrc(const uint8_t *q, size_t len, Scene &s, std::string &err) {
 
 bool parse_part(const uint8_t *p, size_t n, Scene &s, std::string &err) {
   size_t i = 0;
-  const size_t bytes = ((size_t) s.cw() * s.ch() + 7) / 8;
+  const size_t cbytes = ((size_t) s.cw() * s.ch() + 7) / 8;
   while (i + 3 <= n) {
     uint8_t kind = p[i];
     size_t len = rd16(p + i + 1);
     i += 3;
     if (i + len > n) return fail(err, "PART record overruns section");
-    if (kind == 1) {  // surface: u16 max_lying, bitset over the canvas
-      if (len != 2 + bytes) return fail(err, "PART surface size does not match canvas");
+    if (kind == 1) {  // surface: u16 max_lying, bitset over its sheet [, u16 w, u16 h] (absent: the canvas)
       Surface sf;
+      sf.w = (uint16_t) s.cw();
+      sf.h = (uint16_t) s.ch();
+      if (len != 2 + cbytes) {
+        if (len < 6) return fail(err, "PART surface size does not match its sheet");
+        sf.w = (uint16_t) rd16(p + i + len - 4);
+        sf.h = (uint16_t) rd16(p + i + len - 2);
+        if (!sf.w || !sf.h || (uint32_t) sf.w * sf.h > MAX_CANVAS_PX) return fail(err, "PART surface: sheet 1 .. 16382 pixels");
+        if (len != 2 + ((size_t) sf.w * sf.h + 7) / 8 + 4) return fail(err, "PART surface size does not match its sheet");
+      }
+      const size_t bytes = ((size_t) sf.w * sf.h + 7) / 8;
       sf.max_lying = (uint16_t) rd16(p + i);
       if (sf.max_lying < 1 || sf.max_lying > MAX_LYING) return fail(err, "PART surface: max_lying 1..255");
       sf.bits.assign(p + i + 2, p + i + 2 + bytes);
@@ -704,8 +717,7 @@ bool check_refs(Scene &s, std::string &err) {
     if (o.max_alive < 1 || o.max_alive > MAX_PART_ALIVE) return fail(err, "particle source: max_alive 1..64");
     if (bad(o.cond)) return fail(err, "particle source names an unknown condition");
     if (o.area == AREA_ATTACH && o.follow >= s.objs.size()) return fail(err, "particle source attaches to an unknown object");
-    if (o.area == AREA_RECT && (!o.rw || !o.rh || o.rx + o.rw > s.cw() || o.ry + o.rh > s.ch()))
-      return fail(err, "particle source: rect outside the canvas");
+    if (o.area == AREA_RECT && !(o.rw && o.rh)) return fail(err, "particle source: rect outside the sheet");
     if (o.relaunch_vi != NO_IDX && (o.relaunch_vi < 0x80 ? o.relaunch_vi >= s.vals.size() : o.relaunch_vi - 0x80u >= s.vars.size()))
       return fail(err, "particle source relaunch names an unknown value");
     for (const Param *p : {&o.rate, &o.velocity, &o.drift, &o.wobble, &o.life, &o.lie_ms, &o.fade_in, &o.rvel})
@@ -713,6 +725,12 @@ bool check_refs(Scene &s, std::string &err) {
     for (const Plane &pl : o.planes) {
       if (pl.layer >= s.layers.size()) return fail(err, "particle plane names an unknown layer");
       if (pl.surface != NO_IDX && pl.surface >= s.surfs.size()) return fail(err, "particle plane names an unknown surface");
+      const Layer &ly = s.layers[pl.layer];
+      if (pl.surface != NO_IDX && (s.surfs[pl.surface].w != ly.sw || s.surfs[pl.surface].h != ly.sh))
+        return fail(err, "particle plane: its layer's sheet differs from its surface");
+      // a rect area is in the sheet of every plane
+      if (o.area == AREA_RECT && (o.rx + o.rw > ly.sw || o.ry + o.rh > ly.sh))
+        return fail(err, "particle source: rect outside the sheet");
     }
   }
   for (auto &l : s.lits)

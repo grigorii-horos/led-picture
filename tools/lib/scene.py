@@ -223,10 +223,11 @@ class Opaque:
 
 
 class Surface:
-    """Cells where particles may lie, and how many lie at once (see Scene.surface)."""
+    """Cells where particles may lie, and how many lie at once (see Scene.surface); `sheet` = (w, h) of the sheet it
+    lies on (the planes that use it must have that sheet)."""
 
-    def __init__(self, index, max_lying):
-        self.index, self.max_lying = index, max_lying
+    def __init__(self, index, max_lying, sheet=None):
+        self.index, self.max_lying, self.sheet = index, max_lying, sheet
 
 
 def _u16(v, what):
@@ -686,38 +687,32 @@ class Scene:
 
     # --- particles ---------------------------------------------------------------------------------
 
-    def _canvas_flags(self, t):
-        """Surface mask (Rect, Mask, Opaque, a cell (x, y) or a list of cells; visible coordinates) -> one flag
-        per canvas cell."""
-        m, cw, ch = self.margin, self.cw, self.ch
-        full = [False] * (cw * ch)
+    def _sheet_flags(self, t, layer):
+        """Surface mask (Rect, Mask, Opaque, a cell (x, y) or a list of cells; visible coordinates of the layer's sheet
+        at rest) -> one flag per sheet cell."""
+        m = self.margin
+        full = [False] * (layer.sw * layer.sh)
 
         def mark(x, y):
-            cx, cy = int(x) + m, int(y) + m
-            if not (0 <= cx < cw and 0 <= cy < ch):
-                raise ValueError(f"surface cell ({x}, {y}) is outside the canvas: visible x {-m}..{self.w + m - 1}, "
-                                 f"y {-m}..{self.h + m - 1}")
-            full[cy * cw + cx] = True
+            cx, cy = layer.sheet_xy(int(x), int(y))
+            if not (0 <= cx < layer.sw and 0 <= cy < layer.sh):
+                if layer.canvas_sheet:
+                    raise ValueError(f"surface cell ({x}, {y}) is outside the canvas: visible x {-m}..{self.w + m - 1}, "
+                                     f"y {-m}..{self.h + m - 1}")
+                raise ValueError(f"surface cell ({x}, {y}) is outside the layer's sheet")
+            full[cy * layer.sw + cx] = True
         if isinstance(t, Opaque):
             if t.layer not in self.layers or not 0 <= t.state < len(t.layer.states):
                 raise ValueError("Opaque: a layer of this scene and one of its states")
             rgba = t.layer.states[t.state][2]
-            for i in range(cw * ch):
+            for i in range(layer.sw * layer.sh):
                 full[i] = rgba[4 * i + 3] >= t.min_alpha
         elif isinstance(t, Rect):
             for y in range(t.y, t.y + t.h):
                 for x in range(t.x, t.x + t.w):
                     mark(x, y)
         elif isinstance(t, Mask):
-            f = t.flags
-            if len(f) == cw * ch:
-                full = list(f)
-            elif len(f) == self.w * self.h:
-                for y in range(self.h):
-                    for x in range(self.w):
-                        full[(y + m) * cw + x + m] = f[y * self.w + x]
-            else:
-                raise ValueError(f"mask has {len(f)} flags, expected {self.w * self.h} (visible) or {cw * ch} (canvas)")
+            full = [f is not None and bool(f) for f in layer._mask(t.flags)]
         else:
             if isinstance(t, tuple) and len(t) == 2 and all(isinstance(v, int) for v in t):
                 t = [t]
@@ -725,24 +720,40 @@ class Scene:
                 mark(x, y)
         return full
 
-    def surface(self, mask, max_lying):
+    def surface(self, mask, max_lying, layer=None):
         """A surface: the cells particles of a plane may lie on. `mask`: a list of cells, a Rect, a Mask or
         Opaque(layer, state, min_alpha) (the opaque pixels of a layer's state). A particle falling through the
         cells lands on the first free one it reaches; at most `max_lying` (1..255) lie at once on a surface (all
-        its planes together): beyond that the oldest starts to melt."""
+        its planes together): beyond that the oldest starts to melt. `layer`: the layer whose sheet the mask is on
+        (visible coordinates of the sheet at rest; default the canvas, or Opaque's layer); every plane that uses the
+        surface must have a sheet of that size."""
         if not isinstance(max_lying, int) or not 1 <= max_lying <= MAX_LYING:
             raise ValueError(f"max_lying must be an integer 1..{MAX_LYING}")
         if len(self.surfaces) >= LIMITS["surfaces"]:
             raise ValueError(f"more than {LIMITS['surfaces']} surfaces")
-        flags = self._canvas_flags(mask)
+        if layer is None and isinstance(mask, Opaque):
+            layer = mask.layer
+        if layer is not None and layer not in self.layers:
+            raise ValueError("surface: layer is not a layer of this scene")
+        if isinstance(mask, Opaque) and layer is not mask.layer and (layer.sw, layer.sh) != (mask.layer.sw, mask.layer.sh):
+            raise ValueError("surface: Opaque's layer has another sheet than `layer`")
+        geo = layer if layer is not None else Layer(self, "", 0)      # a default layer: the canvas
+        flags = self._sheet_flags(mask, geo)
         if not any(flags):
             raise ValueError("surface mask selects no cells")
         bits = bytearray((len(flags) + 7) // 8)
         for i, b in enumerate(flags):
             if b:
                 bits[i >> 3] |= 1 << (i & 7)
-        sf = Surface(len(self.surfaces), max_lying)
-        self.surfaces.append(struct.pack("<H", max_lying) + bytes(bits))
+        rec = struct.pack("<H", max_lying) + bytes(bits)
+        if (geo.sw, geo.sh) != (self.cw, self.ch):
+            # trailing sheet size; a record as long as a canvas-sized one would read as one
+            if len(rec) == 2 + (self.cw * self.ch + 7) // 8 - 4:
+                raise ValueError(f"surface: a {geo.sw} x {geo.sh} sheet gives a record as long as a canvas surface's "
+                                 "(the reader could not tell them apart): make the sheet a little larger")
+            rec += struct.pack("<HH", geo.sw, geo.sh)
+        sf = Surface(len(self.surfaces), max_lying, (geo.sw, geo.sh))
+        self.surfaces.append(rec)
         return sf
 
     def warmup(self, ms, step_ms=DEFAULT_WARMUP_STEP_MS):
@@ -758,7 +769,7 @@ class Scene:
 
     def particles(self, colours, planes, rate, velocity=20, drift=0, wobble=0, life=0, area="canvas", attach=None,
                   lie_ms=Range(5000, 10000), melt_ms=600, max_alive=32, relaunch=None,
-                  blend="normal", motion="smooth", when=None, fade_in_ms=0, relaunch_velocity=None):
+                  blend="normal", motion="smooth", when=None, fade_in_ms=0, relaunch_velocity=None, axis="y"):
         """A particle source: one mechanism for snow, rain, petals, leaves, sparks, bubbles and smoke.
         rate: particles per second (number or ByValue, so the weather sets the density). velocity: px/s along y
         (positive = down; a Range is drawn per particle; a source with a negative velocity spawns on the bottom
@@ -777,7 +788,13 @@ class Scene:
         a negative one blows them up) and the drift of the moment. fade_in_ms: a new particle (not a relaunched one)
         ramps from 0 to full over this long (Range: drawn per particle; 0 = at once). max_alive: flying particles of this
         source at once (1..64). blend: normal or light. motion: smooth (bilinear) or snap (whole cells). when:
-        spawns only while it holds."""
+        spawns only while it holds. axis: 'y' (the default: velocity along y, drift along x, spawning on the top / bottom
+        edge) or 'x' (velocity along x, positive = right, drift along y, spawning on the left edge, or the right one
+        for a negative velocity; the wobble is across the motion and particles land on a surface sideways).
+        A particle lives in the sheet of its plane's layer: area='canvas' is the window of that sheet under the
+        picture at the spawn, a Rect is in visible coordinates of the sheet at rest."""
+        if axis not in ("x", "y"):
+            raise ValueError(f"particles: axis is 'x' or 'y', got {axis!r}")
         if len(self.psrcs) >= LIMITS["psrcs"]:
             raise ValueError(f"more than {LIMITS['psrcs']} particle sources")
         if not planes or len(planes) > MAX_PLANES or not all(isinstance(pl, Plane) for pl in planes):
@@ -806,9 +823,15 @@ class Scene:
                 raise ValueError("a source takes an area or attach, not both")
             akind, follow, dx, dy = 2, attach[0].index, _q8(attach[1]), _q8(attach[2])
         elif isinstance(area, Rect):
-            x, y = area.x + m, area.y + m
-            if x < 0 or y < 0 or x + area.w > self.cw or y + area.h > self.ch:
-                raise ValueError("area Rect is outside the canvas")
+            geo = {(pl.layer.sw, pl.layer.sh, pl.layer.ox, pl.layer.oy) for pl in planes if isinstance(pl.layer, Layer)}
+            if len(geo) > 1:
+                raise ValueError("area Rect: all planes need layers with the same sheet (size and place)")
+            lay = planes[0].layer
+            if lay not in self.layers:
+                raise ValueError("Plane: a layer of this scene")
+            x, y = lay.sheet_xy(area.x, area.y)
+            if x < 0 or y < 0 or x + area.w > lay.sw or y + area.h > lay.sh:
+                raise ValueError("area Rect is outside the " + ("canvas" if lay.canvas_sheet else "layer's sheet"))
             akind, rect = 1, (x, y, area.w, area.h)
         elif area != "canvas":
             raise ValueError("area: 'canvas' or a Rect")
@@ -826,6 +849,9 @@ class Scene:
                 raise ValueError("Plane: a layer of this scene")
             if pl.surface is not None and not isinstance(pl.surface, Surface):
                 raise ValueError("Plane: surface made by Scene.surface()")
+            if pl.surface is not None and pl.surface.sheet != (pl.layer.sw, pl.layer.sh):
+                raise ValueError(f"Plane: its layer's {pl.layer.sw} x {pl.layer.sh} sheet differs from its surface's "
+                                 f"{pl.surface.sheet[0]} x {pl.surface.sheet[1]} (Scene.surface(..., layer=))")
             self._dyn.add(self.layers.index(pl.layer))
             recs += struct.pack("<BHBBiii", self.layers.index(pl.layer), max(1, round(pl.share / total * 65535)),
                                 0xFF if pl.surface is None else pl.surface.index, 1 if pl.land == "scatter" else 0,
@@ -834,7 +860,8 @@ class Scene:
                            len(colours))
         self.psrcs.append(head + b"".join(_rgba(c) for c in colours) + b"".join(
             self._param(p) for p in (rate, velocity, drift, wobble, life, lie_ms)) + bytes([len(planes)]) + recs
-            + self._param(fade_in_ms) + (b"" if relaunch_velocity is None else self._param(relaunch_velocity)))
+            + self._param(fade_in_ms) + (b"" if relaunch_velocity is None else self._param(relaunch_velocity))
+            + (b"\x01" if axis == "x" else b""))
 
     def clip(self, frames, frame_ms, layer, when=None, every=None, loop=False):
         """Frame clip, the fallback for what objects and particles cannot express: `frames` is a list of RGBA
