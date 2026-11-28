@@ -3,7 +3,7 @@
 landing on the same spot is a convention, owner).
 
 - on the ground: a flying saucer on its legs on a flat field; four little green aliens come down one by one on a
-  lift (a platform from the underside): two walk off the picture (left, right) and two wander about in sight; a while later the two
+  lift (a small cabin from the underside): two walk off the picture (left, right) and two wander about in sight; a while later the two
   come back from the edges and go in, then the two in sight (variables `walk`: rises 12 s, holds 22 s, falls 12 s,
   and `ret` inside it; each alien is a Pass object whose condition opens at its own time; paths start and end
   inside the saucer, hidden by it);
@@ -106,19 +106,19 @@ def sky_frame(top, bot, stars):
 # --- the saucer --------------------------------------------------------------------------------------------------
 
 # a disc, not a cone (owner): a small dome on top, the widest row in the middle with the lights, a narrow underside
-DOME = {(5, 3): (70, 160, 215), (6, 3): (150, 230, 255), (7, 3): (70, 160, 215)}
-HULL = {(x, 4): (140, 148, 165) if x in (2, 10) else (180, 190, 205) for x in range(2, 11)}
-RIM = {(x, 5): (100, 105, 120) for x in range(4, 9)}
-LIGHTS = [(3, 4), (5, 4), (7, 4), (9, 4)]
+DOME = {(5, 4): (70, 160, 215), (6, 4): (150, 230, 255), (7, 4): (70, 160, 215)}
+HULL = {(x, 5): (140, 148, 165) if x in (2, 10) else (180, 190, 205) for x in range(2, 11)}
+RIM = {(x, 6): (100, 105, 120) for x in range(4, 9)}
+LIGHTS = [(3, 5), (5, 5), (7, 5), (9, 5)]
 LIGHT_COLS = [(255, 60, 60), (255, 220, 40), (80, 230, 255), (90, 255, 120)]
-LEGS = {p: (90, 95, 105) for p in ((4, 6), (4, 7), (3, 8), (8, 6), (8, 7), (9, 8))}   # 3 rows: room for the lift
+LEGS = {(4, 7): (90, 95, 105), (8, 7): (90, 95, 105), (3, 8): (90, 95, 105), (9, 8): (90, 95, 105)}   # 2 px above the field
 
-# --- the aliens: 1 x 2 (head, body); paths of the top-left: y 7 = standing on the field, y 4 = inside the saucer
-# (rows 4-5, behind the hull and the rim). They come out one by one: B (to the left edge), A (wanders left),
+# --- the aliens: 1 x 2 (head, body); paths of the top-left: y 7 = standing on the field, y 5 = inside the saucer
+# (rows 5-6, behind the hull and the rim). They come out one by one: B (to the left edge), A (wanders left),
 # D (to the right edge), C (wanders right); `ret` brings B and D back; then C and A go in as `walk` falls.
 WALK_TO, WALK_RISE, WALK_HOLD, WALK_FALL = 12, 12000, 22000, 12000
 RET_TO, RET_RISE, RET_HOLD = 12, 6000, 9000
-DOOR, OUT = (6, 4), (6, 7)                   # inside the saucer (rows 4-5, behind hull and rim); on the field
+DOOR, OUT = (6, 5), (6, 7)                   # inside the saucer (rows 5-6, behind hull and rim); on the field
 WALKERS = [   # (path, `walk` threshold, head, body): in sight the whole walk, back in as `walk` falls past it
     ([DOOR, OUT, (0, 7), (4, 7), (1, 7), (5, 7), (0, 7), (3, 7), (1, 7), (4, 7), (2, 7), (5, 7), OUT, DOOR], 4,
      (130, 255, 90), (40, 170, 50)),
@@ -295,13 +295,14 @@ def scene():
     # --- the saucer's legs (folded up on take-off), the lift, the aliens, the saucer (no exhaust: owner)
     legs = sc.layer("legs", z=11, when="!alt>=1", fade_ms=800)
     legs.state(px_of({p: od.lc(c) for p, c in LEGS.items()}))
-    # the lift (owner): a 3 x 1 platform under each alien's feet. Down: it leaves the underside with the alien and
-    # sinks into the field (its layer is below the field). Up: it rises out of the field just in time to meet the
-    # alien at the saucer and carries it in. One platform per trip, at that alien's speed.
+    # the lift (owner): a 3 x 2 cabin (two glassy side walls, the alien rides in the middle). Down: it leaves the
+    # saucer with the alien and sinks into the field (its layer is below the field) as the alien steps out. Up: it
+    # rises out of the field just in time to meet the alien and carries it in. One cabin per trip, at that alien's
+    # speed.
     lifts = sc.layer("lift", z=8)
-    platform = sprite_of(sc, {(i, 0): od.lc(c) for i, c in enumerate(((150, 155, 170), (200, 205, 220),
-                                                                      (150, 155, 170)))}, 3, 1)
-    LIFT_X, TOP = DOOR[0] - 1, DOOR[1] + 2          # the platform under an alien at the door (feet on row 6)
+    wall = od.lc((170, 200, 230), .75)
+    platform = sprite_of(sc, {(0, 0): wall, (0, 1): wall, (2, 0): wall, (2, 1): wall}, 3, 2)
+    LIFT_X, TOP = DOOR[0] - 1, DOOR[1]              # the cabin around an alien at the door
 
     def lift_down(cond, v):
         sc.obj(platform, lifts, Pass([(LIFT_X, TOP), (LIFT_X, H + 3)], v, dir="fwd", pause=Range(60000, 60000),
@@ -320,7 +321,7 @@ def scene():
 
     def timed(path, on, off):
         """the speed that ends the path inside the saucer 0.3 s before the condition closes (it then fades in
-        0.2 s, still hidden: from y 4 it needs about a second to reach the row above the dome)"""
+        0.2 s, still hidden: from y 5 it needs about a second to reach the row above the dome)"""
         return path_len(path) / ((off - on - 300) / 1000)
 
     for path, c, head, body in WALKERS:
