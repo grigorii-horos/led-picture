@@ -248,11 +248,14 @@ def precip(sc, far, near, winter="season=winter", snow_on=None, land="first", ma
     snowflakes lie there (`land` 'first': the first cell reached, roofs and tops; 'scatter': over a field of
     several rows), 20-40 s each, at most `max_lying`; the far ones fall behind, the near ones fall through."""
     rain = lc((175, 195, 235), .85, floor=0)
-    sc.particles([rain, lc((165, 185, 225), .75, floor=0)],
-                 [Plane(far, share=2, speed=.7, bright=.55), Plane(near, share=2, speed=1, bright=.85),
-                  Plane(near, share=1, speed=1.3, bright=1)],
-                 rate=ByValue("weather", {1: 0, 2: 9, 3: 12, 4: 22, 5: 25}), velocity=Range(8, 11),
-                 drift=ByValue("weather", {2: .5, 5: 2.5}), max_alive=56, when=WET + "+!" + winter)
+    # light rain (weather 2-3) falls about half as fast and sparser than a downpour (>= 4)
+    for when, rate, vel in ((WET + "+!weather>=4", ByValue("weather", {2: 5, 3: 8}), Range(4, 6)),
+                            ("weather>=4", ByValue("weather", {4: 22, 5: 25}), Range(8, 11))):
+        sc.particles([rain, lc((165, 185, 225), .75, floor=0)],
+                     [Plane(far, share=2, speed=.7, bright=.55), Plane(near, share=2, speed=1, bright=.85),
+                      Plane(near, share=1, speed=1.3, bright=1)],
+                     rate=rate, velocity=vel, drift=ByValue("weather", {2: .5, 5: 2.5}), max_alive=56,
+                     when=when + "+!" + winter)
     flake = lc((235, 240, 255), 1, floor=0)
     surf = None if snow_on is None else sc.surface(snow_on, max_lying)
     extra = {} if surf is None else dict(lie_ms=Range(20000, 40000), melt_ms=2000)

@@ -161,7 +161,7 @@ def scene():
         prog = "!prog>0.5" if i == 0 else f"prog>{i - .5}" + ("" if i == len(names) - 1 else f"+!prog>{i + .5}")
         tv = sc.layer(f"tv-{nm}", z=10, when=EVENING_NIGHT + "+!lamp+" + prog, fade_ms=0)
         tv.state(px_of({TV_WIN: cols[0]}))
-        tv.flicker(TV_WIN, colours=cols, period_ms=Range(250, 700))
+        tv.flicker(TV_WIN, colours=cols, period_ms=Range(700, 1800))
     lamp = sc.layer("lamp", z=10, when=EVENING_NIGHT + "+lamp", fade_ms=600)
     lamp.state(px_of({TV_WIN: od.lc(tuple(v * .75 for v in (255, 170, 60)))}))
 
