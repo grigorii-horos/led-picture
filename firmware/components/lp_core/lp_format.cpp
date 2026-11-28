@@ -635,8 +635,9 @@ bool parse_clip(const uint8_t *p, size_t n, Scene &s, std::string &err) {
       if (c.mode > CLIP_EVERY) return fail(err, "CLIP: unknown play mode");
       if (!c.nframes || !c.frame_ms) return fail(err, "CLIP: no frames or frame_ms 0");
       if (c.every_lo > c.every_hi || c.every_hi > MAX_EVENT_MS) return fail(err, "CLIP: bad every range");
-      if ((uint64_t) c.usize != (uint64_t) c.nframes * s.cw() * s.ch() * 4 || c.usize > MAX_CLIP_BYTES)
-        return fail(err, "CLIP size does not match the canvas");
+      const Layer &ly = s.layers[c.layer];
+      if ((uint64_t) c.usize != (uint64_t) c.nframes * ly.sw * ly.sh * 4 || c.usize > MAX_CLIP_BYTES)
+        return fail(err, "CLIP size does not match the layer's sheet");
       c.z.assign(p + i + 20, p + i + len);
       s.max_clip_bytes = std::max(s.max_clip_bytes, c.usize);
       s.clips.push_back(std::move(c));

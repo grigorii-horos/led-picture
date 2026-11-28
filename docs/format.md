@@ -516,8 +516,10 @@ Section tag 11, after EVNT. For what objects, particles and modifiers cannot exp
 (above that layer's states, objects and particles, scaled by the layer fade; the layer is dynamic, never cached).
 **clip (1)** (at most 16, `scene.clip(frames, frame_ms, layer, when=None, every=None, loop=False)`): `u8 layer, u16 cond,
 u8 mode, u32 every_lo_ms, u32 every_hi_ms, u16 frame_ms, u16 nframes, u32 unpacked_size`, then a zlib stream of
-`nframes` canvas frames (`(W+2m) x (H+2m) x 4` RGBA each) **delta-coded**: frame 0 as is, frame k = byte-wise
-`(frame k - frame k-1) mod 256`. `unpacked_size = nframes * canvas * 4` (checked, at most 1 MiB).
+`nframes` frames of the layer's sheet (`sw x sh x 4` RGBA each; for a default layer the canvas `(W+2m) x (H+2m)`)
+**delta-coded**: frame 0 as is, frame k = byte-wise `(frame k - frame k-1) mod 256`. `unpacked_size = nframes * sw *
+sh * 4` (checked, at most 1 MiB). A frame is drawn through the layer's offset (a whole-pixel offset copies it, a
+fractional one resamples it bilinearly), so the clip moves with its layer.
 Modes: 0 loop (plays again and again while `cond` holds), 1 once (a play starts when `cond` becomes true),
 2 every (`every` ms, a number or `Range`, drawn from the clip's stream `stream(seed, clip index, 0xC11C0000)`,
 counted down while `cond` holds and no play runs; each time it reaches 0 the clip plays once). `loop` with `every` is refused

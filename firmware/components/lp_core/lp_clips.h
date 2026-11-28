@@ -35,7 +35,8 @@ void clips_alloc(const Scene &s, ClipSet &c);  // the only allocation
 size_t clips_bytes(const Scene &s);              // exactly what clips_alloc allocates
 void clips_init(const Scene &s, uint32_t seed, ClipSet &c);
 void clips_step(const Scene &s, uint32_t mask, ClipSet &c, uint32_t dt_ms);
-// Lay the playing frame of every clip of `layer` over the canvas (8.8 RGB, cw x ch), scaled by the layer fade.
-void clips_draw_layer(const Scene &s, const ClipSet &c, int layer, uint32_t lvis, uint16_t *canvas);
+// Lay the playing frame of every clip of `layer` over the canvas (8.8 RGB, cw x ch), scaled by the layer fade. The
+// frames are the layer's sheet, drawn through its offset now (from `v`; bilinear for a fractional one).
+void clips_draw_layer(const Scene &s, const ClipSet &c, const Values &v, int layer, uint32_t lvis, uint16_t *canvas);
 
 }  // namespace lp

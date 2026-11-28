@@ -511,3 +511,27 @@ def test_a_surface_must_match_its_planes_sheet(tmp_path, lpsim):
     (tmp_path / "b.lps").write_bytes(bad)
     r = lpsim(tmp_path / "b.lps", check=False)
     assert r.returncode == 2 and "surface" in r.stderr
+
+
+# --- clips: sheet-sized frames through the layer's offset ---------------------------------------------------
+
+def clip_scene(dx=0, size=None, at=None):
+    sc = Scene(6, 1, margin=0, seed=3)
+    sc.layer("bg").state([(0, 0, 0, 255)] * 6)
+    lay = sc.layer("l", dx=dx, size=size, at=at)
+    n = lay.sw * lay.sh
+    sc.clip([[(0, 0, 240, 255) if i == 1 else CLEAR for i in range(n)]], 100, lay, loop=True)
+    return sc
+
+
+def test_clips_move_with_their_layer(tmp_path, lpsim):
+    b = lambda sc: blue(lpsim.trace(write(tmp_path, sc), "--ms", 200, "--every", 100)[-1], 6)[0]
+    assert b(clip_scene()) == [0, 240 * 256, 0, 0, 0, 0]
+    assert b(clip_scene(dx=2)) == [0, 0, 0, 240 * 256, 0, 0]
+    g = b(clip_scene(dx=2.5))
+    assert abs(g[3] - 120 * 256) <= 2 * 256 and abs(g[4] - 120 * 256) <= 2 * 256 and g[:3] == [0, 0, 0]
+    # a 3 x 1 sheet at visible x 2: its frames are 3 pixels, sheet pixel 1 at canvas 3
+    assert b(clip_scene(size=(3, 1), at=(2, 0))) == [0, 0, 0, 240 * 256, 0, 0]
+    sc = clip_scene(size=(3, 1), at=(2, 0))
+    with pytest.raises(ValueError, match="sheet"):
+        sc.clip([[CLEAR] * 6], 100, sc.layers[1])                           # the visible picture is not the sheet

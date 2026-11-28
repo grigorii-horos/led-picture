@@ -865,7 +865,8 @@ class Scene:
 
     def clip(self, frames, frame_ms, layer, when=None, every=None, loop=False):
         """Frame clip, the fallback for what objects and particles cannot express: `frames` is a list of RGBA
-        images (each the visible w*h or the whole canvas with margin, like Layer.state) laid over `layer`
+        images (each the layer's sheet, or for a default layer the visible w*h or the whole canvas with margin, like
+        Layer.state) laid over `layer` (through its offset)
         (above its states, objects and particles), one every `frame_ms` ms. Stored delta-coded and zlib-packed;
         the core unpacks a clip only while it plays. Plays while `when` holds (it stops at once when the condition
         ends); the play starts when the condition begins (every=None, loop=False: once; loop=True: again and again
@@ -892,19 +893,10 @@ class Scene:
             lo, hi, mode = round(ev.lo), round(ev.hi), 2
         cond = self._cond(when)
         data = bytearray()
-        prev = bytes(self.cw * self.ch * 4)
+        prev = bytes(layer.sw * layer.sh * 4)
         for f in frames:
-            if len(f) == self.w * self.h:
-                canvas = [(0, 0, 0, 0)] * (self.cw * self.ch)
-                for y in range(self.h):
-                    for x in range(self.w):
-                        canvas[(y + self.margin) * self.cw + x + self.margin] = f[y * self.w + x]
-            elif len(f) == self.cw * self.ch:
-                canvas = f
-            else:
-                raise ValueError(f"clip: a frame of {len(f)} pixels, expected {self.w * self.h} (visible) or "
-                                 f"{self.cw * self.ch} (canvas with margin)")
-            cur = b"".join(_rgba(px) for px in canvas)
+            sheet = [(0, 0, 0, 0) if p is None else p for p in layer._pixels(f, "a clip frame")]
+            cur = b"".join(_rgba(px) for px in sheet)
             data += bytes((a - b) & 255 for a, b in zip(cur, prev))
             prev = cur
         if len(data) > MAX_CLIP_BYTES:

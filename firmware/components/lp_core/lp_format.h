@@ -191,7 +191,7 @@ static const uint32_t MAX_CLIP_BYTES = 1u << 20;  // one unpacked clip
 struct Clip {
   uint8_t layer = 0, mode = CLIP_LOOP;
   uint16_t cond = NO_COND, frame_ms = 100, nframes = 0;
-  uint32_t every_lo = 0, every_hi = 0, usize = 0;  // usize: nframes * canvas * 4 bytes unpacked
+  uint32_t every_lo = 0, every_hi = 0, usize = 0;  // usize: nframes * sheet * 4 bytes unpacked (the layer's sheet)
   std::vector<uint8_t> z;                           // the zlib stream of the delta-coded frames
 };
 
