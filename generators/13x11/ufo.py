@@ -4,7 +4,7 @@ landing on the same spot is a convention, owner).
 
 - on the ground: a flying saucer on its legs on a flat field; four little green aliens come down one by one on a
   lift (a small cabin from the underside): two walk off the picture (left, right) and two wander about in sight; a while later the two
-  come back from the edges and go in, then the two in sight (variables `walk`: rises 12 s, holds 22 s, falls 12 s,
+  come back from the edges and go in, then the two in sight (variables `walk`: rises 12 s, holds 26 s, falls 12 s,
   and `ret` inside it; each alien is a Pass object whose condition opens at its own time; paths start and end
   inside the saucer, hidden by it);
 - the flight (variable `alt`: climb 18 s, hold, descent 18 s; `east`: 0 -> EAST over 40 s while at the top, held
@@ -116,8 +116,10 @@ LEGS = {(4, 7): (90, 95, 105), (8, 7): (90, 95, 105), (3, 8): (90, 95, 105), (9,
 # --- the aliens: 1 x 2 (head, body); paths of the top-left: y 7 = standing on the field, y 5 = inside the saucer
 # (rows 5-6, behind the hull and the rim). They come out one by one: B (to the left edge), A (wanders left),
 # D (to the right edge), C (wanders right); `ret` brings B and D back; then C and A go in as `walk` falls.
-WALK_TO, WALK_RISE, WALK_HOLD, WALK_FALL = 12, 12000, 22000, 12000
-RET_TO, RET_RISE, RET_HOLD = 12, 6000, 9000
+WALK_TO, WALK_RISE, WALK_HOLD, WALK_FALL = 12, 12000, 26000, 12000
+# `ret` falls slowly so the two from the edges go in one at a time (D, then B ~4.5 s later), and ends before the two
+# in sight go in (C at 40 s, A at 46 s into the walk): never two in the lift at once (owner)
+RET_TO, RET_RISE, RET_HOLD, RET_FALL = 12, 6000, 3000, 9000
 DOOR, OUT = (6, 5), (6, 7)                   # inside the saucer (rows 5-6, behind hull and rim); on the field
 WALKERS = [   # (path, `walk` threshold, head, body): in sight the whole walk, back in as `walk` falls past it
     ([DOOR, OUT, (0, 7), (4, 7), (1, 7), (5, 7), (0, 7), (3, 7), (1, 7), (4, 7), (2, 7), (5, 7), OUT, DOOR], 4,
@@ -215,7 +217,7 @@ def scene():
     sc.event(Range(3000, 5000), "walk", WALK_TO, rise_ms=WALK_RISE, hold=WALK_HOLD, fall_ms=WALK_FALL,
              group="story", after_end=True, in_turn=True)
     sc.event(None, "alt", ALT, rise_ms=CLIMB, hold=1000 + CRUISE + 500, fall_ms=DESCENT, group="story")
-    sc.event(Range(4000, 6000), "ret", RET_TO, rise_ms=RET_RISE, hold=RET_HOLD, fall_ms=0, when=f"walk>={WALK_TO}",
+    sc.event(Range(4000, 6000), "ret", RET_TO, rise_ms=RET_RISE, hold=RET_HOLD, fall_ms=RET_FALL, when=f"walk>={WALK_TO}",
              after_end=True)
     sc.event(1000, "east", EAST, rise_ms=CRUISE, hold=DESCENT + 2500, fall_ms=0, when=f"alt>={ALT}", after_end=True)
 
@@ -337,7 +339,7 @@ def scene():
         sc.obj(spr, aliens, Pass(out, 1.2, dir="fwd", pause=Range(70000, 70000), flip=False, hidden_ends=True),
                when=f"walk>={c}", fade_ms=200, motion="snap")
         lift_down(f"walk>={c}", 1.2)
-        on, off = window(rc, RET_TO, RET_RISE, RET_HOLD, 0)
+        on, off = window(rc, RET_TO, RET_RISE, RET_HOLD, RET_FALL)
         v = timed(back, on, off)
         sc.obj(spr, aliens, Pass(back, v, dir="fwd", pause=Range(70000, 70000), flip=False,
                                  hidden_ends=True), when=f"ret>={rc}", fade_ms=200, motion="snap")
