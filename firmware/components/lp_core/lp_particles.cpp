@@ -117,6 +117,12 @@ int16_t pick_target(const Scene &s, const Plane &P, Rng &rng, int32_t x) {
   return 0;
 }
 
+// q8 x in [0, w px): the column from the source's deck (each column once before a repeat), a random spot in it
+uint32_t deck_x(SrcRT &R, uint32_t w) {
+  uint32_t col = R.cols.pick(R.rng, w);
+  return col * 256 + R.rng.range(0, 255);
+}
+
 // a new particle takes a free slot; null when the pool is full
 Part *spawn(const Scene &s, const PSrc &S, SrcRT &R, const Values &v, int64_t px, int64_t py, bool at_parent) {
   Part *slot = nullptr;
@@ -138,10 +144,10 @@ Part *spawn(const Scene &s, const PSrc &S, SrcRT &R, const Values &v, int64_t px
   q.wper = (uint16_t) R.rng.range(1500, 2500);
   if (at_parent) { q.x = (int32_t) px; q.y = (int32_t) py; }
   else if (S.area == AREA_RECT) {
-    q.x = (int32_t) (S.rx * 256 + R.rng.range(0, S.rw * 256u - 1));
+    q.x = (int32_t) (S.rx * 256 + deck_x(R, (uint32_t) S.rw));
     q.y = (int32_t) (S.ry * 256 + R.rng.range(0, S.rh * 256u - 1));
   } else {
-    q.x = (int32_t) R.rng.range(0, s.cw() * 256u - 1);
+    q.x = (int32_t) deck_x(R, (uint32_t) s.cw());
     q.y = (int32_t) (R.rng.range(0, 255) + (vel >= 0 ? 0 : (s.ch() - 1) * 256));
   }
   q.tgt = pick_target(s, P, R.rng, q.x);
@@ -329,6 +335,7 @@ void parts_init(const Scene &s, uint32_t seed, PartRT &rt) {
     r.rng = stream(seed, (uint32_t) i, 0x50415254u);
     for (Part &p : r.p) p = Part();
     r.acc = 0;
+    r.cols = Deck();
     r.spawned = r.landed = r.absorbed = r.died = r.relaunched = r.peak = 0;
     std::fill(r.hist.begin(), r.hist.end(), 0);
     std::fill(r.pspawn.begin(), r.pspawn.end(), 0);

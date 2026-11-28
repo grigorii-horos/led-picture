@@ -168,8 +168,8 @@ def scene():
            ([(2, 2.4, False), (6, 4.2, True), (10, 2.8, False)], 100, FAR)] + random_ridges(12, 4.4, 95, FAR, .9)
     near = [([(2, 1.8, False), (6, 2.4, False), (10, 1.6, False)], 55, NEAR),
             ([(2, 2.0, False), (5, 3.0, True), (8, 1.8, False)], 60, NEAR)] + random_ridges(12, 3.0, 55, NEAR, .5)
-    ridges(sc, sc.layer("peaks-far", z=2), far, 5, (15000, 60000))
-    ridges(sc, sc.layer("peaks-near", z=3), near, 3, (22000, 75000))
+    ridges(sc, sc.layer("peaks-far", z=2), far, 5, (120000, 360000))
+    ridges(sc, sc.layer("peaks-near", z=3), near, 3, (180000, 480000))
     od.crossings(sc, sc.layer("clouds-mid", z=4), od.relatives({
         "mid-top": cloud_cross(1.8, 3.0, 1.1, 1, 35), "mid-centre": cloud_cross(6.2, 3.2, 1.1, 1, 38),
         "mid-bottom": cloud_cross(10.0, 3.4, 1.2, 1, 33)}, "clouds-mid"), pause=(1000, 8000), group=(sc.group("clouds-mid", 1), clouds))

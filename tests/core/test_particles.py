@@ -277,11 +277,12 @@ def relaunch_scene(seed=8):
 def test_relaunch_grows_with_wind(tmp_path, lpsim):
     p = write(tmp_path, relaunch_scene())
     counts = {}
+    # 10 s: before both winds have lifted all there is (at 40 s the counts saturate and only the seed decides)
     for wind in (0, 4, 6, 12):
-        st = lpsim.pstats(p, "--ms", 40000, "--every", 1000, "--set", f"wind={wind}")
+        st = lpsim.pstats(p, "--ms", 10000, "--every", 1000, "--set", f"wind={wind}")
         counts[wind] = st[-1]["p"][0]["relaunched"]
     assert counts[0] == 0 and counts[4] == 0                          # at or below the threshold: none
-    assert 0 < counts[6] < counts[12]
+    assert 0 < counts[6] < counts[12], counts
 
 
 def test_relaunched_particle_takes_off_with_the_drift(tmp_path, lpsim):
@@ -473,3 +474,11 @@ def test_relaunch_velocity_blows_lying_particles_up(tmp_path, lpsim):
     assert up[-1]["p"][0]["relaunched"] > 5 and len(high_flyers(up)) > 5
     down = lpsim.pstats(write(tmp_path, relaunch_up_scene(), "d.lps"), *args)
     assert down[-1]["p"][0]["relaunched"] > 5 and not high_flyers(down)   # default: the source's velocity (down)
+
+
+def test_spawn_columns_come_from_a_deck(tmp_path, lpsim):
+    """every canvas column once before any repeats: after 60 s the columns differ by at most one spawn"""
+    sc = Scene(W, H, seed=9)
+    snow(sc, [Plane(sky(sc))], rate=7)
+    hx = lpsim.pstats(write(tmp_path, sc), "--ms", 60000, "--every", 1000)[-1]["p"][0]["hx"]
+    assert max(hx) - min(hx) <= 1, hx

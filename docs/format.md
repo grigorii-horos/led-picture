@@ -500,6 +500,8 @@ streaks, while the long-run shares stay those of a plain draw. Each keeps a few 
   four crossings the same way in a row, half each.
 - `Deck` (an object's variant; a Hover object's next point, never its current one): every choice once
   before any comes again, never the same twice in a row; above 32 choices a plain draw that skips the last.
+- `Deck` also gives a particle's spawn column (canvas or rect area, not at a parent): rain and snow fall
+  evenly over the width; the spot inside the column, the plane and everything else stay plain draws.
 - `Bag4` (a `Range` for an object's pause, speed, dwell and away; an event's `every` and `hold`; a clip's
   `every`): the range in four quarters drawn from a bag, uniform inside the quarter: at most two in a row
   from the same quarter.
@@ -509,5 +511,5 @@ streaks, while the long-run shares stay those of a plain draw. Each keeps a few 
   right after a "yes" are rare. It starts at a random value in -32768..32767 (drawn at init, before the
   first `every` / pause draw).
 
-Everything per pixel or per particle (modifiers, particles, the Range of a pixel parameter) stays a plain
+Everything else per pixel or per particle (modifiers, particle planes, speeds, colours, the Range of a pixel parameter) stays a plain
 draw: a flame or a snowfall should look chaotic.

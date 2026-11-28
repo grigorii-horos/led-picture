@@ -44,6 +44,7 @@ struct Lying {
 
 struct SrcRT {
   Rng rng{1};
+  Deck cols;                    // spawn columns from a deck (lp_rng.h): rain and snow even over the width
   std::vector<Part> p;
   int32_t wamp = 0;             // wobble amplitude now (q8 px), kept for drawing
   int64_t acc = 0;              // rate x ms not yet turned into a particle
