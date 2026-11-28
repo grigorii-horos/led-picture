@@ -10,7 +10,8 @@ landing on the same spot is a convention, owner).
 - the flight (variable `alt`: climb 18 s, hold, descent 18 s; `east`: 0 -> EAST over 40 s while at the top, held
   through the descent and reset unseen on the ground): the field drops away and clouds pass while the sky is still
   blue, then it goes black with a few dim stars; at night the Moon (one pixel top right on the ground) grows to
-  3 x 3, slides down and fades on the climb; going right, Saturn (a banded disc), Jupiter with its red spot and Neptune pass one at a time, with empty space
+  3 x 3, slides down and fades on the climb; going right, Saturn with its rings, Jupiter with its red spot (it passes just under
+  the saucer) and a made-up pink planet pass one at a time, with empty space
   between them, each in part (a sheet wider
   than the picture, shifted by `east`); now and then a comet; on the descent they slide up and away, clouds and
   the field come back from below;
@@ -155,17 +156,25 @@ def disc(w, h, cx, cy, r, col_at):
     return out
 
 
-def saturn_disc(r=4.3):
-    """Saturn as a banded disc (owner: no rings), centre-relative cells {(dx, dy): rgba}"""
+def saturn():
+    """Saturn with its rings (owner: the disc alone did not read as Saturn). 19 x 11: a banded planet in a tilted ring (the back of the ring behind the planet, the front over it)"""
+    w, h, cx, cy = 19, 11, 9, 5
     bands = [(235, 205, 150), (215, 180, 120), (240, 215, 165), (200, 160, 100)]
-    out = {}
-    for y in range(-5, 6):
-        for x in range(-5, 6):
-            a = max(0.0, min(1.0, r - math.hypot(x, y) + .5))
-            if a > .05:
-                c = bands[(y + 5) // 2 % 4]
-                out[(x, y)] = od.lc(mix(c, (60, 45, 30), max(0, -x / r) * .45), a)
-    return out
+    out = disc(w, h, cx, cy, 3.6, lambda x, y, dx, dy: mix(bands[(y + 1) // 2 % 4], (60, 45, 30), max(0, dx) * .45))
+    for y in range(h):
+        for x in range(w):
+            e = ((x - cx) / 9.2) ** 2 + ((y - cy + (x - cx) * .18) / 2.3) ** 2      # tilted ellipse
+            if not .45 <= e <= 1.0:
+                continue
+            front = (y - cy + (x - cx) * .18) > 0
+            if not front and (x, y) in out and math.hypot(x - cx, y - cy) < 3.4:
+                continue                                                            # behind the planet
+            col = (225, 215, 185) if e < .72 else (175, 160, 130)
+            a = .85 if .5 < e < .95 else .5
+            if e > .62 and e < .68:
+                col, a = (90, 80, 65), .45                                           # the gap in the ring
+            out[(x, y)] = od.lc(col, a)
+    return out, w, h
 
 
 
@@ -182,20 +191,23 @@ def jupiter(r=8.4):
             if a <= .05:
                 continue
             c = bands[int((y / r + 1) * 4.5) % 6]
-            if math.hypot(x - 3, y + 2.5) < 1.6:
+            if math.hypot(x - 1, y + 3.5) < 1.6:
                 c = (205, 95, 60)                                                     # the great red spot
             out[(x, y)] = od.lc(mix(c, (50, 35, 25), max(0, -x / r) * .45), a)
     return out
 
 
-def neptune(r=3.3):
+def dream(r=4.2):
+    """a made-up planet (owner: need not be real): pink and violet with swirling lighter bands"""
     out = {}
-    for y in range(-4, 5):
-        for x in range(-4, 5):
+    for y in range(-5, 6):
+        for x in range(-5, 6):
             a = max(0.0, min(1.0, r - math.hypot(x, y) + .5))
-            if a > .05:
-                c = (70, 120, 240) if (y + 4) % 3 else (110, 160, 255)
-                out[(x, y)] = od.lc(mix(c, (10, 20, 60), max(0, -x / r) * .5), a)
+            if a <= .05:
+                continue
+            swirl = math.sin(y * 1.3 + x * .45)
+            c = mix((150, 70, 180), (235, 160, 225), (swirl + 1) / 2)
+            out[(x, y)] = od.lc(mix(c, (40, 10, 50), max(0, -x / r) * .5), a)
     return out
 
 
@@ -209,7 +221,7 @@ STARS = [(4, 0), (11, 1), (0, 4), (12, 7), (2, 9), (9, 10)]          # a few, di
 
 def scene():
     sc = Scene(W, H, seed=59)
-    for v in ("walk", "ret", "alt", "east"):
+    for v in ("walk", "ret", "alt", "east", "up"):
         sc.var(v, 0)
 
     # --- the story: walk, fly, walk... 3-5 s after the end of the last; `ret` once inside each walk; `east` once at
@@ -219,6 +231,10 @@ def scene():
     sc.event(None, "alt", ALT, rise_ms=CLIMB, hold=1000 + CRUISE + 500, fall_ms=DESCENT, group="story")
     sc.event(Range(4000, 6000), "ret", RET_TO, rise_ms=RET_RISE, hold=RET_HOLD, fall_ms=RET_FALL, when=f"walk>={WALK_TO}",
              after_end=True)
+    # `up`: the saucer a pixel higher in flight (owner), quickly after take-off and back just before it lands: it
+    # rises 0.6 s from the moment `alt` leaves 0 and falls 0.6 s ending as `alt` gets back under 1
+    flight = CLIMB * (1 - 1 / ALT) + 1000 + CRUISE + 500 + DESCENT * (1 - 1 / ALT)
+    sc.event(0, "up", 1, rise_ms=600, hold=round(flight - 1200 + 200), fall_ms=600, when="alt>=1", after_end=True)
     sc.event(1000, "east", EAST, rise_ms=CRUISE, hold=DESCENT + 2500, fall_ms=0, when=f"alt>={ALT}", after_end=True)
 
     # --- space: black, a few dim stars (z 0-1)
@@ -263,9 +279,10 @@ def scene():
     planets = sc.layer("planets", z=5, when="alt>=1", fade_ms=0, size=psize, at=pat,
                        dy=ByVar("alt", scale=1, offset=-ALT), dx=ByVar("east", scale=-1))
     # one at a time, with about half a picture of empty space between them (owner)
-    cells = moved(saturn_disc(), 25, 3)
-    cells.update(moved(jupiter(), 55, 10))
-    cells.update(moved(neptune(), 86, 3))
+    sat, _, _ = saturn()
+    cells = moved(sat, 25 - 9, 3 - 5)
+    cells.update(moved(jupiter(), 55, 11))          # its red spot passes just under the saucer (rows 7-8)
+    cells.update(moved(dream(), 86, 3))
     planets.state(sheet_px(cells, psize, pat))
 
     # --- comets (z 6), now and then, while out in space
@@ -344,7 +361,7 @@ def scene():
         sc.obj(spr, aliens, Pass(back, v, dir="fwd", pause=Range(70000, 70000), flip=False,
                                  hidden_ends=True), when=f"ret>={rc}", fade_ms=200, motion="snap")
         lift_up(f"ret>={rc}", v, back)
-    saucer = sc.layer("saucer", z=15)
+    saucer = sc.layer("saucer", z=15, dy=ByVar("up", scale=-1))   # a pixel higher in flight (owner)
     saucer.state(px_of({p: od.lc(c) for p, c in {**DOME, **HULL, **RIM}.items()}))
     saucer.flicker(LIGHTS, colours=[od.lc(c) for c in LIGHT_COLS], period_ms=Range(1800, 3200))   # smooth (owner)
     saucer.flicker(list(DOME), strength=.15, period_ms=Range(1500, 3000))
