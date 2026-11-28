@@ -280,8 +280,9 @@ def scene():
         big = sc.layer(f"sun-{nm}-big", z=3, when=f"{cond}+alt>={SUN_GROW}", fade_ms=0, **move)
         big.state(px_of({(sx + i, sy + j): od.lc(col) for i in range(2) for j in range(2)}))
     (sx, sy), col = SPACE_SUN
-    # at night it is below the horizon: it rises from beyond the bottom edge as the saucer climbs (no fading: owner)
-    L = sc.layer("sun-space", z=3, when=od.NIGHT, fade_ms=3000, dy=ByVar("alt", scale=-.1, offset=.1 * ALT))
+    # at night it waits just under the horizon, behind the field (2 rows lower than its place in space); the field
+    # drops away and uncovers it as it rises to its place over the climb (owner)
+    L = sc.layer("sun-space", z=3, when=od.NIGHT, fade_ms=3000, dy=ByVar("alt", scale=-2 / ALT, offset=2))
     L.state(px_of({(sx + i, sy + j): od.lc(col) for i in range(2) for j in range(2)}))
 
     # --- the Moon (z 4): at night one pixel top right on the ground; on the climb it grows to a round 3 x 3 (at alt
