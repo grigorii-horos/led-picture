@@ -268,7 +268,8 @@ def precip(sc, far, near, winter="season=winter", snow_on=None, land="first", ma
 
 def lightning(sc, bolts, light):
     """Thunder (weather >= 5, not in winter): the old three strikes (bolt right, bolt left, far glow only). Each strike
-    is an event on its own variable (every 9-36 s while it storms: up to 6 at once, held 70 ms, back over 650 ms);
+    is an event on its own variable (one group: a strike 5-12 s after the end of the last while it storms, the three in
+    turn from a bag; up to 6, held 70 ms, back over 650 ms);
     while it is up the bolt (a Still object on `bolts`, a layer behind the tree) shows, a linked full-picture glow
     sprite on `light` (a layer above the tints) adds light over everything, the tree included, in two levels as it
     dies down, and the scene brightness rises with the variable (+6 steps at the peak, +3 for the far glow)."""
@@ -283,9 +284,12 @@ def lightning(sc, bolts, light):
             return ((230, 235, 255), k) if k > .01 else None
         f = frame_px(render_overlay(smp))
         return sc.sprite([[[f[yy * W + xx] for xx in range(W)] for yy in range(H)]])
-    for var, bolt, gx, gy, r in strikes:
+    for k, (var, bolt, gx, gy, r) in enumerate(strikes):
         sc.var(var, 0)
-        sc.event(Range(9000, 36000), var, 6, rise_ms=0, hold=70, fall_ms=650, when=STORM)
+        # one storm schedule for the three (owner 2026-11-28: never two at once): a strike 5-12 s after the end of
+        # the last, each kind equally often (about the old combined rate)
+        sc.event(*((Range(5000, 12000),) if not k else (None,)), var, 6, rise_ms=0, hold=70, fall_ms=650,
+                 **(dict(when=STORM, after_end=True) if not k else {}), group="lightning")
         sc.brightness(ByVar(var, scale=1 if bolt else .5))
         parent = None
         if bolt:
