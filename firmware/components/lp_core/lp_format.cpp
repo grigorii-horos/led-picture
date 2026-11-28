@@ -376,6 +376,7 @@ bool parse_obj(const uint8_t *q, size_t len, Scene &s, std::string &err) {
     o.dir_any = fl & 1;
     o.flip = fl & 2;
     o.speed_spawn = fl & 4;
+    o.flip_y = fl & 8;
     if (!par(o.speed) || !par(o.pause) || !pts(2)) return false;
     o.behav = B_PASS;
   } else if (bk == B_HOVER) {

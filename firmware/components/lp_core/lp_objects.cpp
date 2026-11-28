@@ -103,6 +103,7 @@ void spawn(const Scene &s, const Obj &o, ObjRT &r, ObjInst &in, const Values &v,
     in.x = a.x;
     in.y = a.y;
     in.mirror = o.flip && b.x < a.x;
+    in.mirror_y = o.flip_y && b.y < a.y;
   } else {
     in.x = o.pts[0].x;
     in.y = o.pts[0].y;
@@ -196,12 +197,14 @@ void step_follower(const Scene &s, const Obj &o, ObjRT &r, const ObjRT &m, const
       // a mirrored parent mirrors the offset (parent width - dx - child width) and the child's sprite; the offset is
       // in the parent's sheet, the child sits in its own layer's sheet (the difference of the two layer offsets)
       in.mirror = p.mirror;
+      in.mirror_y = p.mirror_y;
       int64_t pw = (int64_t) s.sprites[p.spr].w * 256, cw = (int64_t) s.sprites[in.spr].w * 256;
+      int64_t ph = (int64_t) s.sprites[p.spr].h * 256, chh = (int64_t) s.sprites[in.spr].h * 256;
       int32_t pox, poy, cox, coy;
       layer_offset(s.layers[s.objs[o.follow].layer], v, pox, poy);
       layer_offset(s.layers[o.layer], v, cox, coy);
       in.x = p.x + (p.mirror ? pw - o.dx - cw : o.dx) + ((int64_t) pox - cox);
-      in.y = p.y + o.dy + ((int64_t) poy - coy);
+      in.y = p.y + (p.mirror_y ? ph - o.dy - chh : o.dy) + ((int64_t) poy - coy);
     }
     else { in.x = o.pts[0].x; in.y = o.pts[0].y; }
     approach(in.vis, cond_ok(s.conds, o.cond, mask) ? ONE : 0, rate(dt, o.fade_ms));
@@ -228,7 +231,7 @@ void step_obj(const Scene &s, const Obj &o, std::vector<ObjRT> &rt, size_t oi, c
     in.mvis = in.vis;
     if (o.behav == B_STILL) continue;
     int64_t sp = o.speed.kind == 2 || o.speed_spawn ? in.speed : eval_param(o.speed, v);
-    if (o.behav == B_PASS && sp < 256) sp = 256;  // a crossing never stalls: at least 1 px/s, it leaves
+    if (o.behav == B_PASS && sp < 16) sp = 16;  // a crossing never stalls: at least 1/16 px/s, it leaves
     int64_t tot = (sp > 0 ? sp * dt : 0) + in.carry, adv = tot / 1000;  // the remainder carries over
     in.carry = (int32_t) (tot % 1000);
     if (o.behav == B_PASS) move_pass(o, in, adv);
@@ -278,7 +281,7 @@ void blend_px(uint16_t *d, uint64_t A, const uint64_t *S, uint8_t mode) {
 // The sprite phase laid over the canvas at (px, py) q8: whole pixels (snap) or bilinear, the premultiplied
 // sprite resampled so a solid interior stays solid; weights (1-|dx|)(1-|dy|).
 void draw_sprite(uint16_t *canvas, int cw, int ch, const Sprite &sp, int phase, const uint8_t *tint, bool mirror,
-                 int64_t px, int64_t py, bool snap, uint32_t alpha, uint8_t blend) {
+                 bool mirror_y, int64_t px, int64_t py, bool snap, uint32_t alpha, uint8_t blend) {
   int64_t x0 = snap ? rnd(px) : px >> 8, y0 = snap ? rnd(py) : py >> 8;
   int fx = snap ? 0 : (int) (px & 255), fy = snap ? 0 : (int) (py & 255);
   const uint8_t *img = sp.rgba.data() + (size_t) phase * sp.w * sp.h * 4;
@@ -295,7 +298,7 @@ void draw_sprite(uint16_t *canvas, int cw, int ch, const Sprite &sp, int phase, 
           int64_t sx = X - x0 - tx;
           uint32_t wx = tx ? fx : 256 - fx;
           if (!wx || sx < 0 || sx >= sp.w) continue;
-          const uint8_t *p = img + ((size_t) sy * sp.w + (mirror ? sp.w - 1 - sx : sx)) * 4;
+          const uint8_t *p = img + ((size_t) (mirror_y ? sp.h - 1 - sy : sy) * sp.w + (mirror ? sp.w - 1 - sx : sx)) * 4;
           uint64_t w = (uint64_t) wx * wy * alpha / ONE;
           uint64_t pa = (uint64_t) p[3] * tint[3] / 255;
           A += w * pa;
@@ -413,10 +416,10 @@ void objs_draw_layer(const Scene &s, const std::vector<ObjRT> &rt, const Values 
       bool snap = o.motion != MOTION_SMOOTH;
       if (in.has_trail) {
         uint32_t ta = (uint32_t) ((uint64_t) alpha * (in.trail_ms - in.trail_age) / (3ull * in.trail_ms));
-        draw_sprite(canvas, cw, ch, sp, ph, in.tint, in.mirror, (int64_t) in.tx * 256 + lx, (int64_t) in.ty * 256 + ly,
-                    true, ta, o.blend);
+        draw_sprite(canvas, cw, ch, sp, ph, in.tint, in.mirror, in.mirror_y, (int64_t) in.tx * 256 + lx,
+                    (int64_t) in.ty * 256 + ly, true, ta, o.blend);
       }
-      draw_sprite(canvas, cw, ch, sp, ph, in.tint, in.mirror, in.x + lx, in.y + ly, snap, alpha, o.blend);
+      draw_sprite(canvas, cw, ch, sp, ph, in.tint, in.mirror, in.mirror_y, in.x + lx, in.y + ly, snap, alpha, o.blend);
     }
   }
 }

@@ -511,9 +511,11 @@ def test_pass_with_zero_speed_does_not_spawn_nor_pin(tmp_path, lpsim):
            Pass([(-3, 0), (11, 0)], speed=ByValue("wind", {0: 0, 10: 20}), dir="fwd", pause=Range(0, 0)))
     tr = lpsim.trace(write(tmp_path, sc), "--ms", 10000, "--every", 100, "--set", "wind=0")
     assert not any(f["objs"][0] for f in tr)                       # speed 0: no spawn
-    tr = lpsim.trace(write(tmp_path, sc), "--ms", 40000, "--every", 100, "--set", "wind=10", "--set-at", "300:wind=0")
+    # at the 1/16 px/s floor the 7 or so pixels left to the margin's edge take about 2 minutes
+    tr = lpsim.trace(write(tmp_path, sc), "--ms", 150000, "--every", 100, "--set", "wind=10", "--set-at", "300:wind=0")
     assert tr[3]["objs"][0] == 1                                    # in flight when the wind drops
-    assert tr[-1]["objs"][0] == 0 or any(not f["objs"][0] for f in tr[10:])   # it still leaves slowly
+    assert tr[1000]["objs"][0] == 1                                 # crawling on at 1/16 px/s after 100 s
+    assert tr[-1]["objs"][0] == 0                                   # it still leaves, slowly
 
 
 def test_hover_leave_chance_range(tmp_path, lpsim):

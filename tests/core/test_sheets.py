@@ -328,3 +328,41 @@ def test_attach_across_layers_with_different_offsets(tmp_path, lpsim):
     sc.obj(sc.sprite(DOT, 100), b, attach=(par, 3, 0), motion="snap")
     f = lpsim.trace(write(tmp_path, sc))[0]
     assert red(f, 8)[0].index(240 * 256) == 2 and lit_at(f, 8) == [(5, 0)]   # parent at 0 + 2, child 3 to its right
+
+
+# --- Pass: no hidden 1 px/s floor; flip_y ----------------------------------------------------------------
+
+def test_a_slow_pass_keeps_its_speed(tmp_path, lpsim):
+    sc = Scene(6, 1, margin=0, seed=5)
+    sc.layer("bg").state([(0, 0, 0, 255)] * 6)
+    sc.obj(sc.sprite(DOT, 100), sc.layer("l"), Pass([(-1, 0), (7, 0)], speed=0.3, dir="fwd", pause=Range(0, 0)))
+    tr = {f["t"]: f for f in lpsim.trace(write(tmp_path, sc), "--ms", 12000, "--every", 2000, "--step", 40)}
+    for t in (4000, 8000, 12000):
+        g = green(tr[t], 6)[0]
+        x = sum(i * v for i, v in enumerate(g)) / sum(g)
+        assert abs(x - (-1 + 0.3 * (t - 40) / 1000)) < 0.1, (t, x)        # spawned at the first step
+    with pytest.raises(ValueError, match="speed"):
+        sc.obj(sc.sprite(DOT, 100), sc.layers[1], Pass([(-1, 0), (7, 0)], speed=0))
+
+
+def test_flip_y_mirrors_a_crossing_upwards(tmp_path, lpsim):
+    def frame(path, flip_y):
+        sc = Scene(1, 3, margin=0, seed=5)
+        sc.layer("bg").state([(0, 0, 0, 255)] * 3)
+        spr = sc.sprite([[[(240, 0, 0, 255)], [(0, 240, 0, 255)]]], 100)     # red on top of green
+        sc.obj(spr, sc.layer("l"), Pass(path, speed=1, dir="fwd", pause=Range(0, 0), flip_y=flip_y), motion="snap")
+        f = lpsim.trace(write(tmp_path, sc), "--ms", 4000, "--every", 100)[-1]
+        return [(f["px"][y * 3] > 0, f["px"][y * 3 + 1] > 0) for y in range(3)]
+    down, up = [(0, -3), (0, 5)], [(0, 5), (0, -3)]
+    # after 3.9 s of travel: down at y -3 + 3.9, up at y 5 - 3.9, both drawn at y 1 (rows 1-2)
+    assert frame(down, True) == [(False, False), (True, False), (False, True)]       # moving down: as drawn
+    assert frame(up, False) == [(False, False), (True, False), (False, True)]
+    assert frame(up, True) == [(False, False), (False, True), (True, False)]         # moving up: mirrored
+
+
+def test_flip_y_is_flag_bit_3(tmp_path):
+    sc = Scene(1, 3, margin=0)
+    sc.obj(sc.sprite(DOT, 100), sc.layer("l"), Pass([(0, -3), (0, 5)], speed=1, flip=False, flip_y=True))
+    objs = [r for k, r in records(sections(sc.write(tmp_path / "a.lps"))[7][0]) if k == 3][0]
+    i = 21 + objs[20] * 6
+    assert objs[i] == 2 and objs[i + 1] == (1 | 8)       # Pass, flags: dir any + flip_y

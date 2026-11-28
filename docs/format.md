@@ -303,7 +303,7 @@ is its sprite's **top-left pixel**; it is drawn through its layer's offset now, 
   u8 blend (0 normal, 1 light, 2 shade), u8 group (0xFF none), u8 max_alive (1..32), u8 follow (0xFF none),
   u8 follow_mode (0 none, 1 attach, 2 link), i32 dx, i32 dy, u8 nvariants, nvariants x (u8 kind, u8 sprite,
   rgba), u8 behaviour kind, behaviour fields`. Behaviours: `1 Still`: `i32 x, i32 y`; `2 Pass`:
-  `u8 flags (bit0 dir any, bit1 flip, bit2 speed at spawn), param speed, param pause, u8 n, n x (i32 x, i32 y)`; `3 Hover`:
+  `u8 flags (bit0 dir any, bit1 flip, bit2 speed at spawn, bit3 flip_y), param speed, param pause, u8 n, n x (i32 x, i32 y)`; `3 Hover`:
   `param speed, param dwell, param leave_chance, param away, u8 n, n x (i32 x, i32 y)`. An **unknown
   behaviour kind** keeps the object's index but it never spawns (counted warning). After the behaviour fields
   an object may carry **one optional trailing byte: its second group** (`u8 group2`, an object is in at most two
@@ -331,7 +331,8 @@ max_alive=1)`; `scene.line(a, b, rgba, layer)` (a, b: an object, `(object, dx, d
 - **Still**: one instance at a point, alive from the start. **Pass**: `speed` px/s (number, `ByValue`, `ByVar` or
   `Range`: a Range is drawn per crossing; a `ByValue` / `ByVar` is read every step, or once at the spawn with
   `Pass(speed_at='spawn')` (flag bit 2), so a streak spawned during a gust keeps the gust's speed and leaves; a speed
-  of 0 or less spawns nothing, and a crossing already under way never goes slower than 1 px/s, so it still leaves), `pause` ms (`Range` drawn per wait; the first crossing starts after one
+  of 0 or less spawns nothing, and a crossing already under way never goes slower than 1/16 px/s (q8 16), only so
+  that it cannot stall and still leaves; any speed above that is kept as given), `pause` ms (`Range` drawn per wait; the first crossing starts after one
   pause). It spawns at the first point (`dir='any'`: at random the first or the last, the path reversed),
   follows the path in straight lines, and goes on straight past the last point if that is still inside the
   sheet. **It is dropped only when its last pixel (smooth spread and trail included) has left its layer's sheet**
@@ -340,7 +341,9 @@ max_alive=1)`; `scene.line(a, b, rgba, layer)` (a, b: an object, `(object, dx, d
   last point to be off the visible picture (a default layer) or off the sheet at rest (a sheet layer; a ValueError
   otherwise), so the sprite enters and leaves through the margin and the edge pixel fades with the sub-pixel position,
   no pop.
-  `flip=True`: mirrored when the crossing runs towards smaller x. **Hover**: starts at the first point,
+  `flip=True`: mirrored when the crossing runs towards smaller x; `flip_y=True`: mirrored vertically when it runs
+  towards smaller y (both from the crossing's first and last point; an attached child mirrors its `dy` offset and
+  sprite with the parent's `flip_y` as it does for `flip`). **Hover**: starts at the first point,
   dwells `dwell` ms, then flies to another listed point at random at `speed`; with chance `leave_chance`
   (0..1, a `Range` is drawn from the object's stream each time) at the end of a dwell it flies off through the nearest
   edge of its sheet and returns after `away` ms to a

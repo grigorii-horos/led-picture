@@ -271,7 +271,7 @@ def scene():
         # the path ends inside the saucer 0.3 s before the alien's condition ends, then it fades in 0.2 s while
         # still hidden (from y 5 it would need over a second to reach the row above the dome)
         speed = path_len(path) / ((alien_window(c) - 300) / 1000)
-        assert speed >= 1, f"alien path {path}: {speed:.2f} px/s, below the core's 1 px/s floor (it would come back early)"
+        assert speed >= 1 / 16, f"alien path {path}: {speed:.3f} px/s, below the core's 1/16 px/s floor (it would come back early)"
         sc.obj(spr, aliens, Pass(path, speed, dir="fwd", pause=Range(0, 2000), flip=False, hidden_ends=True),
                when=f"walk>={c}", fade_ms=200, motion="snap")
     exhaust = sc.layer("exhaust", z=14, when="alt>=1", fade_ms=1200)

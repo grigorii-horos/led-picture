@@ -174,7 +174,8 @@ class Still:
 class Pass:
     """The object enters from outside the canvas, crosses along `path` (points, straight lines between them,
     px) at `speed` px/s, leaves, waits `pause` ms and repeats. dir='any': each crossing runs the path forward
-    or backward at random; 'fwd': always forward. flip: the sprite is mirrored when it moves left. The first
+    or backward at random; 'fwd': always forward. flip: the sprite is mirrored when it moves left; flip_y: mirrored
+    vertically when it moves up (towards smaller y; both from the crossing's first and last point). The first
     and the last point must be off the visible picture (in the margin or beyond); a path that ends inside
     the canvas goes on straight until the sprite has left it. speed_at: 'live' (default) reads a ByValue / ByVar
     speed at every step; 'spawn' reads it once when the crossing starts and keeps it (a streak spawned during a gust
@@ -182,11 +183,12 @@ class Pass:
     may be inside the picture, where the scene hides them itself (behind a layer above, or with a condition that
     fades the object out): an alien that comes out of a saucer and goes back in."""
 
-    def __init__(self, path, speed, dir="any", pause=Range(2000, 8000), flip=True, speed_at="live", hidden_ends=False):
+    def __init__(self, path, speed, dir="any", pause=Range(2000, 8000), flip=True, speed_at="live", hidden_ends=False,
+                 flip_y=False):
         if speed_at not in ("live", "spawn"):
             raise ValueError("Pass: speed_at is 'live' or 'spawn'")
         self.path, self.speed, self.dir, self.pause, self.flip = list(path), speed, dir, pause, flip
-        self.speed_at, self.hidden_ends = speed_at, hidden_ends
+        self.speed_at, self.hidden_ends, self.flip_y = speed_at, hidden_ends, flip_y
 
 
 class Hover:
@@ -643,7 +645,7 @@ class Scene:
                 self._visible_off(sp, beh.path[0], "first", layer)
                 self._visible_off(sp, beh.path[-1], "last", layer)
             bt = bytes([B_PASS, (1 if beh.dir == "any" else 0) | (2 if beh.flip else 0)
-                        | (4 if beh.speed_at == "spawn" else 0)]) \
+                        | (4 if beh.speed_at == "spawn" else 0) | (8 if beh.flip_y else 0)]) \
                 + self._param(beh.speed) + self._param(beh.pause) + bytes([len(beh.path)]) \
                 + b"".join(pt(p) for p in beh.path)
         elif isinstance(beh, Hover):

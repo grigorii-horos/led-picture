@@ -117,7 +117,7 @@ struct Obj {
   int32_t dx = 0, dy = 0;  // attach offset (q8 px)
   std::vector<Variant> variants;
   uint8_t behav = B_NONE;  // B_NONE: unknown behaviour kind (counted warning), never spawns
-  bool dir_any = false, flip = false;
+  bool dir_any = false, flip = false, flip_y = false;  // flip_y: mirrored vertically while crossing upwards
   bool speed_spawn = false;  // Pass: the speed is read once at spawn (flag bit 2), not every step
   Param speed, pause, dwell, leave, away;
   std::vector<Pt2> pts;
