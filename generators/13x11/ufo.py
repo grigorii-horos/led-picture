@@ -8,8 +8,8 @@
 - the saucer takes off and the camera follows it (variable `alt`: climb 20 s, space 50-70 s, descent 20 s): the
   field drops away, clouds pass, the sky goes black; the Sun (2 x 2) stays, only drifting a little lower (owner:
   keep the perspective); in space big bodies drift past one at a time, shown in part as they cross the frame
-  (Saturn with its rings, Jupiter, the Moon, Mars), comets cross diagonally, sideways and downwards, star dust
-  drifts; then it all runs back and the saucer lands;
+  (Saturn with its rings, Jupiter, the Moon, Mars), comets now and then cross diagonally,
+  sideways or downwards; the background is black, with a few dim stars; then it all runs back and the saucer lands;
 - `walk` and the flight are one event group fired strictly in turn (walk, fly, walk...), 3-5 s apart;
 - on the ground the sky follows the time of day (the Sun by day, low in the morning and the evening, none at
   night) and the field the season (snow in winter); no weather.
@@ -19,7 +19,7 @@ import sys
 from pathlib import Path as _P
 sys.path.insert(0, str(_P(__file__).resolve().parents[2] / "tools" / "lib"))
 from ledlib import mix, render                                           # noqa: E402
-from scene import Scene, Range, Pass, Plane, ByVar, ByValue              # noqa: E402
+from scene import Scene, Range, Pass, ByVar, ByValue              # noqa: E402
 import outdoors as od                                                    # noqa: E402
 
 W, H = 13, 11
@@ -194,8 +194,7 @@ COMETS = [  # (head-and-tail cells, w, h, path, dir): diagonal, sideways (either
     ({(0, 3): 1, (0, 2): .6, (0, 1): .35, (0, 0): .18}, 1, 4, [(11, -5), (11, H + 1)], "fwd"),
     ({(0, 3): 1, (0, 2): .6, (0, 1): .35, (0, 0): .18}, 1, 4, [(1, -5), (1, H + 1)], "fwd"),
 ]
-STARS = [(4, 0), (8, 0), (12, 0), (6, 1), (8, 2), (0, 4), (11, 4), (2, 5), (12, 6), (0, 6), (10, 7), (5, 9), (8, 10),
-         (3, 10)]
+STARS = [(4, 0), (11, 1), (0, 4), (12, 7), (2, 9), (9, 10)]          # a few, dim (owner: less in space)
 
 
 def scene():
@@ -208,11 +207,11 @@ def scene():
              group="story", after_end=True, in_turn=True)
     sc.event(None, "alt", ALT, rise_ms=FLY_RISE, hold=FLY_HOLD, fall_ms=FLY_FALL, group="story")
 
-    # --- space: a dark field with twinkling stars (z 0-1); the big bodies, comets, star dust (z 4-6)
+    # --- space: a dark field with twinkling stars (z 0-1); the big bodies, comets (z 4-5)
     deep = sc.layer("space", z=0)
-    deep.state(od.frame_px(render(lambda x, y: mix((3, 4, 16), (0, 0, 4), y / 10), screen=True)))
+    deep.state([(0, 0, 0, 255)] * (W * H))            # space is black: the background LEDs off (owner)
     star = sc.layer("stars", z=1, when="alt>=12", fade_ms=5000)
-    star.state(px_of({p: od.lc((210, 215, 255), .45, floor=0) for p in STARS}))
+    star.state(px_of({p: od.lc((210, 215, 255), .3, floor=0) for p in STARS}))
     star.flicker(STARS, strength=.45, period_ms=Range(1500, 4500))
 
     bodies_l = sc.layer("bodies", z=4)
@@ -220,19 +219,16 @@ def scene():
     for make, path in BODIES:
         cells, w, h = make()
         sc.obj(sprite_of(sc, cells, w, h), bodies_l, Pass(path, Range(1, 1.3), dir="fwd",
-                                                           pause=Range(20000, 60000), flip=False),
+                                                           pause=Range(70000, 120000), flip=False),
                when="alt>=36", fade_ms=2500, group=bodies)
 
     comets_l = sc.layer("comets", z=5)
     comets = sc.group("comets", 1)
     for cells, w, h, path, d in COMETS:
         head = {p: od.lc((255, 250, 230) if a == 1 else (160, 205, 255), a, floor=0) for p, a in cells.items()}
-        sc.obj(sprite_of(sc, head, w, h), comets_l, Pass(path, Range(4, 7), dir=d, pause=Range(8000, 30000),
+        sc.obj(sprite_of(sc, head, w, h), comets_l, Pass(path, Range(4, 7), dir=d, pause=Range(40000, 90000),
                                                           flip=d == "any"),
                when="alt>=36", fade_ms=400, group=comets)
-    dust = sc.layer("dust", z=6, when="alt>=34", fade_ms=2000)
-    sc.particles([od.lc((200, 205, 255), .5, floor=0), od.lc((255, 240, 220), .35, floor=0)], [Plane(dust)],
-                 rate=.8, velocity=Range(1.2, 2.2), when="alt>=34")
 
     # --- the sky by the time of day (z 2), covering space until the climb is under way
     sky = sc.layer("sky", z=2, when="!alt>=10", fade_ms=6000)
