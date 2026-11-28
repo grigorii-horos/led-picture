@@ -100,7 +100,7 @@ def scene():
     # --- the dragonfly: hovers at a point, darts to another, now and then flies off and comes back; light and dry
     dfly = sc.layer("dragonfly", z=8, when=od.OUTDOORS, fade_ms=1500)
     spr = sc.sprite([[[od.lc(DF_TAIL), od.lc(DF_HEAD)]]])
-    sc.obj(spr, dfly, Hover(POINTS, speed=2, dwell=Range(2000, 7000), leave_chance=.06, away=Range(4000, 20000)),
+    sc.obj(spr, dfly, Hover(POINTS, speed=2, dwell=Range(2000, 7000), leave_chance=.06, away=Range(8000, 16000)),
            motion="snap")
 
     # --- birds, rain / snow in front (snow lies on the treeline), the time of day, lightning, brightness

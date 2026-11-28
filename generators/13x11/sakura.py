@@ -127,8 +127,9 @@ def scene():
 
     # --- wind: the weather level ripples the crown; a gust (spring, summer, winter with wind) now and then
     sc.var("gust", 0)
-    sc.event(Range(25000, 45000), "gust", 8, rise_ms=1500, hold=Range(1500, 2500), fall_ms=2000,
-             when="weather>=1+!season=autumn")
+    # the pause counts from the end of the last gust (owner 2026-11-28: bounded waits): 22-37 s, as before on average
+    sc.event(Range(22000, 37000), "gust", 8, rise_ms=1500, hold=Range(1500, 2500), fall_ms=2000,
+             when="weather>=1+!season=autumn", after_end=True)
     crn.wave(crown_mask, "right", speed=ByValue("weather", {1: 2.5, 4: 5}), width=4,
              strength=ByValue("weather", {0: 0, 1: .16, 3: .2, 4: .28}))
     crn.flicker(crown_mask, strength=ByValue("weather", {0: 0, 1: .1, 4: .22}), period_ms=Range(500, 1300))
