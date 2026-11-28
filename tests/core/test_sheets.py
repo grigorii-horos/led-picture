@@ -155,3 +155,61 @@ def test_a_sheet_placed_with_at(tmp_path, lpsim):
     f = lpsim.trace(write(tmp_path, sc))[0]
     blue = [[f["px"][(y * 6 + x) * 3 + 2] for x in range(6)] for y in range(4)]
     assert [(x, y) for y in range(4) for x in range(6) if blue[y][x]] == [(3, 1), (4, 1), (3, 2), (4, 2)]
+
+
+# --- modifiers move with the layer ------------------------------------------------------------------------
+
+def blue_dot(dx=0, dy=0, w=6, h=1, at=(1, 0), size=None):
+    """a transparent layer whose flicker (colour mode, one colour) paints one sheet pixel blue"""
+    sc = Scene(w, h, margin=0, seed=2)
+    sc.layer("bg").state([(0, 0, 0, 255)] * (w * h))
+    lay = sc.layer("l", dx=dx, dy=dy, size=size)
+    lay.state([CLEAR] * (lay.sw * lay.sh))
+    lay.flicker(at, colours=[(0, 0, 250, 255)], period_ms=500)
+    return sc
+
+
+def blue(frame, w):
+    px = frame["px"]
+    return [[px[(y * w + x) * 3 + 2] for x in range(w)] for y in range(len(px) // (3 * w))]
+
+
+def test_modifiers_move_with_a_shifted_layer(tmp_path, lpsim):
+    for cache in ([], ["--no-cache"]):
+        assert blue(lpsim.trace(write(tmp_path, blue_dot()), *cache)[0], 6) == [[0, 250 * 256, 0, 0, 0, 0]]
+        assert blue(lpsim.trace(write(tmp_path, blue_dot(dx=2)), *cache)[0], 6) == [[0, 0, 0, 250 * 256, 0, 0]]
+        g = blue(lpsim.trace(write(tmp_path, blue_dot(dx=2.5)), *cache)[0], 6)[0]
+        assert abs(g[3] - 125 * 256) <= 64 and abs(g[4] - 125 * 256) <= 64 and g[:3] == [0, 0, 0]
+        # vertically too (the sea-sunset foam): the flicker rides on the layer
+        col = [r[0] for r in blue(lpsim.trace(write(tmp_path, blue_dot(dy=2, w=1, h=4, at=(0, 0))), *cache)[0], 1)]
+        assert col == [0, 0, 250 * 256, 0]
+
+
+def test_modifier_targets_are_in_sheet_coordinates(tmp_path, lpsim):
+    # a 10 x 1 sheet at visible (-3, 0): sheet column 5 is visible x 2 at rest, x 0 with dx = -2
+    sc2 = Scene(6, 1, margin=0, seed=2)
+    sc2.layer("bg").state([(0, 0, 0, 255)] * 6)
+    lay = sc2.layer("l", dx=-2, size=(10, 1), at=(-3, 0))
+    lay.state([CLEAR] * 10)
+    lay.flicker((2, 0), colours=[(0, 0, 250, 255)], period_ms=500)       # visible x 2 of the sheet at rest
+    assert blue(lpsim.trace(write(tmp_path, sc2))[0], 6) == [[250 * 256, 0, 0, 0, 0, 0]]
+    lay.flicker(Mask([i == 9 for i in range(10)]), strength=0.5)        # a Mask is sheet-sized
+    with pytest.raises(ValueError, match="sheet"):
+        lay.flicker((7, 0), colours=[(1, 1, 1, 255)])                   # sheet column 10: outside it
+    with pytest.raises(ValueError, match="flags"):
+        lay.flicker(Mask([True] * 6), strength=0.5)                     # the visible picture is not the sheet
+    with pytest.raises(ValueError, match="sheet"):
+        lay.wave(Rect(5, 0, 3, 1), "right", 2, 2, strength=1)
+
+
+def test_glow_moves_with_its_layer(tmp_path, lpsim):
+    def frame(dx):
+        sc = Scene(7, 1, margin=0, seed=2)
+        sc.layer("bg").state([(0, 0, 0, 255)] * 7)
+        lay = sc.layer("l", dx=dx)
+        lay.state([(200, 0, 0, 255) if x == 1 else CLEAR for x in range(7)])
+        lay.glow((1, 0), radius=1, strength=0.5)
+        return red(lpsim.trace(write(tmp_path, sc))[0], 7)[0]
+    assert frame(0)[:3] == [100 * 256, 200 * 256, 100 * 256]
+    g = frame(3)
+    assert g[4] == 200 * 256 and g[3] == g[5] == 100 * 256 and g[:3] == [0, 0, 0]

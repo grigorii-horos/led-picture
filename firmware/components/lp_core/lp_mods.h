@@ -52,7 +52,8 @@ void mod_apply_row(const Mod &m, const ModRT &rt, int cw, int y, uint32_t vis, u
 // is lifted out and put back at y + amp * sin, split between two rows of its column.
 void mod_sway_y(const Mod &m, ModRT &rt, int sw, int lo, int hi, uint64_t *A, uint64_t *S);
 
-// Glow: add light from the composed canvas pixels of `m` to their neighbours (8.8 RGB, cw x ch).
-void glow_apply(const Mod &m, ModRT &rt, uint16_t *canvas, int cw, int ch);
+// Glow: add light from the composed canvas pixels of `m` to their neighbours (8.8 RGB, cw x ch). The targets are
+// sheet pixels (sheet width sw); sheet pixel (x, y) is canvas (x + ix, y + iy), the whole-pixel part of the offset.
+void glow_apply(const Mod &m, ModRT &rt, uint16_t *canvas, int cw, int ch, int sw, int ix, int iy);
 
 }  // namespace lp

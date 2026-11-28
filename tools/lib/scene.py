@@ -306,6 +306,16 @@ class Layer:
         raise ValueError(f"layer {self.name!r}: {what} of {len(pixels)} pixels, expected {self.sw * self.sh} "
                          f"(its {self.sw} x {self.sh} sheet)")
 
+    def _mask(self, flags):
+        """mask flags -> one per sheet pixel (a default layer: also the visible w*h)"""
+        s = self.scene
+        f = list(flags)
+        if len(f) == self.sw * self.sh or (self.canvas_sheet and len(f) == s.w * s.h):
+            return self._pixels(f, "a mask")
+        if self.canvas_sheet:
+            raise ValueError(f"mask has {len(f)} flags, expected {s.w * s.h} (visible) or {s.cw * s.ch} (canvas)")
+        raise ValueError(f"mask has {len(f)} flags, expected {self.sw * self.sh} (the layer's {self.sw} x {self.sh} sheet)")
+
     def state(self, pixels, when=None, fade_ms=1000):
         """Add a map state. `pixels` is a list of (r,g,b,a) (linear LED values, straight alpha), row-major over the
         layer's sheet (sw*sh); for a default layer (the sheet is the canvas) either the whole canvas (W+2m)*(H+2m)
@@ -331,7 +341,7 @@ class Layer:
         s = self.scene
         if sum(len(l.mods) for l in s.layers) >= LIMITS["mods"]:
             raise ValueError(f"more than {LIMITS['mods']} modifiers")
-        t = s._target(target)
+        t = s._target(target, self)
         s._mod_px += Scene._target_pixels(t)
         if s._mod_px > MAX_MOD_PIXELS:
             raise ValueError(f"more than {MAX_MOD_PIXELS} modifier pixels in all")
@@ -985,32 +995,27 @@ class Scene:
         elif not isinstance(p, (int, float)) or isinstance(p, bool):
             raise ValueError(f"param must be a number, ByValue or ByVar, got {p!r}")
 
-    def _target(self, t):
-        """Modifier target (visible coordinates) -> bytes: u8 0 list (u16 n, n x (u16 x, u16 y)),
-        1 rect (u16 x, y, w, h), 2 mask (bitset over the canvas, LSB first). Canvas coordinates."""
-        m, cw, ch = self.margin, self.cw, self.ch
+    def _target(self, t, layer):
+        """Modifier target (visible coordinates of the layer's sheet at rest) -> bytes: u8 0 list (u16 n, n x (u16 x,
+        u16 y)), 1 rect (u16 x, y, w, h), 2 mask (bitset over the sheet, LSB first). Sheet coordinates."""
+        m = self.margin
 
         def cv(x, y):
-            cx, cy = int(x) + m, int(y) + m
-            if not (0 <= cx < cw and 0 <= cy < ch):
-                raise ValueError(f"pixel ({x}, {y}) is outside the canvas: visible x {-m}..{self.w + m - 1}, "
-                                 f"y {-m}..{self.h + m - 1}")
+            cx, cy = layer.sheet_xy(int(x), int(y))
+            if not (0 <= cx < layer.sw and 0 <= cy < layer.sh):
+                if layer.canvas_sheet:
+                    raise ValueError(f"pixel ({x}, {y}) is outside the canvas: visible x {-m}..{self.w + m - 1}, "
+                                     f"y {-m}..{self.h + m - 1}")
+                x0, y0 = layer.ox - m, layer.oy - m
+                raise ValueError(f"pixel ({x}, {y}) is outside the layer's sheet: visible x {x0}..{x0 + layer.sw - 1}, "
+                                 f"y {y0}..{y0 + layer.sh - 1} at rest")
             return cx, cy
         if isinstance(t, Rect):
             x0, y0 = cv(t.x, t.y)
             cv(t.x + t.w - 1, t.y + t.h - 1)
             return struct.pack("<BHHHH", 1, x0, y0, t.w, t.h)
         if isinstance(t, Mask):
-            f = t.flags
-            if len(f) == self.cw * self.ch:
-                full = f
-            elif len(f) == self.w * self.h:
-                full = [False] * (cw * ch)
-                for y in range(self.h):
-                    for x in range(self.w):
-                        full[(y + m) * cw + x + m] = f[y * self.w + x]
-            else:
-                raise ValueError(f"mask has {len(f)} flags, expected {self.w * self.h} (visible) or {cw * ch} (canvas)")
+            full = [f is not None and bool(f) for f in layer._mask(t.flags)]
             if not any(full):
                 raise ValueError("mask selects no pixels")
             bits = bytearray((len(full) + 7) // 8)

@@ -37,7 +37,7 @@ player allocate or loop over.
 | layers (LAYR) | 64 |
 | map states per layer | 8 |
 | tints / brightness records (FX) | 64 / 16 |
-| modifiers (MODS) | 64; each target at most the canvas, **65536 targeted pixels over all modifiers** |
+| modifiers (MODS) | 64; each target at most its layer's sheet, **65536 targeted pixels over all modifiers** |
 | sprites / groups / objects / lines (OBJS) | 128 / 32 / 128 / 64 |
 | particle sources / surfaces (PART) | 32 / 16 |
 | values / literals / variables / events / clips | 64 / 32 / 32 / 64 / 16 |
@@ -224,15 +224,16 @@ A param (steps). `scene.brightness(param)`; several records add up. Reported per
 Section tag 6, after LAYR (each record names a layer). Record = `u8 kind, u16 length, payload`;
 payload = `u8 layer, target, kind fields`. The record index (file order) feeds the random streams.
 
-**Target** (canvas coordinates in the file): `u8 0, u16 n, n x (u16 x, u16 y)` a list; `u8 1, u16 x, y,
-w, h` a rectangle; `u8 2` + a bitset over the whole canvas (row-major, bit i = byte i/8, LSB first)
-a mask. The core resolves every form to a sorted, unique list of canvas pixels; a pixel outside the
-canvas, an empty target, an unknown layer or a size mismatch is an error (lpsim exit 2); an unknown target
-kind skips the modifier (counted warning).
-**`scene.py` takes visible coordinates**: (0, 0) is the top-left LED, negatives and `x >= w`, `y >= h`
-reach into the margin (`-m .. w+m-1`) and are shifted by the margin when written; outside the canvas is
-a `ValueError`. Forms: `(x, y)`, a list of them, `Rect(x, y, w, h)`, `Mask(flags)` (visible w*h flags or
-canvas-sized, row-major).
+**Target** (coordinates of the layer's sheet in the file; for a default layer the canvas): `u8 0, u16 n, n x
+(u16 x, u16 y)` a list; `u8 1, u16 x, y, w, h` a rectangle; `u8 2` + a bitset over the whole sheet (`sw*sh` bits,
+row-major, bit i = byte i/8, LSB first) a mask. The core resolves every form to a sorted, unique list of sheet
+pixels; a pixel outside the sheet, an empty target, an unknown layer or a size mismatch is an error (lpsim exit 2);
+an unknown target kind skips the modifier (counted warning). The modifiers act on the sheet before it is resampled to
+the canvas, so they move with the layer.
+**`scene.py` takes visible coordinates** of the sheet at rest: (0, 0) is the top-left LED, negatives and `x >= w`,
+`y >= h` reach into the margin (`-m .. w+m-1`) and beyond on a larger sheet, and are converted when written; outside
+the sheet (the canvas for a default layer) is a `ValueError`. Forms: `(x, y)`, a list of them, `Rect(x, y, w, h)`,
+`Mask(flags)` (sheet-sized, `sw*sh` flags row-major; for a default layer also the visible w*h).
 
 **Each targeted pixel lives on its own stream** `stream(seed, record index, canvas pixel index)`
 (wave and glow: purpose `0xFFFF0000`, one stream per modifier): phase, rhythm and every `Range` draw
@@ -270,8 +271,9 @@ Sines come from a 256-entry q15 table (linear interpolation); no float anywhere.
   (`scene.py` `glow(pixels, radius=1, strength=0.0)`). It is an effect in the stack like a tint: it takes
   its sources and its neighbours from what is composed from its layer **and below** (it sits right after
   its layer, at its z) and never touches layers above. Sources are read before any light is added (no
-  cascade). The source may be in the margin and light the visible edge pixels. It will pass through the
-  crosstalk compensation later (Task 8).
+  cascade). The source may be in the margin and light the visible edge pixels. On a shifted layer its pixels are
+  translated by the whole-pixel part of the offset (`floor(dx)`, `floor(dy)`, plus the sheet's `ox, oy`); a source
+  off the canvas gives no light.
 
 Modifiers act on the layer's own mix (alpha and colour sums, before it is laid over the stack), in file
 order per layer. Parameters: number, `ByValue` (the same value for every pixel) or `Range` (per pixel).

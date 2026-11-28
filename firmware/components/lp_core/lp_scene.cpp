@@ -542,7 +542,11 @@ void Player::compose() {
         clips_draw_layer(scene_, clips_, (int) sg.idx, r.vis, canvas_.data());
       }
     } else {
-      glow_apply(scene_.mods[sg.idx], mrt_[sg.idx], canvas_.data(), cw, ch);
+      const Mod &m = scene_.mods[sg.idx];
+      const Layer &l = scene_.layers[m.layer];
+      int32_t ox, oy;
+      layer_offset(l, vals_, ox, oy);
+      glow_apply(m, mrt_[sg.idx], canvas_.data(), cw, ch, l.sw, ox >> 8, oy >> 8);
     }
   }
 }

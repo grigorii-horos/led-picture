@@ -290,17 +290,20 @@ void mod_sway_y(const Mod &m, ModRT &r, int sw, int lo, int hi, uint64_t *A, uin
   }
 }
 
-void glow_apply(const Mod &m, ModRT &r, uint16_t *canvas, int cw, int ch) {
+void glow_apply(const Mod &m, ModRT &r, uint16_t *canvas, int cw, int ch, int sw, int ix, int iy) {
   int32_t st = clampi(val(m, r, 0, 0), 0, 256);
   if (!st) return;
   const size_t n = m.px.size();
-  for (size_t i = 0; i < n; i++)
-    for (int c = 0; c < 3; c++) r.gsrc[i * 3 + c] = canvas[(size_t) m.px[i] * 3 + c];
+  for (size_t i = 0; i < n; i++) {  // a source off the canvas gives no light
+    int64_t x = (int64_t) (m.px[i] % sw) + ix, y = (int64_t) (m.px[i] / sw) + iy;
+    bool in = x >= 0 && y >= 0 && x < cw && y < ch;
+    for (int c = 0; c < 3; c++) r.gsrc[i * 3 + c] = in ? canvas[((size_t) y * cw + x) * 3 + c] : 0;
+  }
   const int rad = m.radius;
   for (size_t i = 0; i < n; i++) {
     const uint16_t *src = &r.gsrc[i * 3];
     if (!(src[0] | src[1] | src[2])) continue;
-    int sx = (int) (m.px[i] % cw), sy = (int) (m.px[i] / cw);
+    int sx = (int) (m.px[i] % sw) + ix, sy = (int) (m.px[i] / sw) + iy;
     for (int dy = -rad; dy <= rad; dy++)
       for (int dx = -rad; dx <= rad; dx++) {
         int d = std::max(dy < 0 ? -dy : dy, dx < 0 ? -dx : dx);
