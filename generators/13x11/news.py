@@ -73,8 +73,6 @@ def anchor_layers(sc, z):
         cells[(x, y)] = L((50, 90, 170))
     cells.update(fill(L((150, 160, 185)), 0, 8, W - 1, 8))                                 # the desk's lit edge
     cells.update(fill(L((30, 45, 95)), 0, 9, W - 1, 9))                                    # the desk front
-    cells[(5, 9)] = cells[(7, 9)] = L((200, 30, 35))                                        # the channel's mark on it
-    cells[(6, 9)] = L((235, 235, 240))
     bg.state(px_of(cells))
     person = sc.layer("anchor", z=z + 1, when=on, fade_ms=0)
     p = {}
