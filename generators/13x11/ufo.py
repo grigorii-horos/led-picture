@@ -7,10 +7,10 @@ landing on the same spot is a convention, owner).
   come back from the edges and go in, then the two in sight (variables `walk`: rises 12 s, holds 22 s, falls 12 s,
   and `ret` inside it; each alien is a Pass object whose condition opens at its own time; paths start and end
   inside the saucer, hidden by it);
-- the flight (variable `alt`: climb 18 s, hold, descent 18 s; `east`: 0 -> EAST over 45 s while at the top, held
+- the flight (variable `alt`: climb 18 s, hold, descent 18 s; `east`: 0 -> EAST over 40 s while at the top, held
   through the descent and reset unseen on the ground): the field drops away and clouds pass while the sky is still
-  blue, then it goes black with a few dim stars; the Moon comes in from the top on the climb; going right, the Moon
-  slides away and Saturn (a banded disc), Jupiter with its red spot and Neptune pass one at a time, with empty space
+  blue, then it goes black with a few dim stars; at night the Moon (one pixel top right on the ground) slides
+  down and fades on the climb; going right, Saturn (a banded disc), Jupiter with its red spot and Neptune pass one at a time, with empty space
   between them, each in part (a sheet wider
   than the picture, shifted by `east`); now and then a comet; on the descent they slide up and away, clouds and
   the field come back from below;
@@ -28,8 +28,8 @@ from scene import Scene, Range, Pass, ByVar, ByValue                     # noqa:
 import outdoors as od                                                    # noqa: E402
 
 W, H = 13, 11
-ALT, EAST = 40, 90                         # `alt` at the top; how far right the flight goes (px of the space strip)
-CLIMB, CRUISE, DESCENT = 18000, 45000, 18000
+ALT, EAST = 40, 80                         # `alt` at the top; how far right the flight goes (px of the space strip)
+CLIMB, CRUISE, DESCENT = 18000, 40000, 18000
 GROUND_Y = 9                               # the field: rows 9-10, flat (the saucer's legs stand on row 9)
 CLEAR = (0, 0, 0, 0)
 
@@ -91,6 +91,7 @@ SKY = {"night": ((12, 18, 60), (35, 45, 105), od.NIGHT), "morning": ((80, 130, 2
 SUN = {"morning": ((1, 7), (255, 240, 190), od.MORNING), "day": ((11, 1), (255, 240, 170), "!time=night|morning|evening"),
        "evening": ((11, 7), (255, 225, 150), od.EVENING)}   # light enough to show on the orange sky
 SUN_GROW = 6
+MOON_AT = (11, 1)                            # the Moon at night, where the Sun is by day (owner)
 SPACE_SUN = ((1, 8), (255, 240, 170))         # at night it is not up on the ground; in space it shows down there
 
 
@@ -196,22 +197,6 @@ def neptune(r=3.3):
     return out
 
 
-def moon_disc(r=4.6):
-    craters = [(-2, -1, 1.1), (1, -2, 1.2), (-1, 2, .9), (2, 1, .8)]
-    out = {}
-    for y in range(-7, 8):
-        for x in range(-7, 8):
-            a = max(0.0, min(1.0, r - math.hypot(x, y) + .5))
-            if a <= .05:
-                continue
-            c = (205, 205, 212)
-            for qx, qy, cr in craters:
-                if math.hypot(x - qx, y - qy) < cr:
-                    c = (150, 150, 160)
-            out[(x, y)] = od.lc(mix(c, (30, 30, 40), max(0, (x - y * .3) / r) * .5), a)
-    return out
-
-
 COMETS = [  # (head-and-tail cells by alpha, w, h, path, dir): diagonal, sideways (either way, mirrored), downwards
     ({(0, 2): 1, (1, 1): .65, (2, 0): .35, (1, 2): .3}, 3, 3, [(W + 1, -4), (-4, H + 1)], "fwd"),
     ({(0, 0): 1, (1, 0): .6, (2, 0): .35, (3, 0): .18}, 4, 1, [(W + 1, 2), (-5, 2)], "any"),
@@ -259,20 +244,18 @@ def scene():
     L = sc.layer("sun-space", z=3, when="time=night+alt>=14", fade_ms=4000)
     L.state(px_of({(sx + i, sy + j): od.lc(col) for i in range(2) for j in range(2)}))
 
-    # --- the Moon (z 4): comes in from the top on the climb (in at alt ~22), slides left going right
-    msize, mat = (30, 19), (-2, -8)
-    moon = sc.layer("moon", z=4, when="alt>=1", fade_ms=0, size=msize, at=mat,
-                    dy=ByVar("alt", scale=.5, offset=-.5 * ALT), dx=ByVar("east", scale=-.8))
-    moon.state(sheet_px(moved(moon_disc(), 10, 0), msize, mat))
+    # --- the Moon (z 4): at night one pixel top right on the ground; on the climb it slides down and fades away
+    moon = sc.layer("moon", z=4, when=f"{od.NIGHT}+!alt>=14", fade_ms=2500, dy=ByVar("alt", scale=.6))
+    moon.state(px_of({MOON_AT: od.lc((225, 228, 240))}))
 
     # --- the planets (z 5): a strip wider than the picture, right of it at the top; `east` scrolls it through
     psize, pat = (EAST + 20, 15), (-2, -2)
     planets = sc.layer("planets", z=5, when="alt>=1", fade_ms=0, size=psize, at=pat,
                        dy=ByVar("alt", scale=1, offset=-ALT), dx=ByVar("east", scale=-1))
     # one at a time, with about half a picture of empty space between them (owner)
-    cells = moved(saturn_disc(), 35, 3)
-    cells.update(moved(jupiter(), 65, 10))
-    cells.update(moved(neptune(), 96, 3))
+    cells = moved(saturn_disc(), 25, 3)
+    cells.update(moved(jupiter(), 55, 10))
+    cells.update(moved(neptune(), 86, 3))
     planets.state(sheet_px(cells, psize, pat))
 
     # --- comets (z 6), now and then, while out in space
