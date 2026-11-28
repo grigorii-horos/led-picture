@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""News (scene v2, 2026-11-29): the whole picture is a TV screen in a dark bezel showing the news, on a loop.
+"""News (scene v2, 2026-11-29): the whole picture is a TV screen (no bezel: owner) showing the news, on a loop.
 
 - the anchor (10 s): head and shoulders behind a desk in a blue studio, the mouth moving as they talk, now and
   then a blink; the channel's logo in the corner, a ticker running along the bottom, and a small box over the
@@ -58,39 +58,53 @@ def story(k):
 
 # --- the anchor --------------------------------------------------------------------------------------------------
 
-SKIN, HAIR, SUIT, SHIRT, TIE = (230, 175, 135), (70, 40, 25), (45, 50, 70), (235, 235, 240), (200, 40, 40)
+SKIN, HAIR, SUIT, SHIRT, TIE = (240, 200, 170), (45, 30, 22), (45, 50, 70), (235, 235, 240), (200, 40, 40)
 
 
 def anchor_layers(sc, z):
+    """the studio and the anchor over the whole screen (owner: no bezel, a more detailed anchor and studio)"""
     on = "anchor>0"
     bg = sc.layer("studio", z=z, when=on, fade_ms=0)
-    cells = grad((25, 55, 140), (10, 22, 70))
-    for y in range(1, 8):
-        cells[(9, y)] = L(mix((25, 55, 140), (60, 110, 200), .5))                       # a light panel behind
-    cells.update(fill(L((55, 45, 40)), 0, 8, W - 1, 8))                                 # the desk's edge
-    cells.update(fill(L((35, 30, 30)), 0, 9, W - 1, 10))
+    cells = grad((12, 25, 75), (25, 50, 125), 0, 7)
+    for y in range(0, 8):                                                                  # studio light strips
+        cells[(0, y)] = L(mix((40, 80, 170), (90, 150, 230), y / 7))
+        cells[(12, y)] = L(mix((40, 80, 170), (90, 150, 230), y / 7))
+    for x, y in ((2, 2), (3, 5), (10, 4), (9, 6), (2, 6)):                                 # a faint city map behind
+        cells[(x, y)] = L((50, 90, 170))
+    cells.update(fill(L((150, 160, 185)), 0, 8, W - 1, 8))                                 # the desk's lit edge
+    cells.update(fill(L((30, 45, 95)), 0, 9, W - 1, 9))                                    # the desk front
+    cells[(5, 9)] = cells[(7, 9)] = L((200, 30, 35))                                        # the channel's mark on it
+    cells[(6, 9)] = L((235, 235, 240))
     bg.state(px_of(cells))
     person = sc.layer("anchor", z=z + 1, when=on, fade_ms=0)
     p = {}
-    p.update(fill(L(HAIR), 4, 2, 6, 2))
-    p.update(fill(L(SKIN), 4, 3, 6, 4))
-    p[(4, 3)] = p[(6, 3)] = L((40, 30, 30))                                              # eyes
-    p.update(fill(L(SUIT), 3, 5, 7, 7))
-    p[(5, 5)] = L(SHIRT)
-    p[(5, 6)] = L(TIE)
+    p.update(fill(L(HAIR), 5, 1, 7, 1))                                                    # hair
+    p[(4, 2)] = p[(8, 2)] = L(HAIR)
+    p.update(fill(L(SKIN), 5, 2, 7, 4))                                                    # the face, 3 x 3
+    p[(5, 3)] = p[(7, 3)] = L((45, 30, 30))                                                # eyes
+    p[(6, 3)] = L(mix(SKIN, (120, 70, 50), .25))                                            # the nose
+    p[(6, 5)] = L(mix(SKIN, (120, 70, 50), .15))                                            # the neck
+    p[(5, 5)] = p[(7, 5)] = L(SHIRT)                                                       # the collar
+    p.update(fill(L(SUIT), 3, 6, 9, 7))                                                    # shoulders
+    p[(4, 6)] = p[(8, 6)] = L(mix(SUIT, (255, 255, 255), .15))                              # lapels
+    p[(6, 6)] = L(SHIRT)
+    p[(6, 7)] = L(TIE)
+    p[(4, 8)] = p[(8, 8)] = L(SKIN)                                                        # hands on the desk
+    p[(6, 8)] = p[(7, 8)] = L((245, 245, 235))                                             # papers
     person.state(px_of(p))
-    person.flicker([(5, 4)], colours=[L((120, 50, 45)), L((60, 20, 20)), L(SKIN), L((90, 35, 30))],
+    person.flicker([(6, 4)], colours=[L((130, 55, 50)), L((70, 25, 25)), L(SKIN), L((100, 40, 35))],
                    period_ms=Range(140, 260))                                           # talking
-    person.flicker([(4, 3), (6, 3)], colours=[L((40, 30, 30))] * 7 + [L(SKIN)], period_ms=Range(2500, 4000))  # blinks
+    person.flicker([(5, 3), (7, 3)], colours=[L((45, 30, 30))] * 7 + [L(SKIN)], period_ms=Range(2500, 4000))  # blinks
     logo = sc.layer("logo", z=z + 2, when=on, fade_ms=0)
-    logo.state(px_of({(1, 1): L((220, 30, 30)), (2, 1): L((240, 240, 240))}))
+    logo.state(px_of({(0, 0): L((220, 30, 30)), (1, 0): L((240, 240, 240)), (2, 0): L((220, 30, 30))}))
+    logo.blink([(2, 0)], on_ms=700, off_ms=500)                                            # the "live" dot
     ticker = sc.layer("ticker", z=z + 2, when=on, fade_ms=0)
-    ticker.state(px_of(fill(L((150, 20, 25)), 1, 9, W - 2, 9)))
-    ticker.wave(Rect(1, 9, W - 2, 1), "left", speed=3, width=1, colour=L((255, 240, 230)))
+    ticker.state(px_of(fill(L((150, 20, 25)), 0, 10, W - 1, 10)))
+    ticker.wave(Rect(0, 10, W, 1), "left", speed=3, width=1, colour=L((255, 240, 230)))
     # the preview box (4 x 3, top right) showing the next story
     box = sc.layer("preview", z=z + 3, when=on, fade_ms=0)
     for k, icon in enumerate(PREVIEWS):
-        cells = {(8 + x, 1 + y): L(c) for (x, y), c in icon.items()}
+        cells = {(9 + x, y): L(c) for (x, y), c in icon.items()}
         box.state(px_of(cells), when=f"s{k}", fade_ms=0)
 
 
@@ -151,7 +165,7 @@ def football(sc, z, k):
     shot = [(-2, 8), (3, 7), (6, 6), (9, 5), (11, 5)]
     ball = sprite_of(sc, {(0, 0): L(Wt)}, 1, 1)
     sc.obj(ball, play, Pass(shot, 3, dir="fwd", pause=Range(2500, 4000), flip=False, hidden_ends=True), when=on,
-           fade_ms=0)   # into the net, then on behind the bezel
+           fade_ms=0)   # into the net and on out of the picture
     player = sprite_of(sc, [{(0, 0): L(SKIN), (0, 1): L((220, 40, 40))}, {(0, 0): L(SKIN), (0, 1): L((180, 30, 30))}],
                        1, 2, phase_ms=200)
     sc.obj(player, play, Pass([(-3, 6), (7, 6)], 2.2, dir="fwd", pause=Range(2500, 4000), flip=False, hidden_ends=True), when=on,
@@ -318,9 +332,6 @@ def scene():
         make(sc, z, k)
         z += 5
     anchor_layers(sc, z)
-    bezel = sc.layer("bezel", z=z + 6)
-    bezel.state(px_of({**{(x, y): L((22, 22, 26)) for x in range(W) for y in (0, H - 1)},
-                       **{(x, y): L((22, 22, 26)) for x in (0, W - 1) for y in range(H)}}))
     sc.warmup(3000)
     return sc
 
