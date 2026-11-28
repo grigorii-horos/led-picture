@@ -163,6 +163,7 @@ struct Event {
   uint32_t every_lo = 0, every_hi = 0, rise_ms = 0, hold_lo = 0, hold_hi = 0, fall_ms = 0;
   uint32_t chance = 65536;  // per scheduled firing, 65536 = 1.0
   bool from_end = false;    // the next interval counts from the end of a firing, not its start
+  bool in_turn = false;     // the first event of a group: its members fire in record order, not from the bag
   uint8_t group = 0xFF;     // events of one group share the first one's schedule (0xFF: none)
   uint8_t weight = 1;       // a group member's share of the firings
 };

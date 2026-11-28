@@ -41,8 +41,20 @@ namespace {
 
 // a group's next firing: one of its members whose condition holds, from a bag of their weights (each member
 // `weight` times per bag), so the shares hold and streaks stay short; -1 when none may fire
+// (in_turn: the next one in record order instead)
 int pick_member(const Scene &s, uint32_t mask, std::vector<EvRT> &rt, size_t lead) {
   const size_t n = std::min(s.events.size(), rt.size());
+  if (s.events[lead].in_turn) {   // the next member after the last one, in record order, whose condition holds
+    for (size_t step = 1; step <= n; step++) {
+      size_t k = (size_t) ((rt[lead].last < 0 ? (int64_t) lead - 1 : rt[lead].last) + (int64_t) step) % n;
+      if (k < lead) continue;
+      if (rt[k].lead == (int16_t) lead && cond_ok(s.conds, s.events[k].cond, mask)) {
+        rt[lead].last = (int16_t) k;
+        return (int) k;
+      }
+    }
+    return -1;
+  }
   for (int pass = 0; pass < 2; pass++) {
     uint32_t total = 0;
     for (size_t k = lead; k < n; k++)

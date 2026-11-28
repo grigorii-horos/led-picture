@@ -339,3 +339,24 @@ def test_group_members_take_no_schedule_of_their_own():
     sc.event(1000, "a", 1, rise_ms=0, hold=100, fall_ms=0, group="g")
     with pytest.raises(ValueError):
         sc.event(1000, "b", 1, rise_ms=0, hold=100, fall_ms=0, group="g")
+
+
+def test_an_in_turn_group_fires_its_members_strictly_in_order(tmp_path, lpsim):
+    sc = lone()
+    for v in ("a", "b", "c"):
+        sc.var(v, 0)
+    sc.event(Range(300, 600), "a", 1, rise_ms=0, hold=Range(200, 900), fall_ms=0, group="g", after_end=True,
+             in_turn=True)
+    sc.event(None, "b", 1, rise_ms=0, hold=Range(200, 900), fall_ms=0, group="g")
+    sc.event(None, "c", 1, rise_ms=0, hold=300, fall_ms=0, group="g", when="weather>=2")
+    for weather, order in ((3, "abc"), (0, "ab")):
+        tr = lpsim.trace(write(tmp_path, sc), "--ms", 40000, "--every", 20, "--set", f"weather={weather}")
+        seq = "".join("abc"[i] for _, _, i in sorted((s, e, i) for i in range(3) for s, e in firings(tr, i)))
+        assert len(seq) >= 20 and seq == (order * 40)[:len(seq)], seq
+
+
+def test_in_turn_only_on_the_first_event_of_a_group():
+    sc = lone()
+    sc.var("a", 0)
+    with pytest.raises(ValueError):
+        sc.event(1000, "a", 1, rise_ms=0, hold=100, fall_ms=0, in_turn=True)

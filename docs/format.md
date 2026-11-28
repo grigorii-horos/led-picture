@@ -430,8 +430,8 @@ over fall".
   `scene.py` raises either way round; a relaunch name is looked up as a variable first.
 - **event (2)** (35 or 39 bytes, at most 64): `u16 cond, u8 var, i32 to_q8, u32 every_lo_ms, u32 every_hi_ms, u32 rise_ms,
   u32 hold_lo_ms, u32 hold_hi_ms, u32 fall_ms, u32 chance` (`chance` 0..65536, 65536 = 1; each duration at most a day),
-  then optionally `u8 flags (bit 0 after_end), u8 group (0xFF none), u16 weight (1..255)`; the writer adds them only
-  when one differs from the default (`after_end=False, group=None, weight=1`).
+  then optionally `u8 flags (bit 0 after_end, bit 1 in_turn), u8 group (0xFF none), u16 weight (1..255)`; the writer adds them only
+  when one differs from the default (`after_end=False, group=None, weight=1, in_turn=False`).
   `scene.event(every_ms, var, to, rise_ms, hold, fall_ms, when=None, chance=1.0, after_end=False, group=None, weight=1)`: every duration is in **ms**
   (`every_ms` and `hold` a number or `Range`; the clip `every` is in ms too) (drawn from the event's stream), `to` not below the variable's rest.
 
@@ -445,7 +445,8 @@ between two firings is exactly `every` (the countdown stops while a firing runs)
 id share one schedule, the first one's (its `every`, `chance`, `after_end` and `cond` gate it; the others' `every`,
 `chance` and flags are ignored). When it is due and no member is firing, it picks one member whose own `cond` holds
 from a bag of the members' weights (each `weight` times per bag, refilled when the members that may fire now have
-none left) and fires it; a due firing waits while any member is still going. The bag and the pick use the first event's
+none left) and fires it; with **in_turn** on the first event it takes the next member after the one that fired last, in
+record order, skipping those whose `cond` fails (a story: walk, fly, walk...). A due firing waits while any member is still going. The bag and the pick use the first event's
 stream. all contributions. The variables are written every step before the fades and the other records are evaluated; `Player::var_q8(i)`,
 lpsim trace `"vars"` (q8, in declaration order).
 

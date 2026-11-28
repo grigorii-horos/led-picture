@@ -178,13 +178,15 @@ class Pass:
     and the last point must be off the visible picture (in the margin or beyond); a path that ends inside
     the canvas goes on straight until the sprite has left it. speed_at: 'live' (default) reads a ByValue / ByVar
     speed at every step; 'spawn' reads it once when the crossing starts and keeps it (a streak spawned during a gust
-    keeps the gust's speed and leaves); a Range is always drawn per crossing."""
+    keeps the gust's speed and leaves); a Range is always drawn per crossing. hidden_ends: the first and the last point
+    may be inside the picture, where the scene hides them itself (behind a layer above, or with a condition that
+    fades the object out): an alien that comes out of a saucer and goes back in."""
 
-    def __init__(self, path, speed, dir="any", pause=Range(2000, 8000), flip=True, speed_at="live"):
+    def __init__(self, path, speed, dir="any", pause=Range(2000, 8000), flip=True, speed_at="live", hidden_ends=False):
         if speed_at not in ("live", "spawn"):
             raise ValueError("Pass: speed_at is 'live' or 'spawn'")
         self.path, self.speed, self.dir, self.pause, self.flip = list(path), speed, dir, pause, flip
-        self.speed_at = speed_at
+        self.speed_at, self.hidden_ends = speed_at, hidden_ends
 
 
 class Hover:
@@ -572,7 +574,7 @@ class Scene:
             self._check_param(beh.pause, True)
             if isinstance(beh.speed, (int, float)) and beh.speed <= 0:
                 raise ValueError("Pass: speed must be above 0")
-            for sp in sprites:
+            for sp in sprites if not beh.hidden_ends else ():
                 self._visible_off(sp, beh.path[0], "first")
                 self._visible_off(sp, beh.path[-1], "last")
             bt = bytes([B_PASS, (1 if beh.dir == "any" else 0) | (2 if beh.flip else 0)
@@ -835,7 +837,7 @@ class Scene:
         self._vars.append((name, _q8(rest)))
 
     def event(self, every_ms, var, to, rise_ms, hold, fall_ms, when=None, chance=1.0, after_end=False, group=None,
-              weight=1):
+              weight=1, in_turn=False):
         """Every `every_ms` ms (Range or number, drawn anew each time) while `when` holds: raise variable
         `var` to `to` over rise_ms, hold it for `hold` ms (Range or number), then lower it back over fall_ms.
         An event never overlaps itself: a firing that is due while the last is still falling waits for it. Several
@@ -844,7 +846,11 @@ class Scene:
         after_end: the interval counts from the end of a firing, not its start (the pause you see is every_ms).
         group (a name): the events of a group share one schedule, the first one's (every_ms, chance, after_end and
         `when` gate it; the later ones pass every_ms=None): one firing at a time, each picking one member whose own
-        `when` holds, `weight` (1..255) times per round of the group's weights."""
+        `when` holds, `weight` (1..255) times per round of the group's weights. in_turn (on the group's first event):
+        the members fire strictly in the order they were added instead, skipping one whose `when` fails (a story:
+        land, walk, take off)."""
+        if in_turn and (group is None or group in self._egroups):
+            raise ValueError("event: in_turn goes on the first event of a group")
         if group is not None:
             if not isinstance(group, str):
                 raise ValueError("event: group is a name")
@@ -880,8 +886,9 @@ class Scene:
             raise ValueError("event: durations 0..86400000 ms")
         cond = self._cond(when)
         rec = struct.pack("<HBi6II", cond, names.index(var), _q8(to), *ms, round(chance * 65536))
-        if after_end or group is not None or weight != 1:
-            rec += struct.pack("<BBH", int(bool(after_end)), 0xFF if group is None else self._egroups.index(group),
+        if after_end or group is not None or weight != 1 or in_turn:
+            rec += struct.pack("<BBH", int(bool(after_end)) | int(bool(in_turn)) << 1,
+                               0xFF if group is None else self._egroups.index(group),
                                weight)
         self._events.append(rec)
 

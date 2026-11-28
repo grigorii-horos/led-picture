@@ -14,7 +14,8 @@ NEW = [py for py in scenes.generators(scenes.DEFAULT_GEN) if scenes.is_new_style
 COST_LIMIT_US = {"sakura": 17000, "campfire": 9000,     # us/frame; estimates 2026-11-27 (calibrated on the board): 8458, 4495
                  "village": 16500, "field": 15500, "kite": 14500, "train": 15500,   # 8184, 7757, 7279, 7838
                  "forest": 15000, "mountains": 14500, "pond": 14500, "rainbow": 9600,   # 7467, 7220, 7246, 4793
-                 "sea-sunset": 8000, "tropical": 7400, "aquarium": 8300, "balloon": 8800}   # 3951, 3666, 4116, 4409
+                 "sea-sunset": 8000, "tropical": 7400, "aquarium": 8300, "balloon": 8800,   # 3951, 3666, 4116, 4409
+                 "ufo": 9600}   # 4812 (2026-11-28)
 HARD_LIMIT_US = 25000      # the whole frame budget on the board: no scene may be estimated near it
 
 
