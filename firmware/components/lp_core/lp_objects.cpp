@@ -37,6 +37,12 @@ int64_t draw(const Param &p, Rng &r, const Values &v) {
   return eval_param(p, v);
 }
 
+// the same, a Range drawn from a bag of its quarters (no long streaks of short or long ones)
+int64_t draw(const Param &p, Rng &r, Bag4 &b, const Values &v) {
+  if (p.kind == 2) return p.lo + (int64_t) b.range(r, 0, (uint32_t) (p.hi - p.lo));
+  return eval_param(p, v);
+}
+
 int32_t ms_of(int64_t q8) { return q8 <= 0 ? 0 : (int32_t) std::min<int64_t>(q8 >> 8, 1 << 30); }
 
 bool in_group(const Obj &o, uint8_t g) { return o.group == g || o.group2 == g; }
@@ -74,11 +80,11 @@ bool bbox_out(int64_t x, int64_t y, int sw, int sh, int cw, int ch) {
   return xh < 0 || xl >= cw || yh < 0 || yl >= ch;
 }
 
-void pick_variant(const Obj &o, Rng &rng, ObjInst &in) {
+void pick_variant(const Obj &o, ObjRT &r, ObjInst &in) {
   in.spr = o.spr;
   for (int c = 0; c < 4; c++) in.tint[c] = 255;
   if (o.variants.empty()) return;
-  const Variant &v = o.variants[rng.range(0, (uint32_t) o.variants.size() - 1)];
+  const Variant &v = o.variants[r.var.pick(r.rng, (uint32_t) o.variants.size())];
   if (v.kind == 0) in.spr = v.spr;
   else for (int c = 0; c < 4; c++) in.tint[c] = v.rgba[c];
 }
@@ -88,11 +94,11 @@ void spawn(const Scene &s, const Obj &o, ObjRT &r, ObjInst &in, const Values &v,
   in.alive = true;
   in.fresh = true;
   in.vis = in.mvis = cond_ok(s.conds, o.cond, mask) ? ONE : 0;
-  pick_variant(o, r.rng, in);
-  in.speed = (int32_t) draw(o.speed, r.rng, v);
+  pick_variant(o, r, in);
+  in.speed = (int32_t) draw(o.speed, r.rng, r.b_speed, v);
   size_t n = o.pts.size();
   if (o.behav == B_PASS) {
-    in.rev = o.dir_any && (r.rng.next() >> 7 & 1);
+    in.rev = o.dir_any && r.dir.flip(r.rng);
     const Pt2 &a = o.pts[in.rev ? n - 1 : 0], &b = o.pts[in.rev ? 0 : n - 1];
     in.x = a.x;
     in.y = a.y;
@@ -102,7 +108,7 @@ void spawn(const Scene &s, const Obj &o, ObjRT &r, ObjInst &in, const Values &v,
     in.y = o.pts[0].y;
     if (o.behav == B_HOVER) {
       in.hstate = 1;
-      in.timer = ms_of(draw(o.dwell, r.rng, v));
+      in.timer = ms_of(draw(o.dwell, r.rng, r.b_dwell, v));
     }
   }
   in.snx = (int32_t) rnd(in.x);
@@ -142,14 +148,14 @@ void move_hover(const Scene &s, const Obj &o, ObjRT &r, ObjInst &in, const Value
   if (in.hstate == 0 || in.hstate == 2) {
     int64_t tx = in.hstate == 0 ? o.pts[in.tgt].x : in.ex, ty = in.hstate == 0 ? o.pts[in.tgt].y : in.ey;
     if (move_to(in, tx, ty, adv)) {
-      if (in.hstate == 0) { in.hstate = 1; in.timer = ms_of(draw(o.dwell, r.rng, v)); }
-      else { in.hstate = 3; in.timer = ms_of(draw(o.away, r.rng, v)); }
+      if (in.hstate == 0) { in.hstate = 1; in.timer = ms_of(draw(o.dwell, r.rng, r.b_dwell, v)); }
+      else { in.hstate = 3; in.timer = ms_of(draw(o.away, r.rng, r.b_away, v)); }
     }
   } else if (in.hstate == 1) {
     in.timer -= (int32_t) dt;
     if (in.timer > 0) return;
     int64_t chance = std::max<int64_t>(0, std::min<int64_t>(256, draw(o.leave, r.rng, v)));
-    if ((int64_t) (r.rng.next() & 255) < chance) {
+    if (r.leave.roll(r.rng, (uint32_t) chance << 8)) {
       int64_t cw = s.cw() * 256, ch = s.ch() * 256, dl = in.x, dr = cw - in.x, dtp = in.y, db = ch - in.y;
       int64_t m = std::min(std::min(dl, dr), std::min(dtp, db));
       in.ex = in.x;
@@ -160,13 +166,13 @@ void move_hover(const Scene &s, const Obj &o, ObjRT &r, ObjInst &in, const Value
       else in.ey = ch + 2 * 256;
       in.hstate = 2;
     } else {
-      if (n > 1) in.tgt = (uint8_t) ((in.tgt + 1 + r.rng.range(0, (uint32_t) n - 2)) % n);
+      if (n > 1) in.tgt = (uint8_t) r.spot.pick(r.rng, (uint32_t) n, in.tgt);
       in.hstate = 0;
     }
   } else {
     in.timer -= (int32_t) dt;
     if (in.timer <= 0) {
-      in.tgt = (uint8_t) r.rng.range(0, (uint32_t) n - 1);
+      in.tgt = (uint8_t) r.spot.pick(r.rng, (uint32_t) n);
       in.hstate = 0;
     }
   }
@@ -182,7 +188,7 @@ void step_follower(const Scene &s, const Obj &o, ObjRT &r, const ObjRT &m, const
       in = ObjInst();
       in.alive = true;
       in.vis = cond_ok(s.conds, o.cond, mask) ? ONE : 0;
-      pick_variant(o, r.rng, in);
+      pick_variant(o, r, in);
     }
     in.age_ms = p.age_ms;
     if (o.follow_mode == FOLLOW_ATTACH) {
@@ -245,7 +251,7 @@ void step_obj(const Scene &s, const Obj &o, std::vector<ObjRT> &rt, size_t oi, c
       if (!out) in.seen = true;
       if (out && (in.seen || in.ended) && !in.has_trail) {
         in.alive = false;
-        in.wait = ms_of(draw(o.pause, r.rng, v));
+        in.wait = ms_of(draw(o.pause, r.rng, r.b_pause, v));
       }
     }
   }
@@ -353,11 +359,15 @@ void objs_init(const Scene &s, uint32_t seed, const Values &v, uint32_t mask, st
   for (size_t i = 0; i < s.objs.size(); i++) {
     const Obj &o = s.objs[i];
     ObjRT &r = rt[i];
+    std::vector<ObjInst> pool = std::move(r.inst);   // keep the pool (no allocation), reset everything else
+    r = ObjRT();
+    r.inst = std::move(pool);
     r.rng = stream(seed, (uint32_t) i, 0x0B1E0000u);
+    r.leave.acc = (int32_t) (r.rng.next() & 0xFFFF) - 32768;   // not every scene's first leave late
     for (ObjInst &in : r.inst) in = ObjInst();
     if (o.follow_mode != FOLLOW_NONE) continue;
     for (ObjInst &in : r.inst) {
-      if (o.behav == B_PASS) in.wait = ms_of(draw(o.pause, r.rng, v));
+      if (o.behav == B_PASS) in.wait = ms_of(draw(o.pause, r.rng, r.b_pause, v));
       else if ((o.behav == B_STILL || o.behav == B_HOVER) && group_ok(s, rt, v, o)) spawn(s, o, r, in, v, mask);
     }
   }

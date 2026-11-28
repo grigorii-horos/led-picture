@@ -32,6 +32,11 @@ struct ObjInst {
 
 struct ObjRT {
   Rng rng{1};
+  // balanced draws (lp_rng.h), shared by the record's instances
+  Bag4 b_pause, b_speed, b_dwell, b_away;
+  Coin dir;
+  Deck var, spot;
+  Luck leave;
   std::vector<ObjInst> inst;
 };
 

@@ -257,7 +257,7 @@ order per layer. Parameters: number, `ByValue` (the same value for every pixel) 
 Section tag 7, after LAYR. Record kinds (an **unknown record kind is skipped and counted** in `warnings()`,
 `"warnings"` in the lpsim trace): 1 sprite, 2 group, 3 object, 4 line. Indices = order among records of
 a kind (an object index is also its stream index: `stream(seed, index, 0x0B1E0000)`; every spawn, variant,
-`Range` draw, direction, pause and hover choice comes from that stream, so a seed gives the same frames).
+`Range` draw, direction, pause and hover choice comes from that stream, so a seed gives the same frames; the counted choices are balanced, see Random streams).
 All positions in the file are canvas coordinates, q8 (`i32`, px x 256); `scene.py` takes visible
 coordinates (fractions allowed). An object's position is its sprite's **top-left pixel**.
 
@@ -492,3 +492,22 @@ The frame is the middle w x h of the canvas, output as 16-bit 8.8 values (r, g, 
 
 `stream(seed, index, purpose)`: `h = mix(mix(seed ^ index) ^ purpose)` with a 32-bit integer hash
 `mix`, then xorshift32 (state 0 never).
+
+**Balanced draws** (`lp_rng.h`). The decisions a viewer counts are drawn so that they never run into long
+streaks, while the long-run shares stay those of a plain draw. Each keeps a few bytes per record:
+
+- `Coin` (a Pass object's `dir='any'`): a bag of two "forward" and two "back", refilled when empty: at most
+  four crossings the same way in a row, half each.
+- `Deck` (an object's variant; a Hover object's next point, never its current one): every choice once
+  before any comes again, never the same twice in a row; above 32 choices a plain draw that skips the last.
+- `Bag4` (a `Range` for an object's pause, speed, dwell and away; an event's `every` and `hold`; a clip's
+  `every`): the range in four quarters drawn from a bag, uniform inside the quarter: at most two in a row
+  from the same quarter.
+- `Luck` (an event's `chance`, a Hover object's `leave_chance`): an accumulator `acc` (q16) grows by the
+  chance on every roll, the roll is "yes" with probability `acc` (certain at 65536 or more, never at 0 or
+  less) and a "yes" takes 65536 off. The long-run rate is exactly the chance; long dry spells and a "yes"
+  right after a "yes" are rare. It starts at a random value in -32768..32767 (drawn at init, before the
+  first `every` / pause draw).
+
+Everything per pixel or per particle (modifiers, particles, the Range of a pixel parameter) stays a plain
+draw: a flame or a snowfall should look chaotic.

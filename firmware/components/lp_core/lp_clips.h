@@ -15,6 +15,7 @@ namespace lp {
 
 struct ClipRT {
   Rng rng{1};
+  Bag4 b_every;  // balanced draw of the pause (lp_rng.h)
   bool playing = false, was_on = false;
   bool pending = false;  // CLIP_ONCE: the condition began and the play has not started yet (buffer taken)
   uint32_t t = 0;     // ms into the play

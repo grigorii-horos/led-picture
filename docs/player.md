@@ -27,7 +27,8 @@ on its own from a seed.
   HTTP, Home Assistant or `tools/flags.py`). Conditions read them: `key`, `key=a|b`, `key>=2`,
   `!`, `+` (and), `,` (or).
 - **Parameters** (speeds, pauses, strengths, counts) can be a number, a **range** (a random
-  value drawn once per pixel or per crossing), a **by-value** curve (`weather` 0..5 gives the
+  value drawn once per pixel or per crossing; pauses, directions and variants are drawn from a
+  shuffled bag, so there are no ten crossings the same way in a row), a **by-value** curve (`weather` 0..5 gives the
   rain density, with an optional fade) or **by-variable**.
 - **Variables and events**: a variable has a rest value; an event raises it now and then
   (every N seconds, with a chance, rising, holding, falling). A lightning flash is an event that

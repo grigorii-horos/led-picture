@@ -6,8 +6,6 @@ namespace lp {
 
 namespace {
 
-uint32_t draw(Rng &r, uint32_t lo, uint32_t hi) { return r.range(lo, hi); }
-
 uint32_t phase_len(const Event &e, const EvRT &r) {
   return r.phase == 1 ? e.rise_ms : r.phase == 2 ? r.hold : e.fall_ms;
 }
@@ -30,7 +28,8 @@ void events_init(const Scene &s, uint32_t seed, std::vector<EvRT> &rt) {
     EvRT &r = rt[i];
     r = EvRT();
     r.rng = stream(seed, (uint32_t) i, 0xE7E70000u);
-    r.wait = draw(r.rng, s.events[i].every_lo, s.events[i].every_hi);
+    r.luck.acc = (int32_t) (r.rng.next() & 0xFFFF) - 32768;   // a rare event may come early too
+    r.wait = r.b_every.range(r.rng, s.events[i].every_lo, s.events[i].every_hi);
   }
 }
 
@@ -53,12 +52,12 @@ bool events_step(const Scene &s, Values &v, uint32_t mask, std::vector<EvRT> &rt
       }
     }
     if (!r.phase && on && !r.wait) {
-      bool fire = e.chance >= 65536 || (r.rng.next() & 0xFFFF) < e.chance;
-      r.wait = draw(r.rng, e.every_lo, e.every_hi);
+      bool fire = r.luck.roll(r.rng, e.chance);
+      r.wait = r.b_every.range(r.rng, e.every_lo, e.every_hi);
       if (fire) {
         r.phase = 1;
         r.t = 0;
-        r.hold = draw(r.rng, e.hold_lo, e.hold_hi);
+        r.hold = r.b_hold.range(r.rng, e.hold_lo, e.hold_hi);
       }
     }
     const int32_t rest = s.vars[e.var].rest;

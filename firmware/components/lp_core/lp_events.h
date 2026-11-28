@@ -13,6 +13,8 @@ namespace lp {
 
 struct EvRT {
   Rng rng{1};
+  Bag4 b_every, b_hold;  // balanced draws (lp_rng.h)
+  Luck luck;
   uint8_t phase = 0;  // 0 idle, 1 rise, 2 hold, 3 fall
   uint32_t t = 0, hold = 0, wait = 0;  // ms in the phase, drawn hold, ms to the next scheduled firing
   int32_t c = 0;  // contribution to the variable (q8)

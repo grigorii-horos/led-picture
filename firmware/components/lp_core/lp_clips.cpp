@@ -40,7 +40,7 @@ void clips_init(const Scene &s, uint32_t seed, ClipSet &c) {
     ClipRT &r = c.rt[i];
     r = ClipRT();
     r.rng = stream(seed, (uint32_t) i, 0xC11C0000u);
-    r.wait = r.rng.range(s.clips[i].every_lo, s.clips[i].every_hi);
+    r.wait = r.b_every.range(r.rng, s.clips[i].every_lo, s.clips[i].every_hi);
   }
 }
 
@@ -72,7 +72,7 @@ void clips_step(const Scene &s, uint32_t mask, ClipSet &c, uint32_t dt) {
       r.playing = true;
       r.pending = false;
       r.t = 0;
-      if (cl.mode == CLIP_EVERY) r.wait = r.rng.range(cl.every_lo, cl.every_hi);
+      if (cl.mode == CLIP_EVERY) r.wait = r.b_every.range(r.rng, cl.every_lo, cl.every_hi);
     }
   }
 }
