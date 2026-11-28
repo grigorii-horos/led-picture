@@ -17,7 +17,7 @@ import sys
 from pathlib import Path as _P
 sys.path.insert(0, str(_P(__file__).resolve().parents[2] / "tools" / "lib"))
 from ledlib import mix                                                   # noqa: E402
-from scene import Scene, Range, Pass, Still, Plane, Rect                 # noqa: E402
+from scene import Scene, Range, Pass, Still, Plane, Rect, ByVar                 # noqa: E402
 import outdoors as od                                                    # noqa: E402
 
 W, H = 13, 11
@@ -183,28 +183,55 @@ def football(sc, z, k):
 
 
 def rocket(sc, z, k):
+    """a launch: at slot 8 ignition (fire at the base, smoke billowing out along the ground both ways and up), at 12
+    lift-off: the rocket speeds up (event `boost`), a flame and sparks under it, a smoke trail behind (owner: fire and
+    smoke wrap the rocket as it goes)"""
     on = story(k)
+    lit, go = on + "+slot>=8", on + "+slot>=12"
+    # from lift-off, once per story: 4 s of speeding up, then held past the story's end (so it cannot start again)
+    sc.event(0, "boost", 10, rise_ms=4000, hold=9000, fall_ms=0, when=go, after_end=True)
     bg = sc.layer("r-sky", z=z, when=on, fade_ms=0)
-    cells = grad((5, 8, 30), (30, 40, 90), 0, 7)
-    cells.update(fill(L((80, 80, 90)), 0, 8, W - 1, 10))
-    for x, y in ((1, 1), (6, 0), (11, 2), (3, 4), (9, 5)):
+    cells = grad((5, 8, 30), (30, 40, 90), 0, 8)
+    cells.update(fill(L((80, 80, 90)), 0, 9, W - 1, 10))                                   # the ground, a row lower
+    for x, y in ((1, 1), (6, 0), (11, 2), (3, 4), (10, 5)):
         cells[(x, y)] = L((230, 230, 220), .5)
-    cells.update({(8, y): L((150, 60, 40)) for y in range(2, 8)})                          # the tower
+    cells.update({(8, y): L((150, 60, 40)) for y in range(2, 9)})                          # the tower
     for y in (3, 5, 7):
         cells[(7, y)] = L((150, 60, 40))
     bg.state(px_of(cells))
     body = {(0, 0): L(R), (0, 1): L(Wt), (0, 2): L(Wt), (0, 3): L((200, 200, 210))}
     pad = sc.layer("r-pad", z=z + 1, when=on + "+!slot>=12", fade_ms=0)
-    pad.state(px_of({(5, 4 + y): c for (_, y), c in body.items()}))
-    smoke = sc.layer("r-smoke", z=z + 2, when=on, fade_ms=0)
-    sc.particles([L((200, 200, 205), .6), L((160, 160, 170), .5)], [Plane(smoke)], rate=4, velocity=Range(-.6, -.2),
-                 wobble=.8, life=Range(1500, 3000), area=Rect(3, 8, 5, 1),
-                 when=on + "+slot>=8")
-    fly = sc.layer("r-fly", z=z + 3, when=on, fade_ms=0)
-    ship = sc.obj(sprite_of(sc, body, 1, 4), fly, Pass([(5, 4), (5, -8)], 2.5, dir="fwd", pause=Range(15000, 15000),
-                                                       flip=False, hidden_ends=True), when=on + "+slot>=12", fade_ms=0)
-    sc.particles([L((255, 200, 60)), L((255, 120, 30)), L((255, 240, 180))], [Plane(fly)], rate=14,
-                 velocity=Range(3, 6), life=Range(250, 600), attach=(ship, 0, 4), when=on + "+slot>=12")
+    pad.state(px_of({(5, 5 + y): c for (_, y), c in body.items()}))
+    # the fire at the base: from ignition until the rocket is well up
+    fire = sc.layer("r-fire", z=z + 2, when=lit + "+!boost>=6", fade_ms=0)
+    base = [(4, 8), (5, 8), (6, 8), (3, 9), (4, 9), (5, 9), (6, 9), (7, 9)]
+    fire.state(px_of({p: L((255, 170, 50), .9) for p in base}))
+    fire.flicker(base, colours=[L((255, 240, 170)), L((255, 190, 60)), L((255, 110, 30)), L((255, 220, 120), .7)],
+                 period_ms=Range(90, 200))
+    smoke = sc.layer("r-smoke", z=z + 3, when=on, fade_ms=0)
+    grey = [L((210, 210, 215), .7), L((170, 170, 180), .6), L((130, 130, 140), .5)]
+    for v in (Range(1.2, 2.5), Range(-2.5, -1.2)):                                          # out along the ground
+        sc.particles(grey, [Plane(smoke, size=1.4)], rate=6, velocity=v, drift=-.25, wobble=.4,
+                     life=Range(1800, 3200), area=Rect(4, 8, 3, 2), axis="x", fade_in_ms=200, when=lit)
+    sc.particles(grey, [Plane(smoke, size=1.3)], rate=3, velocity=Range(-1.2, -.5), wobble=.7,
+                 life=Range(2000, 3500), area=Rect(3, 8, 5, 1), fade_in_ms=300, when=lit)  # and up
+    fly = sc.layer("r-fly", z=z + 4, when=on, fade_ms=0)
+    ship = sc.obj(sprite_of(sc, body, 1, 4), fly,
+                  Pass([(5, 5), (5, -8)], ByVar("boost", scale=.8, offset=.4), dir="fwd", pause=Range(15000, 15000),
+                       flip=False, hidden_ends=True), when=go, fade_ms=0)
+    flame = [{(1, 0): L((255, 250, 210)), (0, 0): L((255, 170, 50)), (2, 0): L((255, 170, 50)),
+              (1, 1): L((255, 190, 60)), (1, 2): L((255, 110, 30), .6)},
+             {(1, 0): L((255, 240, 180)), (0, 0): L((255, 120, 30), .8), (2, 0): L((255, 200, 80)),
+              (0, 1): L((255, 120, 30), .5), (1, 1): L((255, 220, 110)), (1, 2): L((255, 150, 40), .5),
+              (2, 2): L((255, 90, 20), .3)},
+             {(1, 0): L((255, 250, 220)), (0, 0): L((255, 200, 80)), (2, 0): L((255, 120, 30), .8),
+              (1, 1): L((255, 160, 40)), (2, 1): L((255, 120, 30), .5), (0, 2): L((255, 90, 20), .3)}]
+    sc.obj(sprite_of(sc, flame, 3, 3, phase_ms=90), fly, attach=(ship, -1, 4), when=go, fade_ms=0)
+    sc.particles([L((255, 200, 60)), L((255, 120, 30)), L((255, 240, 180))], [Plane(fly)], rate=12,
+                 velocity=Range(3, 6), life=Range(200, 500), attach=(ship, 0, 6), when=go)
+    trail = sc.layer("r-trail", z=z + 3, when=on, fade_ms=0)
+    sc.particles(grey, [Plane(trail, size=1.2)], rate=7, velocity=Range(.2, .8), wobble=.6, life=Range(1500, 2800),
+                 attach=(ship, 0, 6), fade_in_ms=150, when=go)
 
 
 def traffic(sc, z, k):
@@ -391,7 +418,7 @@ def cat(sc, z, k):
 
 def scene():
     sc = Scene(W, H, seed=71)
-    for v in ["anchor", "slot", "kick"] + [f"s{k}" for k in range(len(STORIES))]:
+    for v in ["anchor", "slot", "kick", "boost"] + [f"s{k}" for k in range(len(STORIES))]:
         sc.var(v, 0)
     # the show: anchor, story, anchor... with a burst of static between
     sc.event(GAP_MS, "anchor", 1, rise_ms=0, hold=ANCHOR_MS, fall_ms=0, group="show", after_end=True, in_turn=True)
