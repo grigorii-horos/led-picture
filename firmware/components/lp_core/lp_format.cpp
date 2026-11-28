@@ -390,9 +390,9 @@ bool parse_obj(const uint8_t *q, size_t len, Scene &s, std::string &err) {
   return true;
 }
 
-// A fixed anchor is clamped to the canvas plus LINE_SLACK pixels around it, an object offset to the canvas size
-// plus the slack either way: a line is drawn pixel by pixel, so a far anchor must not cost millions of steps.
-void parse_anchor(const uint8_t *q, const Scene &s, Anchor &a) {
+// A fixed anchor is clamped to the line layer's sheet plus LINE_SLACK pixels around it, an object offset to the
+// canvas size plus the slack either way: a line is drawn pixel by pixel, so a far anchor must not cost millions of steps.
+void parse_anchor(const uint8_t *q, const Scene &s, unsigned layer, Anchor &a) {
   a.kind = q[0];
   a.obj = q[1];
   a.x = (int32_t) rd32(q + 2);
@@ -400,8 +400,11 @@ void parse_anchor(const uint8_t *q, const Scene &s, Anchor &a) {
   if (a.kind > 1) return;  // a newer anchor kind: the caller skips the line
   const int32_t S = LINE_SLACK * 256, cw = s.cw() * 256, ch = s.ch() * 256;
   if (a.kind == 0) {
-    a.x = std::max(-S, std::min(a.x, cw + S));
-    a.y = std::max(-S, std::min(a.y, ch + S));
+    // an unknown layer is refused later (check_refs): the canvas then
+    const int32_t sw = layer < s.layers.size() ? s.layers[layer].sw * 256 : cw;
+    const int32_t sh = layer < s.layers.size() ? s.layers[layer].sh * 256 : ch;
+    a.x = std::max(-S, std::min(a.x, sw + S));
+    a.y = std::max(-S, std::min(a.y, sh + S));
   } else {
     a.x = std::max(-cw - S, std::min(a.x, cw + S));
     a.y = std::max(-ch - S, std::min(a.y, ch + S));
@@ -445,8 +448,8 @@ bool parse_objs(const uint8_t *p, size_t n, Scene &s, std::string &err) {
       if (s.lines.size() >= (size_t) MAX_LINES) return fail(err, "more than 64 lines");
       Line l;
       l.layer = q[0];
-      parse_anchor(q + 1, s, l.a);
-      parse_anchor(q + 11, s, l.b);
+      parse_anchor(q + 1, s, l.layer, l.a);
+      parse_anchor(q + 11, s, l.layer, l.b);
       memcpy(l.rgba, q + 21, 4);
       if (l.a.kind > 1 || l.b.kind > 1) s.warnings++;  // a newer anchor kind: the line is skipped, counted
       else s.lines.push_back(l);

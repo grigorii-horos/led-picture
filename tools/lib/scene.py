@@ -544,14 +544,20 @@ class Scene:
         self._group_objs.append(g)
         return g
 
-    def _visible_off(self, sp, p, what):
+    def _visible_off(self, sp, p, what, layer):
+        """a Pass end must be off the visible picture (a default layer) or off the layer's sheet at rest (a sheet
+        layer, where the object lives until it has left the sheet)"""
         x, y = p
+        if layer.canvas_sheet:
+            x0, y0, w, h, where = 0, 0, self.w, self.h, "the visible picture"
+        else:
+            x0, y0, w, h, where = layer.ox - self.margin, layer.oy - self.margin, layer.sw, layer.sh, "the layer's sheet"
         sx, sy = math.ceil(x) + sp.w - 1, math.ceil(y) + sp.h - 1       # last pixel touched (smooth spread)
-        if not (sx < 0 or math.floor(x) >= self.w or sy < 0 or math.floor(y) >= self.h):
-            raise ValueError(f"Pass: the {what} point {p} is not outside the visible picture "
-                             f"(the sprite would touch it): start and end in the margin or beyond")
+        if not (sx < x0 or math.floor(x) >= x0 + w or sy < y0 or math.floor(y) >= y0 + h):
+            raise ValueError(f"Pass: the {what} point {p} is not outside {where} "
+                             f"(the sprite would touch it): start and end beyond its edge")
 
-    def _anchor(self, a):
+    def _anchor(self, a, layer):
         if isinstance(a, Obj):
             a = (a, 0, 0)
         S = LINE_SLACK
@@ -560,9 +566,11 @@ class Scene:
                 raise ValueError(f"line anchor offset {a[1:]} is further than the canvas size + {S} px")
             return bytes([1, a[0].index]) + struct.pack("<ii", _q8(a[1]), _q8(a[2]))
         if isinstance(a, tuple) and len(a) == 2 and all(isinstance(v, (int, float)) for v in a):
-            if not (-S <= a[0] + self.margin <= self.cw + S and -S <= a[1] + self.margin <= self.ch + S):
-                raise ValueError(f"line anchor {a} is further than {S} px outside the canvas")
-            return bytes([0, 0xFF]) + struct.pack("<ii", _q8(a[0] + self.margin), _q8(a[1] + self.margin))
+            x, y = layer.sheet_xy(*a)
+            if not (-S <= x <= layer.sw + S and -S <= y <= layer.sh + S):
+                raise ValueError(f"line anchor {a} is further than {S} px outside the "
+                                 f"{'canvas' if layer.canvas_sheet else 'sheet'}")
+            return bytes([0, 0xFF]) + struct.pack("<ii", _q8(x), _q8(y))
         raise ValueError(f"line anchor {a!r}: an object, (object, dx, dy) or a fixed (x, y)")
 
     def obj(self, sprite, layer, behaviour=None, when=None, fade_ms=1000, group=None, motion="smooth",
@@ -615,9 +623,13 @@ class Scene:
                 vrecs += bytes([1, 0]) + _rgba(v)
         if len(variants or []) > 255:
             raise ValueError("more than 255 variants")
-        m = self.margin
+        if layer not in self.layers:
+            raise ValueError("obj: layer is not a layer of this scene")
+
+        def pt(p):      # visible coordinates of the sheet at rest -> sheet coordinates, q8
+            return struct.pack("<ii", *(_q8(v) for v in layer.sheet_xy(*p)))
         if isinstance(beh, Still):
-            bt = bytes([B_STILL]) + struct.pack("<ii", _q8(beh.at[0] + m), _q8(beh.at[1] + m))
+            bt = bytes([B_STILL]) + pt(beh.at)
         elif isinstance(beh, Pass):
             if len(beh.path) < 2:
                 raise ValueError("Pass: a path of at least 2 points")
@@ -628,12 +640,12 @@ class Scene:
             if isinstance(beh.speed, (int, float)) and beh.speed <= 0:
                 raise ValueError("Pass: speed must be above 0")
             for sp in sprites if not beh.hidden_ends else ():
-                self._visible_off(sp, beh.path[0], "first")
-                self._visible_off(sp, beh.path[-1], "last")
+                self._visible_off(sp, beh.path[0], "first", layer)
+                self._visible_off(sp, beh.path[-1], "last", layer)
             bt = bytes([B_PASS, (1 if beh.dir == "any" else 0) | (2 if beh.flip else 0)
                         | (4 if beh.speed_at == "spawn" else 0)]) \
                 + self._param(beh.speed) + self._param(beh.pause) + bytes([len(beh.path)]) \
-                + b"".join(struct.pack("<ii", _q8(x + m), _q8(y + m)) for x, y in beh.path)
+                + b"".join(pt(p) for p in beh.path)
         elif isinstance(beh, Hover):
             if not beh.points:
                 raise ValueError("Hover: at least one point")
@@ -643,7 +655,7 @@ class Scene:
                 raise ValueError("Hover: speed must be above 0")
             bt = bytes([B_HOVER]) + self._param(beh.speed) + self._param(beh.dwell) + self._param(beh.leave_chance) \
                 + self._param(beh.away) + bytes([len(beh.points)]) \
-                + b"".join(struct.pack("<ii", _q8(x + m), _q8(y + m)) for x, y in beh.points)
+                + b"".join(pt(p) for p in beh.points)
         else:
             raise ValueError(f"behaviour {beh!r}: Still, Pass or Hover")
         li = self.layers.index(layer)
@@ -668,7 +680,7 @@ class Scene:
         line is not drawn while it has none), (object, dx, dy) or a fixed (x, y) in visible coordinates."""
         if len(self.lines) >= LIMITS["lines"]:
             raise ValueError(f"more than {LIMITS['lines']} lines")
-        self.lines.append(bytes([self.layers.index(layer)]) + self._anchor(a) + self._anchor(b) + _rgba(rgba))
+        self.lines.append(bytes([self.layers.index(layer)]) + self._anchor(a, layer) + self._anchor(b, layer) + _rgba(rgba))
 
     # --- particles ---------------------------------------------------------------------------------
 

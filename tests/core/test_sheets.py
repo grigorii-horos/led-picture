@@ -253,3 +253,78 @@ def test_sway_axis_in_the_file(tmp_path, lpsim):
     (tmp_path / "b.lps").write_bytes(bad)
     r = lpsim(tmp_path / "b.lps", check=False)
     assert r.returncode == 2 and "axis" in r.stderr
+
+
+# --- objects and lines move with the layer, live on the sheet ---------------------------------------------
+
+DOT = [[[(0, 240, 0, 255)]]]
+
+
+def obj_scene(w=6, h=1, **lay):
+    sc = Scene(w, h, margin=0, seed=5)
+    sc.layer("bg").state([(0, 0, 0, 255)] * (w * h))
+    return sc, sc.layer("l", **lay)
+
+
+def green(frame, w):
+    px = frame["px"]
+    return [[px[(y * w + x) * 3 + 1] for x in range(w)] for y in range(len(px) // (3 * w))]
+
+
+def lit_at(frame, w):
+    g = green(frame, w)
+    return [(x, y) for y in range(len(g)) for x in range(w) if g[y][x]]
+
+
+def test_objects_move_with_a_shifted_layer(tmp_path, lpsim):
+    sc, lay = obj_scene(dx=2)
+    sc.obj(sc.sprite(DOT, 100), lay, Still((1, 0)), motion="snap")
+    assert lit_at(lpsim.trace(write(tmp_path, sc))[0], 6) == [(3, 0)]
+    sc, lay = obj_scene(w=1, h=5, dy=ByValue("v", {0: 0, 10: 10}))
+    sc.obj(sc.sprite(DOT, 100), lay, Still((0, 1)))
+    p = write(tmp_path, sc)
+    assert lit_at(lpsim.trace(p, "--set", "v=0")[0], 1) == [(0, 1)]
+    assert lit_at(lpsim.trace(p, "--set", "v=2")[0], 1) == [(0, 3)]
+    half = green(lpsim.trace(p, "--set", "v=1.5")[0], 1)
+    assert abs(half[2][0] - 120 * 256) <= 64 and abs(half[3][0] - 120 * 256) <= 64
+
+
+def test_a_pass_on_a_sheet_lives_until_it_leaves_the_sheet(tmp_path, lpsim):
+    sc, lay = obj_scene(w=4, size=(20, 1), at=(0, 0))
+    lay.state([CLEAR] * 20)
+    sc.obj(sc.sprite(DOT, 100), lay, Pass([(-2, 0), (21, 0)], speed=10, dir="fwd", pause=Range(0, 0)), motion="snap")
+    tr = lpsim.trace(write(tmp_path, sc), "--ms", 3000, "--every", 50)
+    # x = -2 + 10 t: off the 4-pixel picture from t = 0.4 s, on the sheet until t = 2.2 s; then the next crossing
+    at = {f["t"]: f for f in tr}
+    assert at[1500]["objs"] == at[2100]["objs"] == [1]          # alive, unseen, on the sheet
+    dark = [f["t"] for f in tr if not lit_at(f, 4)]
+    assert 450 <= min(t for t in dark if t > 100) <= 600 and max(t for t in dark if t < 2500) >= 2200
+    assert lit_at(next(f for f in tr if f["t"] == 2500), 4)
+    with pytest.raises(ValueError, match="sheet"):
+        sc.obj(sc.sprite(DOT, 100), lay, Pass([(-2, 0), (10, 0)], speed=10))   # it would end on the sheet
+
+
+def test_a_hover_leaves_through_the_sheet_edge(tmp_path, lpsim):
+    sc, lay = obj_scene(w=4, h=3, size=(30, 9), at=(0, -3))
+    lay.state([CLEAR] * (30 * 9))
+    sc.obj(sc.sprite(DOT, 100), lay, Hover([(3, 1)], speed=5, dwell=200, leave_chance=1, away=60000), motion="snap")
+    tr = lpsim.trace(write(tmp_path, sc), "--ms", 4000, "--every", 50)
+    # it leaves by the nearest sheet edge, the left one (3 px away; top 4, bottom 4), not the right or top edge of the
+    # 4 x 3 picture (1 px)
+    seen = {p for f in tr for p in lit_at(f, 4)}
+    assert seen == {(0, 1), (1, 1), (2, 1), (3, 1)} and not lit_at(tr[-1], 4)
+
+
+def test_lines_move_with_their_layer(tmp_path, lpsim):
+    sc, lay = obj_scene(dx=2)
+    sc.line((0, 0), (2, 0), (0, 240, 0, 255), lay)
+    assert lit_at(lpsim.trace(write(tmp_path, sc))[0], 6) == [(2, 0), (3, 0), (4, 0)]
+
+
+def test_attach_across_layers_with_different_offsets(tmp_path, lpsim):
+    sc, a = obj_scene(w=8, dx=2)
+    b = sc.layer("b", dx=-1)
+    par = sc.obj(sc.sprite([[[(240, 0, 0, 255)]]], 100), a, Still((0, 0)), motion="snap")
+    sc.obj(sc.sprite(DOT, 100), b, attach=(par, 3, 0), motion="snap")
+    f = lpsim.trace(write(tmp_path, sc))[0]
+    assert red(f, 8)[0].index(240 * 256) == 2 and lit_at(f, 8) == [(5, 0)]   # parent at 0 + 2, child 3 to its right

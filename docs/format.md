@@ -42,9 +42,9 @@ player allocate or loop over.
 | particle sources / surfaces (PART) | 32 / 16 |
 | values / literals / variables / events / clips | 64 / 32 / 32 / 64 / 16 |
 
-Line anchors are clamped, not refused: a fixed anchor to the canvas plus 16 pixels around it, an object
-offset to the canvas size plus 16 either way (`scene.py` refuses anchors past that); when drawn, both ends
-are clamped to a canvas-sized band around the canvas (an object may be far out on its path).
+Line anchors are clamped, not refused: a fixed anchor to its layer's sheet (the canvas for a default layer) plus 16
+pixels around it, an object offset to the canvas size plus 16 either way (`scene.py` refuses anchors past that); when
+drawn, both ends are clamped to a canvas-sized band around the canvas (an object may be far out on its path).
 
 **Memory.** `Player::needed(scene)` gives, for a parsed scene and without allocating it, the exact bytes the
 load and the first render allocate (value table, layer state, the static-run buffers, row scratch, modifier
@@ -290,8 +290,9 @@ Section tag 7, after LAYR. Record kinds (an **unknown record kind is skipped and
 `"warnings"` in the lpsim trace): 1 sprite, 2 group, 3 object, 4 line. Indices = order among records of
 a kind (an object index is also its stream index: `stream(seed, index, 0x0B1E0000)`; every spawn, variant,
 `Range` draw, direction, pause and hover choice comes from that stream, so a seed gives the same frames; the counted choices are balanced, see Random streams).
-All positions in the file are canvas coordinates, q8 (`i32`, px x 256); `scene.py` takes visible
-coordinates (fractions allowed). An object's position is its sprite's **top-left pixel**.
+All positions in the file are coordinates of the object's layer's sheet (for a default layer the canvas), q8
+(`i32`, px x 256); `scene.py` takes visible coordinates of the sheet at rest (fractions allowed). An object's position
+is its sprite's **top-left pixel**; it is drawn through its layer's offset now, so it moves with the layer.
 
 - **sprite (1)**: `u8 phases, u16 phase_ms, u8 w, u8 h, RGBA8 x phases*w*h`. Phase = `(age / phase_ms) mod phases`.
   A record is at most 65535 bytes. `scene.sprite(phases, phase_ms=200, legend=None)`: phases = list of
@@ -309,7 +310,8 @@ coordinates (fractions allowed). An object's position is its sprite's **top-left
   groups: `u8 group` is the first; absent = only the first; it needs a first group and differs from it).
   `group=` takes a group or a tuple of two.
 - **line (4)**: `u8 layer, anchor a, anchor b, rgba`; anchor = `u8 kind (0 fixed, 1 object), u8 object,
-  i32 x, i32 y` (fixed point, or offset from the object; clamped, see Limits).
+  i32 x, i32 y` (fixed point in the line layer's sheet, drawn through that layer's offset; or offset from the
+  object, which is drawn through its own layer's offset; clamped, see Limits).
 
 **Drawing.** Objects belong to a layer and are drawn at its z, after the layer's own mix and modifiers,
 **lines first, then the objects in record order**, scaled by the layer fade; a layer holding objects or
@@ -332,13 +334,16 @@ max_alive=1)`; `scene.line(a, b, rgba, layer)` (a, b: an object, `(object, dx, d
   of 0 or less spawns nothing, and a crossing already under way never goes slower than 1 px/s, so it still leaves), `pause` ms (`Range` drawn per wait; the first crossing starts after one
   pause). It spawns at the first point (`dir='any'`: at random the first or the last, the path reversed),
   follows the path in straight lines, and goes on straight past the last point if that is still inside the
-  canvas. **It is dropped only when its last pixel (smooth spread and trail included) has left the canvas
-  incl. the margin**, after having been inside it or past the path end; then it waits `pause`. `scene.py`
-  requires the first and last point to be off the visible picture (a ValueError otherwise), so the sprite
-  enters and leaves through the margin and the edge pixel fades with the sub-pixel position, no pop.
+  sheet. **It is dropped only when its last pixel (smooth spread and trail included) has left its layer's sheet**
+  (for a default layer the canvas incl. the margin), after having been inside it or past the path end; then it waits
+  `pause`. On a sheet larger than the picture it lives on while it is out of view. `scene.py` requires the first and
+  last point to be off the visible picture (a default layer) or off the sheet at rest (a sheet layer; a ValueError
+  otherwise), so the sprite enters and leaves through the margin and the edge pixel fades with the sub-pixel position,
+  no pop.
   `flip=True`: mirrored when the crossing runs towards smaller x. **Hover**: starts at the first point,
   dwells `dwell` ms, then flies to another listed point at random at `speed`; with chance `leave_chance`
-  (0..1, a `Range` is drawn from the object's stream each time) at the end of a dwell it flies off through the nearest edge and returns after `away` ms to a
+  (0..1, a `Range` is drawn from the object's stream each time) at the end of a dwell it flies off through the nearest
+  edge of its sheet and returns after `away` ms to a
   random point (it stays alive while away).
 - **Instances**: a pool of `max_alive` per object, sized at load; no allocation after. **Groups**: an
   object with a group spawns only while the number of live instances in the group (all its objects, away
@@ -354,7 +359,9 @@ max_alive=1)`; `scene.line(a, b, rgba, layer)` (a, b: an object, `(object, dx, d
   objects are counted: particle sources are not in groups (a live-particle count would need the particle
   pools while objects step first, and a source is counted in particles, not in the old unit, a bubble column).
 - **attach=(parent, dx, dy)**: the child's instance k exists exactly while the parent's instance k
-  does; its position is the parent's plus the offset; when the parent instance is mirrored (`flip`) the offset is mirrored (`parent width - dx - child width`) and so is the child's sprite (smoke stays on the chimney of a train running left); its fade is its own `when` times the
+  does; its position is the parent's plus the offset (in the parent's sheet coordinates; a child on a layer with
+  another offset is placed by the difference of the two layer offsets, so on the canvas it is always the parent's
+  drawn position plus the offset); when the parent instance is mirrored (`flip`) the offset is mirrored (`parent width - dx - child width`) and so is the child's sprite (smoke stays on the chimney of a train running left); its fade is its own `when` times the
   parent's, so it fades with the parent's `when` and is gone when the parent is dropped. **link=other**:
   the same lifetime and phase clock (age) as `other`'s instance k, its own layer, sprite, blend and fade,
   at its own `Still` point. Attach or link, one parent, defined earlier; the child's `max_alive` is the

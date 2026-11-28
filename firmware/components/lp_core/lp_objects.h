@@ -26,7 +26,7 @@ struct ObjInst {
   int32_t carry = 0;                // movement remainder (px/s x ms mod 1000)
   int32_t timer = 0, wait = 0;      // hover: ms left in dwell / away; dead Pass slot: ms to the next spawn
   int32_t snx = 0, sny = 0, tx = 0, ty = 0;  // last whole-pixel position, trail position
-  int64_t x = 0, y = 0;             // q8 canvas coordinates of the sprite's top-left pixel
+  int64_t x = 0, y = 0;             // q8 coordinates of the sprite's top-left pixel in its layer's sheet
   int64_t seg_t = 0, ex = 0, ey = 0;  // pass: distance along the segment (q8 px); hover: exit point
 };
 
@@ -45,8 +45,9 @@ size_t objs_bytes(const Scene &s);                         // exactly what objs_
 void objs_init(const Scene &s, uint32_t seed, const Values &v, uint32_t mask, std::vector<ObjRT> &rt);
 void objs_step(const Scene &s, const Values &v, uint32_t mask, std::vector<ObjRT> &rt, uint32_t dt_ms);
 // Draw the lines, then the objects of `layer` (record order) over the composed canvas (8.8 RGB, cw x ch);
-// lvis = the layer fade (0..65536).
-void objs_draw_layer(const Scene &s, const std::vector<ObjRT> &rt, int layer, uint32_t lvis, uint16_t *canvas);
+// lvis = the layer fade (0..65536). Positions are in the layer's sheet, drawn through its offset now (from `v`).
+void objs_draw_layer(const Scene &s, const std::vector<ObjRT> &rt, const Values &v, int layer, uint32_t lvis,
+                     uint16_t *canvas);
 unsigned objs_alive(const ObjRT &r);
 // One blended contribution to a canvas pixel (A = sum weight*alpha, scale 255*65536; S = same x colour), shared
 // with the particle drawing.

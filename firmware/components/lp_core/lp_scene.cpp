@@ -537,7 +537,7 @@ void Player::compose() {
         }
       }
       if (lobj_[sg.idx]) {
-        objs_draw_layer(scene_, objs_, (int) sg.idx, r.vis, canvas_.data());
+        objs_draw_layer(scene_, objs_, vals_, (int) sg.idx, r.vis, canvas_.data());
         parts_draw_layer(scene_, parts_, (int) sg.idx, r.vis, canvas_.data());
         clips_draw_layer(scene_, clips_, (int) sg.idx, r.vis, canvas_.data());
       }

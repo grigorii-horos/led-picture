@@ -156,7 +156,8 @@ void move_hover(const Scene &s, const Obj &o, ObjRT &r, ObjInst &in, const Value
     if (in.timer > 0) return;
     int64_t chance = std::max<int64_t>(0, std::min<int64_t>(256, draw(o.leave, r.rng, v)));
     if (r.leave.roll(r.rng, (uint32_t) chance << 8)) {
-      int64_t cw = s.cw() * 256, ch = s.ch() * 256, dl = in.x, dr = cw - in.x, dtp = in.y, db = ch - in.y;
+      const Layer &ly = s.layers[o.layer];  // it leaves through the nearest edge of its sheet
+      int64_t cw = (int64_t) ly.sw * 256, ch = (int64_t) ly.sh * 256, dl = in.x, dr = cw - in.x, dtp = in.y, db = ch - in.y;
       int64_t m = std::min(std::min(dl, dr), std::min(dtp, db));
       in.ex = in.x;
       in.ey = in.y;
@@ -192,17 +193,20 @@ void step_follower(const Scene &s, const Obj &o, ObjRT &r, const ObjRT &m, const
     }
     in.age_ms = p.age_ms;
     if (o.follow_mode == FOLLOW_ATTACH) {
-      // a mirrored parent mirrors the offset (parent width - dx - child width) and the child's sprite
+      // a mirrored parent mirrors the offset (parent width - dx - child width) and the child's sprite; the offset is
+      // in the parent's sheet, the child sits in its own layer's sheet (the difference of the two layer offsets)
       in.mirror = p.mirror;
       int64_t pw = (int64_t) s.sprites[p.spr].w * 256, cw = (int64_t) s.sprites[in.spr].w * 256;
-      in.x = p.x + (p.mirror ? pw - o.dx - cw : o.dx);
-      in.y = p.y + o.dy;
+      int32_t pox, poy, cox, coy;
+      layer_offset(s.layers[s.objs[o.follow].layer], v, pox, poy);
+      layer_offset(s.layers[o.layer], v, cox, coy);
+      in.x = p.x + (p.mirror ? pw - o.dx - cw : o.dx) + ((int64_t) pox - cox);
+      in.y = p.y + o.dy + ((int64_t) poy - coy);
     }
     else { in.x = o.pts[0].x; in.y = o.pts[0].y; }
     approach(in.vis, cond_ok(s.conds, o.cond, mask) ? ONE : 0, rate(dt, o.fade_ms));
     in.mvis = (uint32_t) ((uint64_t) in.vis * p.mvis / ONE);
   }
-  (void) v;
 }
 
 void step_obj(const Scene &s, const Obj &o, std::vector<ObjRT> &rt, size_t oi, const Values &v, uint32_t mask,
@@ -247,7 +251,8 @@ void step_obj(const Scene &s, const Obj &o, std::vector<ObjRT> &rt, size_t oi, c
     }
     if (o.behav == B_PASS) {
       const Sprite &spr = s.sprites[in.spr];
-      bool out = bbox_out(in.x, in.y, spr.w, spr.h, s.cw(), s.ch());
+      const Layer &ly = s.layers[o.layer];  // it lives until it has left its layer's sheet
+      bool out = bbox_out(in.x, in.y, spr.w, spr.h, ly.sw, ly.sh);
       if (!out) in.seen = true;
       if (out && (in.seen || in.ended) && !in.has_trail) {
         in.alive = false;
@@ -302,18 +307,23 @@ void draw_sprite(uint16_t *canvas, int cw, int ch, const Sprite &sp, int phase, 
   }
 }
 
-bool anchor_pos(const Scene &s, const std::vector<ObjRT> &rt, const Anchor &a, int64_t &x, int64_t &y, uint32_t &vis) {
-  if (a.kind == 0) { x = a.x; y = a.y; return true; }
+// An anchor in canvas coordinates (q8): a fixed point of the line's sheet through its layer's offset (lx, ly), or the
+// object's position through its own layer's offset plus the anchor's offset.
+bool anchor_pos(const Scene &s, const std::vector<ObjRT> &rt, const Values &v, const Anchor &a, int32_t lx, int32_t ly,
+                int64_t &x, int64_t &y, uint32_t &vis) {
+  if (a.kind == 0) { x = (int64_t) a.x + lx; y = (int64_t) a.y + ly; return true; }
+  int32_t ox, oy;
+  layer_offset(s.layers[s.objs[a.obj].layer], v, ox, oy);
   for (const ObjInst &in : rt[a.obj].inst)
-    if (in.alive && in.mvis) { x = in.x + a.x; y = in.y + a.y; vis = std::min(vis, in.mvis); return true; }
-  (void) s;
+    if (in.alive && in.mvis) { x = in.x + a.x + ox; y = in.y + a.y + oy; vis = std::min(vis, in.mvis); return true; }
   return false;
 }
 
-void draw_line(const Scene &s, const std::vector<ObjRT> &rt, const Line &l, uint32_t lvis, uint16_t *canvas) {
+void draw_line(const Scene &s, const std::vector<ObjRT> &rt, const Values &v, const Line &l, int32_t lx, int32_t ly,
+               uint32_t lvis, uint16_t *canvas) {
   int64_t ax, ay, bx, by;
   uint32_t vis = ONE;
-  if (!anchor_pos(s, rt, l.a, ax, ay, vis) || !anchor_pos(s, rt, l.b, bx, by, vis)) return;
+  if (!anchor_pos(s, rt, v, l.a, lx, ly, ax, ay, vis) || !anchor_pos(s, rt, v, l.b, lx, ly, bx, by, vis)) return;
   uint64_t A = (uint64_t) l.rgba[3] * ((uint64_t) vis * lvis / ONE);
   if (!A) return;
   uint64_t S[3] = {A * l.rgba[0], A * l.rgba[1], A * l.rgba[2]};
@@ -385,10 +395,13 @@ void objs_step(const Scene &s, const Values &v, uint32_t mask, std::vector<ObjRT
   }
 }
 
-void objs_draw_layer(const Scene &s, const std::vector<ObjRT> &rt, int layer, uint32_t lvis, uint16_t *canvas) {
+void objs_draw_layer(const Scene &s, const std::vector<ObjRT> &rt, const Values &v, int layer, uint32_t lvis,
+                     uint16_t *canvas) {
   const int cw = s.cw(), ch = s.ch();
+  int32_t lx, ly;
+  layer_offset(s.layers[layer], v, lx, ly);
   for (const Line &l : s.lines)
-    if (l.layer == layer) draw_line(s, rt, l, lvis, canvas);
+    if (l.layer == layer) draw_line(s, rt, v, l, lx, ly, lvis, canvas);
   for (size_t i = 0; i < s.objs.size(); i++) {
     const Obj &o = s.objs[i];
     if (o.layer != layer) continue;
@@ -400,10 +413,10 @@ void objs_draw_layer(const Scene &s, const std::vector<ObjRT> &rt, int layer, ui
       bool snap = o.motion != MOTION_SMOOTH;
       if (in.has_trail) {
         uint32_t ta = (uint32_t) ((uint64_t) alpha * (in.trail_ms - in.trail_age) / (3ull * in.trail_ms));
-        draw_sprite(canvas, cw, ch, sp, ph, in.tint, in.mirror, (int64_t) in.tx * 256, (int64_t) in.ty * 256, true, ta,
-                    o.blend);
+        draw_sprite(canvas, cw, ch, sp, ph, in.tint, in.mirror, (int64_t) in.tx * 256 + lx, (int64_t) in.ty * 256 + ly,
+                    true, ta, o.blend);
       }
-      draw_sprite(canvas, cw, ch, sp, ph, in.tint, in.mirror, in.x, in.y, snap, alpha, o.blend);
+      draw_sprite(canvas, cw, ch, sp, ph, in.tint, in.mirror, in.x + lx, in.y + ly, snap, alpha, o.blend);
     }
   }
 }
