@@ -186,6 +186,7 @@ struct Event {
   bool in_turn = false;     // the first event of a group: its members fire in record order, not from the bag
   uint8_t group = 0xFF;     // events of one group share the first one's schedule (0xFF: none)
   uint8_t weight = 1;       // a group member's share of the firings
+  uint8_t no_repeat = 0;    // the first event of a group: never pick one of the last this many (0..2) if another may fire
 };
 
 // --- clips (CLIP, docs/format.md): RGBA frames on a layer, delta + zlib inside the record ---

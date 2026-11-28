@@ -55,21 +55,39 @@ int pick_member(const Scene &s, uint32_t mask, std::vector<EvRT> &rt, size_t lea
     }
     return -1;
   }
+  // a member may fire now: its condition holds and (no_repeat) it is not one of the last picks, unless only those can
+  const int nr = s.events[lead].no_repeat;
+  auto recent = [&](size_t k) {
+    for (int r = 0; r < nr; r++)
+      if (rt[lead].recent[r] == (int16_t) k) return true;
+    return false;
+  };
+  bool fresh_any = false;
+  for (size_t k = lead; k < n; k++)
+    fresh_any |= rt[k].lead == (int16_t) lead && cond_ok(s.conds, s.events[k].cond, mask) && !recent(k);
+  auto may = [&](size_t k) {
+    return rt[k].lead == (int16_t) lead && cond_ok(s.conds, s.events[k].cond, mask) && !(fresh_any && recent(k));
+  };
+  auto picked = [&](size_t k) {
+    rt[lead].recent[1] = rt[lead].recent[0];
+    rt[lead].recent[0] = (int16_t) k;
+    return (int) k;
+  };
   for (int pass = 0; pass < 2; pass++) {
     uint32_t total = 0;
     for (size_t k = lead; k < n; k++)
-      if (rt[k].lead == (int16_t) lead && cond_ok(s.conds, s.events[k].cond, mask)) total += rt[k].left;
+      if (may(k)) total += rt[k].left;
     if (total) {
       uint32_t x = rt[lead].rng.range(0, total - 1);
       for (size_t k = lead; k < n; k++) {
-        if (rt[k].lead != (int16_t) lead || !cond_ok(s.conds, s.events[k].cond, mask)) continue;
-        if (x < rt[k].left) { rt[k].left--; return (int) k; }
+        if (!may(k)) continue;
+        if (x < rt[k].left) { rt[k].left--; return picked(k); }
         x -= rt[k].left;
       }
     }
     bool any = false;   // the bag is out for the members that may fire now: a new bag
     for (size_t k = lead; k < n; k++)
-      if (rt[k].lead == (int16_t) lead) { rt[k].left = s.events[k].weight; any |= cond_ok(s.conds, s.events[k].cond, mask); }
+      if (rt[k].lead == (int16_t) lead) { rt[k].left = s.events[k].weight; any |= may(k); }
     if (!any) return -1;
   }
   return -1;

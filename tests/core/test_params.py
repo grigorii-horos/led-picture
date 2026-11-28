@@ -360,3 +360,27 @@ def test_in_turn_only_on_the_first_event_of_a_group():
     sc.var("a", 0)
     with pytest.raises(ValueError):
         sc.event(1000, "a", 1, rise_ms=0, hold=100, fall_ms=0, in_turn=True)
+
+
+def test_a_group_with_no_repeat_2_never_repeats_either_of_the_last_two(tmp_path, lpsim):
+    sc = lone()
+    names = [f"v{k}" for k in range(5)]
+    for v in names:
+        sc.var(v, 0)
+    sc.event(300, names[0], 1, rise_ms=0, hold=200, fall_ms=0, group="g", after_end=True, no_repeat=2)
+    for v in names[1:]:
+        sc.event(None, v, 1, rise_ms=0, hold=200, fall_ms=0, group="g")
+    tr = lpsim.trace(write(tmp_path, sc), "--ms", 60000, "--every", 20)
+    seq = [i for _, _, i in sorted((s, e, i) for i in range(5) for s, e in firings(tr, i))]
+    assert len(seq) >= 80
+    assert all(seq[k] not in seq[max(0, k - 2):k] for k in range(len(seq))), seq
+    assert all(10 <= seq.count(i) for i in range(5))
+
+
+def test_no_repeat_only_on_the_first_event_of_a_group_and_at_most_2():
+    sc = lone()
+    sc.var("a", 0)
+    with pytest.raises(ValueError):
+        sc.event(1000, "a", 1, rise_ms=0, hold=100, fall_ms=0, no_repeat=2)
+    with pytest.raises(ValueError):
+        sc.event(1000, "a", 1, rise_ms=0, hold=100, fall_ms=0, group="g", no_repeat=3)

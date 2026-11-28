@@ -598,6 +598,8 @@ bool parse_evnt(const uint8_t *p, size_t n, Scene &s, std::string &err) {
       if (len == 39) {
         e.from_end = p[i + 35] & 1;
         e.in_turn = p[i + 35] >> 1 & 1;
+        e.no_repeat = p[i + 35] >> 2 & 3;
+        if (e.no_repeat > 2) return fail(err, "event no_repeat above 2");
         e.group = p[i + 36];
         uint32_t w = rd16(p + i + 37);
         if (!w || w > 255) return fail(err, "event weight not 1..255");

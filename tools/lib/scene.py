@@ -936,7 +936,7 @@ class Scene:
         self._vars.append((name, _q8(rest)))
 
     def event(self, every_ms, var, to, rise_ms, hold, fall_ms, when=None, chance=1.0, after_end=False, group=None,
-              weight=1, in_turn=False):
+              weight=1, in_turn=False, no_repeat=0):
         """Every `every_ms` ms (Range or number, drawn anew each time) while `when` holds: raise variable
         `var` to `to` over rise_ms, hold it for `hold` ms (Range or number), then lower it back over fall_ms.
         An event never overlaps itself: a firing that is due while the last is still falling waits for it. Several
@@ -947,9 +947,12 @@ class Scene:
         `when` gate it; the later ones pass every_ms=None): one firing at a time, each picking one member whose own
         `when` holds, `weight` (1..255) times per round of the group's weights. in_turn (on the group's first event):
         the members fire strictly in the order they were added instead, skipping one whose `when` fails (a story:
-        land, walk, take off)."""
+        land, walk, take off). no_repeat (on the group's first event, 0..2): a pick never repeats any of the last that
+        many members while another one may fire (news clips: never one of the last two)."""
         if in_turn and (group is None or group in self._egroups):
             raise ValueError("event: in_turn goes on the first event of a group")
+        if no_repeat not in (0, 1, 2) or (no_repeat and (group is None or group in self._egroups)):
+            raise ValueError("event: no_repeat (0..2) goes on the first event of a group")
         if group is not None:
             if not isinstance(group, str):
                 raise ValueError("event: group is a name")
@@ -985,8 +988,8 @@ class Scene:
             raise ValueError("event: durations 0..86400000 ms")
         cond = self._cond(when)
         rec = struct.pack("<HBi6II", cond, names.index(var), _q8(to), *ms, round(chance * 65536))
-        if after_end or group is not None or weight != 1 or in_turn:
-            rec += struct.pack("<BBH", int(bool(after_end)) | int(bool(in_turn)) << 1,
+        if after_end or group is not None or weight != 1 or in_turn or no_repeat:
+            rec += struct.pack("<BBH", int(bool(after_end)) | int(bool(in_turn)) << 1 | no_repeat << 2,
                                0xFF if group is None else self._egroups.index(group),
                                weight)
         self._events.append(rec)

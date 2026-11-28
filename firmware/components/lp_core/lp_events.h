@@ -21,6 +21,7 @@ struct EvRT {
   int16_t lead = 0;     // the event that owns this one's schedule (itself, or its group's first event)
   bool redraw = false;  // the owner of a from_end schedule: draw the next interval once its firing is over
   int16_t last = -1;    // the first event of an in_turn group: the member that fired last
+  int16_t recent[2] = {-1, -1};  // the first event of a group: its last two picks (no_repeat), newest first
   uint8_t left = 0;     // a group member: firings left in the group's current bag of weights
 };
 

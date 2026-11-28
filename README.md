@@ -111,6 +111,7 @@ All of them are for a 13 x 11 grid and are drawn by Python generators in `genera
 | `balloon` | a hot-air balloon among clouds and birds, mountains drifting below |
 | `rainbow` | rain clears up, the sun comes out, and sometimes a rainbow appears |
 | `ufo` | a flying saucer lands on a field; four aliens come out, two walk off and come back; it flies a "П": up past the clouds, right past Saturn, Jupiter and a made-up pink planet, down again |
+| `news` | the whole picture is a TV: an anchor talks, then one of eight stories (the real weather, football, a rocket launch, traffic, a whale, fireworks, the stock market, a cat), never one of the last two |
 
 Most scenes react to `time`, `season`, `weather` and `moon`: night tint, the moon by its phase,
 clouds and rain by the weather level, thunderstorms.
