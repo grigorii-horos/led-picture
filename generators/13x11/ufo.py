@@ -237,7 +237,7 @@ COMETS = [  # (head-and-tail cells by alpha, w, h, path, dir): diagonal, sideway
     ({(0, 0): 1, (1, 0): .6, (2, 0): .35, (3, 0): .18}, 4, 1, [(W + 1, 2), (-5, 2)], "any"),
     ({(0, 3): 1, (0, 2): .6, (0, 1): .35, (0, 0): .18}, 1, 4, [(11, -5), (11, H + 1)], "fwd"),
 ]
-STARS = [(4, 0), (11, 1), (0, 4), (12, 7), (2, 9), (9, 10)]          # a few, dim (owner: less in space)
+STARS = [(4, 0), (11, 1), (1, 2), (12, 7), (2, 9), (9, 10)]   # a few, dim (owner); none on the saucer's rows 3-6
 
 
 def scene():
