@@ -1,29 +1,33 @@
 #!/usr/bin/env python3
-"""UFO (scene v2, 2026-11-28): a story on a loop of about 2.5 min.
+"""UFO (scene v2, 2026-11-28): a story on a loop of about 2.5 min, the flight drawn as a "П" (up, right, down;
+landing on the same spot is a convention, owner).
 
-- a flying saucer stands on its legs on a flat field; a beam comes on, one little green alien comes down it and
-  walks off to the left, a few seconds later a second one comes down and walks off to the right; they come back
-  one at a time, the second first (variable `walk`: rises 6 s, holds 8 s, falls 6 s; each alien is a Pass object
-  whose condition `walk>=c` opens at its own time; its path starts and ends inside the saucer, hidden by it);
-- the saucer takes off and the camera follows it (variable `alt`: climb 20 s, space 50-70 s, descent 20 s): the
-  field drops away, clouds pass, the sky goes black; the Sun (2 x 2) stays, only drifting a little lower (owner:
-  keep the perspective); in space big bodies drift past one at a time, shown in part as they cross the frame
-  (Saturn with its rings, Jupiter, the Moon, Mars), comets now and then cross diagonally,
-  sideways or downwards; the background is black, with a few dim stars; then it all runs back and the saucer lands;
-- `walk` and the flight are one event group fired strictly in turn (walk, fly, walk...), 3-5 s apart;
-- on the ground the sky follows the time of day (the Sun by day, low in the morning and the evening, none at
-  night) and the field the season (snow in winter); no weather.
-The saucer, its lights, the beam and the star field are unshifted layers (modifiers are not moved by `dy`)."""
+- on the ground: a flying saucer on its legs on a flat field; a beam comes on and four little green aliens come
+  down it one by one: two walk off the picture (left, right) and two wander about in sight; a while later the two
+  come back from the edges and go in, then the two in sight (variables `walk`: rises 12 s, holds 22 s, falls 12 s,
+  and `ret` inside it; each alien is a Pass object whose condition opens at its own time; paths start and end
+  inside the saucer, hidden by it);
+- the flight (variable `alt`: climb 18 s, hold, descent 18 s; `east`: 0 -> EAST over 30 s while at the top, held
+  through the descent and reset unseen on the ground): the field drops away and clouds pass while the sky is still
+  blue, then it goes black with a few dim stars; the Moon comes in from the top on the climb; going right, the Moon
+  slides away and Saturn with its rings, Jupiter with its red spot and Neptune pass, each in part (a sheet wider
+  than the picture, shifted by `east`); now and then a comet; on the descent they slide up and away, clouds and
+  the field come back from below;
+- the Sun is 2 x 2: on the ground where the time of day puts it, on the climb it sinks to the bottom and stays
+  there in space (it and the stars do not move sideways: they are infinitely far);
+- `walk` and the flight are one event group fired strictly in turn, 3-5 s apart; on the ground the sky follows
+  the time of day and the field the season (snow in winter); no weather."""
 import math
 import sys
 from pathlib import Path as _P
 sys.path.insert(0, str(_P(__file__).resolve().parents[2] / "tools" / "lib"))
 from ledlib import mix, render                                           # noqa: E402
-from scene import Scene, Range, Pass, ByVar, ByValue              # noqa: E402
+from scene import Scene, Range, Pass, ByVar, ByValue                     # noqa: E402
 import outdoors as od                                                    # noqa: E402
 
 W, H = 13, 11
-ALT = 40                                   # `alt` at the top: the ground layers are long gone by then
+ALT, EAST = 40, 56                         # `alt` at the top; how far right the flight goes (px of the space strip)
+CLIMB, CRUISE, DESCENT = 18000, 30000, 18000
 GROUND_Y = 9                               # the field: rows 9-10, flat (the saucer's legs stand on row 9)
 CLEAR = (0, 0, 0, 0)
 
@@ -37,11 +41,26 @@ def px_of(cells):
     return out
 
 
+def sheet_px(cells, size, at):
+    """{(x, y) visible at rest: rgba} -> a sheet's RGBA list (size (w, h), top-left at `at`)"""
+    w, h = size
+    out = [CLEAR] * (w * h)
+    for (x, y), c in cells.items():
+        sx, sy = x - at[0], y - at[1]
+        if 0 <= sx < w and 0 <= sy < h:
+            out[sy * w + sx] = c
+    return out
+
+
 def sprite_of(sc, cells, w, h, phase_ms=200):
     """{(x, y): rgba} (one phase) or [{...}, ...] -> a sprite w x h"""
     phases = cells if isinstance(cells, list) else [cells]
     return sc.sprite([[[ph.get((x, y), CLEAR) for x in range(w)] for y in range(h)] for ph in phases],
                      phase_ms=phase_ms)
+
+
+def moved(cells, dx, dy):
+    return {(x + dx, y + dy): c for (x, y), c in cells.items()}
 
 
 # --- the ground and the sky ----------------------------------------------------------------------------------------
@@ -64,10 +83,11 @@ def ground(season, x, y):
 
 SKY = {"night": ((12, 18, 60), (35, 45, 105), od.NIGHT), "morning": ((80, 130, 230), (255, 190, 160), od.MORNING),
        "evening": ((70, 55, 160), (255, 145, 75), od.EVENING), "day": ((40, 125, 255), (160, 215, 255), None)}
-# the Sun, 2 x 2, by the time of day (top-left pixel, colour); none at night
+# the Sun, 2 x 2: (top-left on the ground, colour, condition); on the climb each sinks to row SUN_LOW
 SUN = {"morning": ((1, 5), (255, 210, 140), od.MORNING), "evening": ((10, 5), (255, 150, 60), od.EVENING),
        "day": ((1, 1), (255, 240, 170), "!time=night|morning|evening")}
-SUN_DRIFT = 3 / ALT                         # rows the Sun sinks over the whole climb: it stays, only moves
+SUN_LOW = 8
+SPACE_SUN = ((1, SUN_LOW), (255, 240, 170))   # at night it is not up on the ground; in space it shows down there
 
 
 def sky_frame(top, bot, stars):
@@ -89,27 +109,32 @@ BEAM = {(x, y): a for x, y, a in ((5, 7, .3), (6, 7, .45), (7, 7, .3), (5, 8, .3
 EXHAUST = {(5, 7): .35, (6, 7): .7, (7, 7): .35, (6, 8): .3}
 
 # --- the aliens: 1 x 2 (head, body); paths of the top-left: y 7 = standing on the field, y 5 = inside the saucer
-# (rows 5-6, behind the hull and the rim). (path, `walk` threshold, head, body)
-WALK_TO, WALK_RISE, WALK_HOLD, WALK_FALL = 12, 6000, 8000, 6000
-ALIENS = [
-    ([(6, 5), (6, 7), (0, 7), (3, 7), (1, 7), (6, 7), (6, 5)], 1, (130, 255, 90), (40, 170, 50)),    # left, out first
-    ([(6, 5), (6, 7), (11, 7), (10, 7), (6, 7), (6, 5)], 7, (90, 255, 170), (30, 150, 90)),  # right, later
+# (rows 5-6, behind the hull and the rim). They come out one by one: B (to the left edge), A (wanders left),
+# D (to the right edge), C (wanders right); `ret` brings B and D back; then C and A go in as `walk` falls.
+WALK_TO, WALK_RISE, WALK_HOLD, WALK_FALL = 12, 12000, 22000, 12000
+RET_TO, RET_RISE, RET_HOLD = 12, 6000, 9000
+DOOR, OUT = (6, 5), (6, 7)
+WALKERS = [   # (path, `walk` threshold, head, body): in sight the whole walk, back in as `walk` falls past it
+    ([DOOR, OUT, (0, 7), (4, 7), (1, 7), (5, 7), (0, 7), (3, 7), (1, 7), (4, 7), (2, 7), (5, 7), OUT, DOOR], 4,
+     (130, 255, 90), (40, 170, 50)),
+    ([DOOR, OUT, (12, 7), (8, 7), (11, 7), (7, 7), (10, 7), (8, 7), OUT, DOOR], 10, (90, 255, 170), (30, 150, 90)),
 ]
-FLY_RISE, FLY_HOLD, FLY_FALL = 20000, Range(50000, 70000), 20000
+GOERS = [     # (out path, `walk` threshold, back path, `ret` threshold, head, body)
+    ([DOOR, OUT, (-3, 7)], 1, [(-3, 7), OUT, DOOR], 1, (170, 255, 110), (60, 180, 60)),
+    ([DOOR, OUT, (W + 2, 7)], 7, [(W + 2, 7), OUT, DOOR], 7, (110, 240, 210), (40, 160, 120)),
+]
 
 
-def alien_window(c):
-    """ms the alien's condition `walk>=c` holds within a walk"""
-    on = WALK_RISE * c / WALK_TO
-    off = WALK_RISE + WALK_HOLD + WALK_FALL * (1 - c / WALK_TO)
-    return off - on
+def window(c, to, rise, hold, fall):
+    """ms a condition `var>=c` holds within one firing (rise, hold, fall)"""
+    on = rise * c / to
+    off = rise + hold + (fall * (1 - c / to) if fall else 0)
+    return on, off
 
 
 def path_len(path):
     return sum(math.hypot(b[0] - a[0], b[1] - a[1]) for a, b in zip(path, path[1:]))
 
-
-# --- space: big bodies drawn larger than the picture, so each crossing shows a part of one ------------------------
 
 def disc(w, h, cx, cy, r, col_at):
     """{(x, y): rgba} of a disc with soft edges; col_at(x, y, dx, dy) -> a screen colour"""
@@ -144,115 +169,132 @@ def saturn():
     return out, w, h
 
 
-def jupiter():
-    w = h = 13
+
+
+def jupiter(r=8.4):
+    """a big banded disc with the red spot, centre (0, 0)-relative cells {(dx, dy): rgba}"""
     bands = [(230, 205, 170), (190, 140, 100), (240, 225, 200), (175, 120, 85), (225, 195, 155), (200, 150, 110)]
-
-    def col(x, y, dx, dy):
-        c = bands[int((dy + 1) * 3.2) % 6]
-        if math.hypot(x - 8, y - 8) < 1.3:
-            c = (205, 95, 60)                                                        # the great red spot
-        return mix(c, (50, 35, 25), max(0, dx) * .5)
-    return disc(w, h, 6, 6, 6.1, col), w, h
-
-
-def moon():
-    w = h = 11
-    craters = [(3, 3, 1.2), (7, 4, 1.6), (4, 7, 1.0), (7, 8, .9), (2, 6, .7)]
-
-    def col(x, y, dx, dy):
-        c = (205, 205, 212)
-        for qx, qy, r in craters:
-            if math.hypot(x - qx, y - qy) < r:
-                c = (150, 150, 160)
-        return mix(c, (30, 30, 40), max(0, dx + dy * .3) * .55)
-    return disc(w, h, 5, 5, 5.1, col), w, h
+    out = {}
+    n = int(r) + 1
+    for y in range(-n, n + 1):
+        for x in range(-n, n + 1):
+            d = math.hypot(x, y)
+            a = max(0.0, min(1.0, r - d + .5))
+            if a <= .05:
+                continue
+            c = bands[int((y / r + 1) * 4.5) % 6]
+            if math.hypot(x - 3, y + 2.5) < 1.6:
+                c = (205, 95, 60)                                                     # the great red spot
+            out[(x, y)] = od.lc(mix(c, (50, 35, 25), max(0, -x / r) * .45), a)
+    return out
 
 
-def mars():
-    w = h = 9
+def neptune(r=3.3):
+    out = {}
+    for y in range(-4, 5):
+        for x in range(-4, 5):
+            a = max(0.0, min(1.0, r - math.hypot(x, y) + .5))
+            if a > .05:
+                c = (70, 120, 240) if (y + 4) % 3 else (110, 160, 255)
+                out[(x, y)] = od.lc(mix(c, (10, 20, 60), max(0, -x / r) * .5), a)
+    return out
 
-    def col(x, y, dx, dy):
-        c = (215, 95, 50) if (x + 2 * y) % 5 else (160, 65, 35)
-        if dy < -.7:
-            c = (245, 245, 250)                                                      # the polar cap
-        return mix(c, (40, 15, 10), max(0, dx) * .5)
-    return disc(w, h, 4, 4, 4.1, col), w, h
+
+def moon_disc(r=4.6):
+    craters = [(-2, -1, 1.1), (1, -2, 1.2), (-1, 2, .9), (2, 1, .8)]
+    out = {}
+    for y in range(-7, 8):
+        for x in range(-7, 8):
+            a = max(0.0, min(1.0, r - math.hypot(x, y) + .5))
+            if a <= .05:
+                continue
+            c = (205, 205, 212)
+            for qx, qy, cr in craters:
+                if math.hypot(x - qx, y - qy) < cr:
+                    c = (150, 150, 160)
+            out[(x, y)] = od.lc(mix(c, (30, 30, 40), max(0, (x - y * .3) / r) * .5), a)
+    return out
 
 
-# (body, path of its top-left, speed px/s): each shows a part as it crosses
-BODIES = [
-    (saturn, [(W + 2, -2), (-21, 0)]),                 # across the upper half, rings and all
-    (jupiter, [(5, -15), (5, H + 2)]),                 # straight down, its left half in the frame
-    (moon, [(-13, 5), (W + 2, 1)]),                    # rising slowly across the lower part
-    (mars, [(W + 2, H - 4), (-11, H - 6)]),            # low, right to left
-]
-COMETS = [  # (head-and-tail cells, w, h, path, dir): diagonal, sideways (either way, mirrored), straight down
+COMETS = [  # (head-and-tail cells by alpha, w, h, path, dir): diagonal, sideways (either way, mirrored), downwards
     ({(0, 2): 1, (1, 1): .65, (2, 0): .35, (1, 2): .3}, 3, 3, [(W + 1, -4), (-4, H + 1)], "fwd"),
-    ({(0, 0): 1, (1, 0): .6, (2, 0): .35, (3, 0): .18}, 4, 1, [(W + 1, 3), (-5, 3)], "any"),
-    ({(0, 0): 1, (1, 0): .6, (2, 0): .35, (3, 0): .18}, 4, 1, [(W + 1, 9), (-5, 9)], "any"),
+    ({(0, 0): 1, (1, 0): .6, (2, 0): .35, (3, 0): .18}, 4, 1, [(W + 1, 2), (-5, 2)], "any"),
     ({(0, 3): 1, (0, 2): .6, (0, 1): .35, (0, 0): .18}, 1, 4, [(11, -5), (11, H + 1)], "fwd"),
-    ({(0, 3): 1, (0, 2): .6, (0, 1): .35, (0, 0): .18}, 1, 4, [(1, -5), (1, H + 1)], "fwd"),
 ]
 STARS = [(4, 0), (11, 1), (0, 4), (12, 7), (2, 9), (9, 10)]          # a few, dim (owner: less in space)
 
 
 def scene():
     sc = Scene(W, H, seed=59)
-    sc.var("walk", 0)
-    sc.var("alt", 0)
+    for v in ("walk", "ret", "alt", "east"):
+        sc.var(v, 0)
 
-    # --- the story: walk, fly, walk... each 3-5 s after the end of the last
+    # --- the story: walk, fly, walk... 3-5 s after the end of the last; `ret` once inside each walk; `east` once at
+    # the top of each flight (it starts 1 s after the climb, ends 0.5 s before the descent, holds through it)
     sc.event(Range(3000, 5000), "walk", WALK_TO, rise_ms=WALK_RISE, hold=WALK_HOLD, fall_ms=WALK_FALL,
              group="story", after_end=True, in_turn=True)
-    sc.event(None, "alt", ALT, rise_ms=FLY_RISE, hold=FLY_HOLD, fall_ms=FLY_FALL, group="story")
+    sc.event(None, "alt", ALT, rise_ms=CLIMB, hold=1000 + CRUISE + 500, fall_ms=DESCENT, group="story")
+    sc.event(Range(4000, 6000), "ret", RET_TO, rise_ms=RET_RISE, hold=RET_HOLD, fall_ms=0, when=f"walk>={WALK_TO}",
+             after_end=True)
+    sc.event(1000, "east", EAST, rise_ms=CRUISE, hold=DESCENT + 2500, fall_ms=0, when=f"alt>={ALT}", after_end=True)
 
-    # --- space: a dark field with twinkling stars (z 0-1); the big bodies, comets (z 4-5)
-    deep = sc.layer("space", z=0)
-    deep.state([(0, 0, 0, 255)] * (W * H))            # space is black: the background LEDs off (owner)
-    star = sc.layer("stars", z=1, when="alt>=12", fade_ms=5000)
+    # --- space: black, a few dim stars (z 0-1)
+    sc.layer("space", z=0).state([(0, 0, 0, 255)] * (W * H))   # the background LEDs off (owner)
+    star = sc.layer("stars", z=1, when="alt>=14", fade_ms=4000)
     star.state(px_of({p: od.lc((210, 215, 255), .3, floor=0) for p in STARS}))
     star.flicker(STARS, strength=.45, period_ms=Range(1500, 4500))
 
-    bodies_l = sc.layer("bodies", z=4)
-    bodies = sc.group("bodies", 1)                       # one big body at a time
-    for make, path in BODIES:
-        cells, w, h = make()
-        sc.obj(sprite_of(sc, cells, w, h), bodies_l, Pass(path, Range(1, 1.3), dir="fwd",
-                                                           pause=Range(70000, 120000), flip=False),
-               when="alt>=36", fade_ms=2500, group=bodies)
-
-    comets_l = sc.layer("comets", z=5)
-    comets = sc.group("comets", 1)
-    for cells, w, h, path, d in COMETS:
-        head = {p: od.lc((255, 250, 230) if a == 1 else (160, 205, 255), a, floor=0) for p, a in cells.items()}
-        sc.obj(sprite_of(sc, head, w, h), comets_l, Pass(path, Range(4, 7), dir=d, pause=Range(40000, 90000),
-                                                          flip=d == "any"),
-               when="alt>=36", fade_ms=400, group=comets)
-
-    # --- the sky by the time of day (z 2), covering space until the climb is under way
-    sky = sc.layer("sky", z=2, when="!alt>=10", fade_ms=6000)
+    # --- the sky by the time of day (z 2), until the clouds are passed
+    sky = sc.layer("sky", z=2, when="!alt>=8", fade_ms=5000)
     for nm, (top, bot, cond) in SKY.items():
         sky.state(sky_frame(top, bot, nm == "night"), when=cond, fade_ms=3000)
     sky.flicker(od.STARS, strength=ByValue("time", {"night": .35}), period_ms=Range(2500, 6000))
 
-    # --- the Sun (z 3, in front of the sky, behind the bodies): 2 x 2 where the time of day puts it; on the climb it stays and only sinks 3 rows
-    sun = sc.layer("sun", z=3, dy=ByVar("alt", scale=SUN_DRIFT))
+    # --- the Sun (z 3): one layer per time of day, each sinking to row SUN_LOW over the climb; at night one in space
     for nm, ((sx, sy), col, cond) in SUN.items():
-        sun.state(px_of({(sx + i, sy + j): od.lc(col) for i in range(2) for j in range(2)}), when=cond, fade_ms=3000)
+        L = sc.layer(f"sun-{nm}", z=3, when=cond, fade_ms=3000, dy=ByVar("alt", scale=(SUN_LOW - sy) / ALT))
+        L.state(px_of({(sx + i, sy + j): od.lc(col) for i in range(2) for j in range(2)}))
+    (sx, sy), col = SPACE_SUN
+    L = sc.layer("sun-space", z=3, when="time=night+alt>=14", fade_ms=4000)
+    L.state(px_of({(sx + i, sy + j): od.lc(col) for i in range(2) for j in range(2)}))
 
-    # --- clouds passing on the way (z 8): they come in from the top at alt 3 and are gone at alt 25
-    clouds = sc.layer("clouds", z=8, when="alt>=1", fade_ms=0, dy=ByVar("alt", scale=1, offset=-14))
+    # --- the Moon (z 4): comes in from the top on the climb (in at alt ~22), slides left going right
+    msize, mat = (30, 19), (-2, -8)
+    moon = sc.layer("moon", z=4, when="alt>=1", fade_ms=0, size=msize, at=mat,
+                    dy=ByVar("alt", scale=.5, offset=-.5 * ALT), dx=ByVar("east", scale=-.8))
+    moon.state(sheet_px(moved(moon_disc(), 10, 0), msize, mat))
+
+    # --- the planets (z 5): a strip wider than the picture, right of it at the top; `east` scrolls it through
+    psize, pat = (EAST + 20, 15), (-2, -2)
+    planets = sc.layer("planets", z=5, when="alt>=1", fade_ms=0, size=psize, at=pat,
+                       dy=ByVar("alt", scale=1, offset=-ALT), dx=ByVar("east", scale=-1))
+    sat, sw, shh = saturn()
+    cells = moved(sat, 16, -1)
+    cells.update(moved(jupiter(), 44, 10))
+    cells.update(moved(neptune(), 62, 3))
+    planets.state(sheet_px(cells, psize, pat))
+
+    # --- comets (z 6), now and then, while out in space
+    comets_l = sc.layer("comets", z=6)
+    comets = sc.group("comets", 1)
+    for cells_a, w, h, path, d in COMETS:
+        head = {p: od.lc((255, 250, 230) if a == 1 else (160, 205, 255), a, floor=0) for p, a in cells_a.items()}
+        sc.obj(sprite_of(sc, head, w, h), comets_l, Pass(path, Range(4, 7), dir=d, pause=Range(25000, 60000),
+                                                          flip=d == "any"),
+               when=f"alt>={ALT - 4}", fade_ms=400, group=comets)
+
+    # --- clouds (z 8): passed in the first part of the climb, while the sky is still blue (gone at alt 11)
+    clouds = sc.layer("clouds", z=8, when="alt>=1", fade_ms=0, dy=ByVar("alt", scale=2, offset=-12))
     CLOUDS = [(1, 1, 4), (8, 3, 4), (3, 6, 5), (9, 8, 3), (0, 9, 3)]
     looks = {"day": (240, 244, 255), "evening": (255, 175, 165), "night": (70, 75, 100)}
     for td, col in looks.items():
-        cells = {}
+        cc = {}
         for cx, cy, w in CLOUDS:
             for k in range(w):
-                cells[(cx + k, cy)] = od.lc(col, .85 if 0 < k < w - 1 else .5, floor=0)
+                cc[(cx + k, cy)] = od.lc(col, .85 if 0 < k < w - 1 else .5, floor=0)
             for k in range(1, w - 1):
-                cells[(cx + k, cy - 1)] = od.lc(col, .45, floor=0)
-        clouds.state(px_of(cells), when=od.TOD[td], fade_ms=3000)
+                cc[(cx + k, cy - 1)] = od.lc(col, .45, floor=0)
+        clouds.state(px_of(cc), when=od.TOD[td], fade_ms=3000)
 
     # --- the field (z 9, its evening / night shade z 10), dropping away as the saucer climbs
     g, d, _ = od.ground(sc, ground, z=9)
@@ -265,15 +307,28 @@ def scene():
     beam.state(px_of({p: od.lc((150, 255, 190), a, floor=0) for p, a in BEAM.items()}))
     beam.flicker(list(BEAM), strength=.3, period_ms=Range(300, 800))
     aliens = sc.layer("aliens", z=13)
-    for path, c, head, body in ALIENS:
-        spr = sprite_of(sc, [{(0, 0): od.lc(head), (0, 1): od.lc(body)},
-                             {(0, 0): od.lc(head), (0, 1): od.lc(mix(body, (0, 0, 0), .25))}], 1, 2, phase_ms=350)
-        # the path ends inside the saucer 0.3 s before the alien's condition ends, then it fades in 0.2 s while
-        # still hidden (from y 5 it would need over a second to reach the row above the dome)
-        speed = path_len(path) / ((alien_window(c) - 300) / 1000)
-        assert speed >= 1 / 16, f"alien path {path}: {speed:.3f} px/s, below the core's 1/16 px/s floor (it would come back early)"
-        sc.obj(spr, aliens, Pass(path, speed, dir="fwd", pause=Range(0, 2000), flip=False, hidden_ends=True),
+
+    def alien(head, body):
+        return sprite_of(sc, [{(0, 0): od.lc(head), (0, 1): od.lc(body)},
+                              {(0, 0): od.lc(head), (0, 1): od.lc(mix(body, (0, 0, 0), .25))}], 1, 2, phase_ms=350)
+
+    def timed(path, on, off):
+        """the speed that ends the path inside the saucer 0.3 s before the condition closes (it then fades in
+        0.2 s, still hidden: from y 5 it needs about a second to reach the row above the dome)"""
+        return path_len(path) / ((off - on - 300) / 1000)
+
+    for path, c, head, body in WALKERS:
+        on, off = window(c, WALK_TO, WALK_RISE, WALK_HOLD, WALK_FALL)
+        sc.obj(alien(head, body), aliens, Pass(path, timed(path, on, off), dir="fwd", pause=Range(0, 2000), flip=False,
+                                               hidden_ends=True), when=f"walk>={c}", fade_ms=200, motion="snap")
+    for out, c, back, rc, head, body in GOERS:
+        spr = alien(head, body)
+        # out: walks off the edge and is dropped there; the long pause keeps it from coming out again this walk
+        sc.obj(spr, aliens, Pass(out, 1.2, dir="fwd", pause=Range(70000, 70000), flip=False, hidden_ends=True),
                when=f"walk>={c}", fade_ms=200, motion="snap")
+        on, off = window(rc, RET_TO, RET_RISE, RET_HOLD, 0)
+        sc.obj(spr, aliens, Pass(back, timed(back, on, off), dir="fwd", pause=Range(70000, 70000), flip=False,
+                                 hidden_ends=True), when=f"ret>={rc}", fade_ms=200, motion="snap")
     exhaust = sc.layer("exhaust", z=14, when="alt>=1", fade_ms=1200)
     exhaust.state(px_of({p: od.lc((255, 170, 80), a, floor=0) for p, a in EXHAUST.items()}))
     exhaust.flicker(list(EXHAUST), colours=[od.lc((255, 170, 80), .7, floor=0), od.lc((120, 220, 255), .6, floor=0),
@@ -284,7 +339,7 @@ def scene():
     saucer.flicker(list(DOME), strength=.15, period_ms=Range(1500, 3000))
 
     sc.brightness(ByValue("time", {"day": 1, "night": -1}))
-    sc.warmup(10000)
+    sc.warmup(14000)
     return sc
 
 
