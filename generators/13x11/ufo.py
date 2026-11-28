@@ -10,8 +10,7 @@ landing on the same spot is a convention, owner).
 - the flight (variable `alt`: climb 18 s, hold, descent 18 s; `east`: 0 -> EAST over 40 s while at the top, held
   through the descent and reset unseen on the ground): the field drops away and clouds pass while the sky is still
   blue, then it goes black with a few dim stars; at night the Moon (one pixel top right on the ground) grows to
-  3 x 3, slides down and fades on the climb; going right, Saturn with its rings, Jupiter with its red spot (it passes just under
-  the saucer) and a made-up pink planet pass one at a time, with empty space
+  3 x 3 and slides down out of the picture on the climb; going right, Saturn with its rings, Jupiter with its red spot and a made-up pink planet pass one at a time, with empty space
   between them, each in part (a sheet wider
   than the picture, shifted by `east`); now and then a comet; on the descent they slide up and away, clouds and
   the field come back from below;
@@ -213,7 +212,7 @@ def jupiter(r=8.4):
             if a <= .05:
                 continue
             c = bands[int((y / r + 1) * 4.5) % 6]
-            if math.hypot(x - 1, y + 3.5) < 1.6:
+            if math.hypot(x - 3, y - 2.5) < 1.6:
                 c = (205, 95, 60)                                                     # the great red spot
             out[(x, y)] = od.lc(mix(c, (50, 35, 25), max(0, -x / r) * .45), a)
     return out
@@ -276,21 +275,22 @@ def scene():
     (tx, ty), _ = SPACE_SUN
     for nm, ((sx, sy), col, cond) in SUN.items():
         move = dict(dx=ByVar("alt", scale=(tx - sx) / ALT), dy=ByVar("alt", scale=(ty - sy) / ALT))
-        small = sc.layer(f"sun-{nm}", z=3, when=f"{cond}+!alt>={SUN_GROW}", fade_ms=1500, **move)
+        small = sc.layer(f"sun-{nm}", z=3, when=f"{cond}+!alt>={SUN_GROW}", fade_ms=0, **move)
         small.state(px_of({(sx, sy): od.lc(col)}))
-        big = sc.layer(f"sun-{nm}-big", z=3, when=f"{cond}+alt>={SUN_GROW}", fade_ms=1500, **move)
+        big = sc.layer(f"sun-{nm}-big", z=3, when=f"{cond}+alt>={SUN_GROW}", fade_ms=0, **move)
         big.state(px_of({(sx + i, sy + j): od.lc(col) for i in range(2) for j in range(2)}))
     (sx, sy), col = SPACE_SUN
-    L = sc.layer("sun-space", z=3, when="time=night+alt>=14", fade_ms=4000)
+    # at night it is below the horizon: it rises from beyond the bottom edge as the saucer climbs (no fading: owner)
+    L = sc.layer("sun-space", z=3, when=od.NIGHT, fade_ms=3000, dy=ByVar("alt", scale=-.1, offset=.1 * ALT))
     L.state(px_of({(sx + i, sy + j): od.lc(col) for i in range(2) for j in range(2)}))
 
     # --- the Moon (z 4): at night one pixel top right on the ground; on the climb it grows to a round 3 x 3 (at alt
-    # MOON_GROW), slides down and fades away
+    # MOON_GROW) and slides down out of the picture (gone by alt ~18; no fading: owner)
     mx, my = MOON_AT
-    sink = ByVar("alt", scale=.45)
-    small = sc.layer("moon", z=4, when=f"{od.NIGHT}+!alt>={MOON_GROW}", fade_ms=1200, dy=sink)
+    sink = ByVar("alt", scale=.6)
+    small = sc.layer("moon", z=4, when=f"{od.NIGHT}+!alt>={MOON_GROW}", fade_ms=0, dy=sink)
     small.state(px_of({MOON_AT: od.lc((225, 228, 240))}))
-    big = sc.layer("moon-big", z=4, when=f"{od.NIGHT}+alt>={MOON_GROW}+!alt>=16", fade_ms=1800, dy=sink)
+    big = sc.layer("moon-big", z=4, when=f"{od.NIGHT}+alt>={MOON_GROW}", fade_ms=0, dy=sink)
     disc = {(mx + i, my + j): od.lc((225, 228, 240) if (i, j) != (1, 0) and (i, j) != (-1, 1) else (160, 162, 175),
                                     .5 if abs(i) + abs(j) == 2 else 1)
             for i in (-1, 0, 1) for j in (-1, 0, 1)}                   # soft corners, two dark spots
@@ -303,18 +303,18 @@ def scene():
     # one at a time, with about half a picture of empty space between them (owner)
     sat, _, _ = saturn()
     cells = moved(sat, 25 - 9, 3 - 5)
-    cells.update(moved(jupiter(), 55, 11))          # its red spot passes just under the saucer (rows 7-8)
+    cells.update(moved(jupiter(), 55, 6))           # higher; its red spot low and to the side (owner)
     cells.update(moved(dream(), 86, 3))
     planets.state(sheet_px(cells, psize, pat))
 
     # --- comets (z 6), now and then, while out in space
-    comets_l = sc.layer("comets", z=6)
+    comets_l = sc.layer("comets", z=6, dy=ByVar("alt", scale=1, offset=-ALT))   # they go up and away with space
     comets = sc.group("comets", 1)
     for cells_a, w, h, path, d in COMETS:
         head = {p: od.lc((255, 250, 230) if a == 1 else (160, 205, 255), a, floor=0) for p, a in cells_a.items()}
         sc.obj(sprite_of(sc, head, w, h), comets_l, Pass(path, Range(4, 7), dir=d, pause=Range(25000, 60000),
                                                           flip=d == "any"),
-               when=f"alt>={ALT - 4}", fade_ms=400, group=comets)
+               when="alt>=20", fade_ms=0, group=comets)
 
     # --- clouds (z 8): passed in the first part of the climb, while the sky is still blue (gone at alt 11)
     clouds = sc.layer("clouds", z=8, when="alt>=1", fade_ms=0, dy=ByVar("alt", scale=2, offset=-12))
@@ -334,7 +334,7 @@ def scene():
     g.dy = d.dy = ByVar("alt", scale=1)
 
     # --- the saucer's legs (folded up on take-off), the lift, the aliens, the saucer (no exhaust: owner)
-    legs = sc.layer("legs", z=11, when="!alt>=1", fade_ms=800)
+    legs = sc.layer("legs", z=11, when="!alt>=1", fade_ms=0)
     legs.state(px_of({p: od.lc(c) for p, c in LEGS.items()}))
     # the lift (owner): a 3 x 2 cabin (two glassy side walls, the alien rides in the middle). Down: it leaves the
     # saucer with the alien and sinks into the field (its layer is below the field) as the alien steps out. Up: it
