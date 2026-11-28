@@ -38,9 +38,22 @@ bool parse_layr(const uint8_t *p, size_t n, Scene &s, std::string &err) {
       l.z = (int16_t) rd16(p + i);
       l.cond = (uint16_t) rd16(p + i + 2);
       if (len >= 6) l.fade_ms = (uint16_t) rd16(p + i + 4);
+      l.sw = (uint16_t) s.cw();
+      l.sh = (uint16_t) s.ch();
       if (len > 6) {
-        size_t used = 0;
-        if (!parse_param(p + i + 6, len - 6, used, l.dy, err)) return false;
+        size_t used = 0, o = 6;
+        if (!parse_param(p + i + o, len - o, used, l.dy, err)) return false;
+        o += used;
+        if (o < len) {  // the sheet: param dx, u16 sw, u16 sh, i16 ox, i16 oy (all or none)
+          if (!parse_param(p + i + o, len - o, used, l.dx, err)) return false;
+          o += used;
+          if (o + 8 != len) return fail(err, "LAYR sheet fields size mismatch");
+          l.sw = (uint16_t) rd16(p + i + o);
+          l.sh = (uint16_t) rd16(p + i + o + 2);
+          l.ox = (int16_t) rd16(p + i + o + 4);
+          l.oy = (int16_t) rd16(p + i + o + 6);
+          if (!l.sw || !l.sh || (uint32_t) l.sw * l.sh > MAX_CANVAS_PX) return fail(err, "LAYR sheet: 1 .. 16382 pixels");
+        }
       }
       s.layers.push_back(std::move(l));
     } else {
@@ -53,16 +66,17 @@ bool parse_layr(const uint8_t *p, size_t n, Scene &s, std::string &err) {
 
 bool parse_maps(const uint8_t *p, size_t n, Scene &s, std::string &err) {
   size_t i = 0;
-  size_t want = (size_t) s.cw() * s.ch() * 4;
   while (i + 3 <= n) {
     uint8_t kind = p[i];
     size_t len = rd16(p + i + 1);
     i += 3;
     if (i + len > n) return fail(err, "MAPS record overruns section");
     if (kind == 1) {
-      if (len != 5 + want) return fail(err, "MAPS record size does not match canvas");
+      if (len < 1) return fail(err, "MAPS record size does not match the layer's sheet");
       unsigned li = p[i];
       if (li >= s.layers.size()) return fail(err, "MAPS record names an unknown layer");
+      const size_t want = (size_t) s.layers[li].sw * s.layers[li].sh * 4;
+      if (len != 5 + want) return fail(err, "MAPS record size does not match the layer's sheet");
       MapState m;
       m.cond = (uint16_t) rd16(p + i + 1);
       m.fade_ms = (uint16_t) rd16(p + i + 3);
@@ -169,27 +183,26 @@ bool parse_fx(const uint8_t *p, size_t n, Scene &s, std::string &err) {
 }
 
 // Target: u8 kind, 0 list (u16 n, n x (u16 x, u16 y)), 1 rect (u16 x, y, w, h), 2 mask (bitset over the
-// canvas). All canvas coordinates; resolved to sorted unique pixel indices. An unknown kind (a newer format)
-// sets `unknown`: the caller skips the whole record.
-bool parse_target(const uint8_t *p, size_t n, size_t &used, const Scene &s, std::vector<uint32_t> &px,
+// sheet). All in the layer's sheet (cw x ch here); resolved to sorted unique pixel indices. An unknown kind (a newer
+// format) sets `unknown`: the caller skips the whole record.
+bool parse_target(const uint8_t *p, size_t n, size_t &used, uint32_t cw, uint32_t ch, std::vector<uint32_t> &px,
                   bool &unknown, std::string &err) {
   unknown = false;
   if (n < 1) return fail(err, "MODS target missing");
-  const uint32_t cw = s.cw(), ch = s.ch();
   if (p[0] == 0) {
     if (n < 3) return fail(err, "MODS pixel list too short");
     size_t cnt = rd16(p + 1);
     if (n < 3 + cnt * 4) return fail(err, "MODS pixel list overruns record");
     for (size_t k = 0; k < cnt; k++) {
       uint32_t x = rd16(p + 3 + 4 * k), y = rd16(p + 5 + 4 * k);
-      if (x >= cw || y >= ch) return fail(err, "MODS pixel outside the canvas");
+      if (x >= cw || y >= ch) return fail(err, "MODS pixel outside the layer's sheet");
       px.push_back(y * cw + x);
     }
     used = 3 + cnt * 4;
   } else if (p[0] == 1) {
     if (n < 9) return fail(err, "MODS rect too short");
     uint32_t x = rd16(p + 1), y = rd16(p + 3), w = rd16(p + 5), h = rd16(p + 7);
-    if (!w || !h || x + w > cw || y + h > ch) return fail(err, "MODS rect outside the canvas");
+    if (!w || !h || x + w > cw || y + h > ch) return fail(err, "MODS rect outside the layer's sheet");
     for (uint32_t yy = y; yy < y + h; yy++)
       for (uint32_t xx = x; xx < x + w; xx++) px.push_back(yy * cw + xx);
     used = 9;
@@ -226,14 +239,15 @@ bool parse_mods(const uint8_t *p, size_t n, Scene &s, std::string &err) {
       m.layer = q[0];
       if (m.layer >= s.layers.size()) return fail(err, "MODS record names an unknown layer");
       bool unknown = false;
-      if (!parse_target(q + o, len - o, used, s, m.px, unknown, err)) return false;
+      const Layer &ly = s.layers[m.layer];
+      if (!parse_target(q + o, len - o, used, ly.sw, ly.sh, m.px, unknown, err)) return false;
       if (unknown) {  // a target kind of a newer format: the modifier is skipped, counted
         s.warnings++;
         i += len;
         continue;
       }
       o += used;
-      // each target is at most the canvas; all of them together are capped (per-pixel state is sized from this)
+      // each target is at most the sheet; all of them together are capped (per-pixel state is sized from this)
       s.mod_px += (uint32_t) m.px.size();
       if (s.mod_px > MAX_MOD_PIXELS) return fail(err, "more than 65536 modifier pixels in all");
       auto par = [&](Param &dst) {
@@ -282,6 +296,10 @@ bool parse_mods(const uint8_t *p, size_t n, Scene &s, std::string &err) {
         }
       } else if (kind == MOD_SWAY) {
         if (!par(m.p[0]) || !par(m.p[1])) return false;
+        if (o + 1 == len) {  // optional trailing byte: the axis (a param is never a single byte)
+          m.axis = q[o++];
+          if (m.axis > 1) return fail(err, "MODS sway: axis 0 (x) or 1 (y)");
+        }
       } else {
         if (o >= len) return fail(err, "MODS record too short");
         m.radius = q[o++];
@@ -639,7 +657,7 @@ bool check_refs(Scene &s, std::string &err) {
   auto badp = [&](const Param &p) { return p.kind == 1 && p.vi >= s.vals.size(); };
   for (auto &l : s.layers) {
     if (bad(l.cond)) return fail(err, "layer names an unknown condition");
-    if (badp(l.dy)) return fail(err, "layer param names an unknown value");
+    if (badp(l.dy) || badp(l.dx)) return fail(err, "layer param names an unknown value");
     for (auto &m : l.states)
       if (bad(m.cond)) return fail(err, "map state names an unknown condition");
   }

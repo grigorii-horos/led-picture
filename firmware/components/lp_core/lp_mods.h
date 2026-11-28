@@ -25,8 +25,9 @@ struct PixelState {
 struct ModRT {
   std::vector<PixelState> ps;
   std::vector<int32_t> rv[3];     // Range draws: per pixel (flicker, blink, sway) or one (wave, glow)
-  std::vector<uint32_t> rowstart; // px index of the first pixel of each canvas row (ch + 1 entries)
+  std::vector<uint32_t> rowstart; // px index of the first pixel of each sheet row (sh + 1 entries)
   std::vector<uint16_t> gsrc;     // glow: source colours, snapshot
+  std::vector<uint64_t> lift;     // vertical sway: the lifted pixels (4 sums each)
   int32_t cur[3] = {0, 0, 0};     // params at the current values (q8)
   int64_t wacc = 0;               // wave: crest travel, q8 px * 1000
   int xmin = 0, xmax = 0, ymin = 0, ymax = 0;
@@ -46,6 +47,10 @@ void mods_step(const Scene &s, std::vector<ModRT> &rt, uint32_t dt_ms);
 // sums per pixel, same scale x colour) of cw pixels; vis = the layer fade (0..65536). tmp: 4*cw uint64.
 void mod_apply_row(const Mod &m, const ModRT &rt, int cw, int y, uint32_t vis, uint64_t *A, uint64_t *S,
                    uint64_t *tmp);
+
+// Vertical sway over the sheet rows [lo, hi) held in A / S (sw wide, row lo first): each targeted pixel of those rows
+// is lifted out and put back at y + amp * sin, split between two rows of its column.
+void mod_sway_y(const Mod &m, ModRT &rt, int sw, int lo, int hi, uint64_t *A, uint64_t *S);
 
 // Glow: add light from the composed canvas pixels of `m` to their neighbours (8.8 RGB, cw x ch).
 void glow_apply(const Mod &m, ModRT &rt, uint16_t *canvas, int cw, int ch);

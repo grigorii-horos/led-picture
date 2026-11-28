@@ -77,9 +77,9 @@ void mods_eval(const Scene &s, const Values &vals, std::vector<ModRT> &rt) {
 // All storage is sized here, at load; mods_init only refills it.
 void mods_alloc(const Scene &s, std::vector<ModRT> &rt) {
   rt.assign(s.mods.size(), ModRT());
-  const int cw = s.cw(), ch = s.ch();
   for (size_t mi = 0; mi < s.mods.size(); mi++) {
     const Mod &m = s.mods[mi];
+    const int cw = s.layers[m.layer].sw, ch = s.layers[m.layer].sh;  // the target is in the layer's sheet
     ModRT &r = rt[mi];
     const size_t n = m.px.size();
     r.rowstart.assign((size_t) ch + 1, 0);
@@ -95,6 +95,7 @@ void mods_alloc(const Scene &s, std::vector<ModRT> &rt) {
     for (int k = 0; k < 3; k++)
       if (m.p[k].kind == 2) r.rv[k].assign(per_pixel(m) ? n : 1, 0);
     if (m.kind == MOD_GLOW) r.gsrc.assign(n * 3, 0);
+    if (m.kind == MOD_SWAY && m.axis == 1) r.lift.assign(n * 4, 0);
   }
 }
 
@@ -102,11 +103,12 @@ size_t mods_bytes(const Scene &s) {
   size_t b = s.mods.size() * sizeof(ModRT);
   for (const Mod &m : s.mods) {
     const size_t n = m.px.size();
-    b += ((size_t) s.ch() + 1) * sizeof(uint32_t);
+    b += ((size_t) s.layers[m.layer].sh + 1) * sizeof(uint32_t);
     if (per_pixel(m)) b += n * sizeof(PixelState);
     for (int k = 0; k < 3; k++)
       if (m.p[k].kind == 2) b += (per_pixel(m) ? n : 1) * sizeof(int32_t);
     if (m.kind == MOD_GLOW) b += n * 3 * sizeof(uint16_t);
+    if (m.kind == MOD_SWAY && m.axis == 1) b += n * 4 * sizeof(uint64_t);
   }
   return b;
 }
@@ -256,6 +258,34 @@ void mod_apply_row(const Mod &m, const ModRT &r, int cw, int y, uint32_t vis, ui
         a = (a * (256 - I) + at * I) / 256;
         for (int c = 0; c < 3; c++) s[c] = (s[c] * (256 - I) + at * m.col[c] * I) / 256;
       }
+    }
+  }
+}
+
+void mod_sway_y(const Mod &m, ModRT &r, int sw, int lo, int hi, uint64_t *A, uint64_t *S) {
+  const size_t b = r.rowstart[lo], e = r.rowstart[hi];
+  uint64_t *t = r.lift.data();
+  for (size_t i = b; i < e; i++) {  // lift the pixels out of the rows, then drop them at y + offset
+    const int x = (int) (m.px[i] % sw), y = (int) (m.px[i] / sw);
+    const size_t at = (size_t) (y - lo) * sw + x;
+    uint64_t *q = t + (i - b) * 4;
+    q[0] = A[at];
+    for (int c = 0; c < 3; c++) q[1 + c] = S[at * 3 + c];
+    A[at] = S[at * 3] = S[at * 3 + 1] = S[at * 3 + 2] = 0;
+  }
+  for (size_t i = b; i < e; i++) {
+    const int x = (int) (m.px[i] % sw), y = (int) (m.px[i] / sw);
+    int64_t off = (int64_t) val(m, r, 0, i) * sin_q15(r.ps[i].ph1) >> 15;   // q8 px
+    int64_t pos = (int64_t) y * 256 + off, y0 = pos >> 8;
+    uint32_t f = (uint32_t) (pos & 255);
+    const uint64_t *q = t + (i - b) * 4;
+    for (int k = 0; k < 2; k++) {
+      int64_t yy = y0 + k;
+      uint32_t w = k ? f : 256 - f;
+      if (yy < lo || yy >= hi || !w) continue;
+      const size_t at = (size_t) (yy - lo) * sw + x;
+      A[at] += q[0] * w >> 8;
+      for (int c = 0; c < 3; c++) S[at * 3 + c] += q[1 + c] * w >> 8;
     }
   }
 }

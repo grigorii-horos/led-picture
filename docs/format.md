@@ -33,7 +33,7 @@ player allocate or loop over.
 | what | at most |
 |---|---|
 | margin | 8 |
-| canvas (w+2m) x (h+2m) | 16382 pixels (what one MAPS record holds) |
+| canvas (w+2m) x (h+2m), a layer's sheet sw x sh | 16382 pixels (what one MAPS record holds) |
 | layers (LAYR) | 64 |
 | map states per layer | 8 |
 | tints / brightness records (FX) | 64 / 16 |
@@ -121,14 +121,14 @@ op 0 = the variable is not 0; comparisons on its q8). An unknown value or variab
 literals are true and no `clr` literal is true; the condition holds if any alternative does (`n` = 0:
 always). `cond` fields elsewhere are such an id, `0xFFFF` = always. `scene.py` shares identical ones.
 
-### Param (layer `dy`, brightness, modifier, group, object and particle parameters)
+### Param (layer `dy` and `dx`, brightness, modifier, group, object and particle parameters)
 
 A number, `ByValue`, `ByVar` or `Range`, 8.8 fixed (value x 256) as `i32`:
 
 - `u8 0, i32 const`
 - `u8 2, i32 lo_q8, i32 hi_q8` (`lo <= hi`): `Range(lo, hi)`, a random value drawn at load, once per pixel (once per
   modifier for wave and glow) from the modifier's own stream; allowed only in modifier parameters
-  (`scene.py` refuses it in `dy` and brightness; the core gives it the midpoint there)
+  (`scene.py` refuses it in `dy`, `dx` and brightness; the core gives it the midpoint there)
 - `u8 1, u8 value, u8 mode, u8 n, points`: mode 0 numeric: `n x (i32 key_q8, i32 result_q8)`, keys
   ascending, linear between them, held at the ends, a missing / non-numeric value takes the first
   point; mode 1 strings: `n x (u8 len, bytes, i32 result_q8)`, exact match, no match (or no value) = 0.
@@ -141,7 +141,7 @@ A number, `ByValue`, `ByVar` or `Range`, 8.8 fixed (value x 256) as `i32`:
 - `u8 3, u8 var, i32 scale_q8, i32 offset_q8`: `ByVar(var, scale, offset)`: `offset + variable * scale` (q8 maths,
   `var` indexes the EVNT variables).
 
-All sites (layer `dy`, brightness, modifiers, groups, objects, particle sources) take every kind through the one
+All sites (layer `dy` and `dx`, brightness, modifiers, groups, objects, particle sources) take every kind through the one
 evaluator `eval_param`; the cache of static runs is rebuilt while a variable or a fade moves.
 
 `scene.py`: a plain number, `Range(200, 600)`, `ByValue('sun', {0: 10, 1000: 40})`, `ByValue('time', {'day': 1, 'night': -1})`,
@@ -155,21 +155,47 @@ any section, is skipped and counted in `warnings()`; so is a modifier with an un
 an unknown anchor kind (the whole record is skipped) and an object variant of an unknown kind (left out, the
 object keeps its other variants). An older player thus loads a newer file and leaves out what it does not
 know. The length is u16, so a
-record is at most 65535 bytes. A map record is 5 + 4*(w+2m)*(h+2m) bytes, so the canvas holds at most
-16382 pixels (about 125x125 with margin 2, 128x128 without); `scene.py` refuses a bigger one.
+record is at most 65535 bytes. A map record is 5 + 4*sw*sh bytes (the layer's sheet), so a sheet and the canvas hold
+at most 16382 pixels (about 125x125 with margin 2, 128x128 without); `scene.py` refuses a bigger one.
 
 ### LAYR kind 1: layer (one per layer; order = layer index)
 
-`i16 z, u16 cond, u16 fade_ms, param dy` (`cond` 0xFFFF = always; `fade_ms` and `dy` are optional
-in the reader: default 1000 and 0). While `cond` is false the layer is faded out; it fades in/out over
-`fade_ms` (0 = at once). `dy` = vertical pixel offset (the layer moves down by `dy`; fractional values
-resample linearly between two rows, so a numeric value moves it continuously). Layers compose bottom to top by z, ties by layer index.
-`scene.py`: `layer()` without z takes 0, 1, 2... in creation order. Layers are ordered by z only. At most 64 layers.
+`i16 z, u16 cond, u16 fade_ms, param dy [, param dx, u16 sw, u16 sh, i16 ox, i16 oy]` (`cond` 0xFFFF = always;
+`fade_ms` and `dy` are optional in the reader: default 1000 and 0; the sheet fields come all or none, a record
+with only some of them is an error). While `cond` is false the layer is faded out; it fades in/out over `fade_ms`
+(0 = at once). Layers compose bottom to top by z, ties by layer index.
+
+**Sheet.** A layer is a sheet of `sw x sh` pixels (default: the canvas, `(w+2m) x (h+2m)`; at least 1 x 1, at most
+16382 pixels, what a map record holds) whose top-left pixel sits at canvas `(ox, oy)` (default 0, 0), shifted by
+`dx`, `dy` (q8 params, number, `ByValue` or `ByVar`): sheet pixel `(sx, sy)` shows at canvas `(ox + dx + sx,
+oy + dy + sy)`. Fractional offsets resample linearly on both axes (bilinear), so a numeric value moves the layer
+continuously; a sheet pixel outside the canvas is not drawn, the canvas outside the sheet is transparent. The writer
+emits the sheet fields only when one of them differs from the default, so a file without sheets is byte-identical
+to an older one.
+
+**Everything of a layer is in its sheet's coordinates** and moves with it: map states, modifier targets (applied on
+the sheet before it is resampled; a glow's pixels are translated by the whole-pixel part (floor) of the offset),
+objects and their paths and points, the fixed anchors of its lines, particles flying and lying on its planes,
+surfaces, clip frames.
+
+**Cost.** A layer whose sheet is the canvas at (0, 0) and does not move sideways is mixed row by row as before (two
+taps per state for a fractional `dy`), modifiers included while it does not move at all. Any other layer (a sheet of
+another size or place, a `dx`, modifiers on a moving layer, a vertical sway) is mixed through a **sheet buffer** of
+`min(sh, ch + 1) x sw` premultiplied pixels (32 bytes each, sized at load for the largest such layer): only the sheet
+rows the canvas window samples, the modifiers applied to them, then every canvas pixel resampled from four of them.
+A static sheet layer (no modifiers, objects, particles or clips) is still cached; the cache reads its `dx` like `dy`
+and rebuilds while it moves.
+
+`scene.py`: `layer(name, z=None, when=None, fade_ms=1000, dy=0, dx=0, size=None, at=None)`; `size=(w, h)` the sheet,
+`at=(x, y)` its top-left pixel in **visible** coordinates (default `(-m, -m)`, the canvas corner). Everything later
+placed on the layer is given in visible coordinates of the sheet at rest (as if `dx = dy = 0`): the writer converts
+them to sheet coordinates (`visible + m - ox`). `layer()` without z takes 0, 1, 2... in creation order. Layers are
+ordered by z only. At most 64 layers.
 
 ### MAPS kind 1: map state (one per state of a layer)
 
-`u8 layer, u16 cond, u16 fade_ms, RGBA8 x (w+2m)*(h+2m)`, row-major over the whole canvas (margin
-included). Colour is linear LED value, alpha straight 0..255. A layer has at most 8 states. **Map
+`u8 layer, u16 cond, u16 fade_ms, RGBA8 x sw*sh`, row-major over the layer's sheet (for a default layer the whole
+canvas, margin included). Colour is linear LED value, alpha straight 0..255. A layer has at most 8 states. **Map
 states**: the first state (in file order) whose `cond` holds is shown, none = the layer is transparent.
 A change crossfades over the new state's `fade_ms` (leaving to "none": the fade_ms of the most visible
 state). A state's weight moves at 1/fade_ms per ms and the other states shrink to what is left of 1, so
@@ -178,7 +204,8 @@ frame) every layer and state starts at its target: no fade-in at boot.
 
 `Layer.state(pixels, when=None, fade_ms=1000)`: `when` is a condition string.
 
-`Layer.state` accepts the whole canvas or only the visible w x h (margin then transparent).
+`Layer.state` takes the sheet (`sw*sh` pixels); for a default layer the whole canvas or only the visible w x h
+(margin then transparent).
 
 ### FX kind 1: tint
 
@@ -492,7 +519,7 @@ z order (at equal z a tint goes before the layers, then layer index; a glow goes
 them (layers without modifiers, tints) form runs. A run is folded once into a per-pixel map
 `out = below * K + B` (K = remaining transparency q16, B = the run composed over black; with nothing below,
 B is exactly the sequential alpha-over) and recomposed only when something a cached layer reads changed: a condition (fade under way), or a variable, fading
-param or value that a cached layer's `dy` reads (events that drive only particles, objects or brightness never
+param or value that a cached layer's `dy` or `dx` reads (events that drive only particles, objects or brightness never
 rebuild; `cache_rebuilds()` counts these, lpsim trace `"rebuilds"`); over a dynamic layer the map is within a few LSB (8.8) of the sequential
 result. Frames are identical with the cache off (`--no-cache` recomputes the runs every frame).
 The frame is the middle w x h of the canvas, output as 16-bit 8.8 values (r, g, b per pixel).

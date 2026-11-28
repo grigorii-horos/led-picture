@@ -263,35 +263,62 @@ def chars(rows, legend):
 
 
 class Layer:
-    def __init__(self, scene, name, z, cond=NO_COND, fade_ms=1000, dy=0):
+    def __init__(self, scene, name, z, cond=NO_COND, fade_ms=1000, dy=0, dx=0, sw=None, sh=None, ox=0, oy=0):
         self.scene, self.name, self.z = scene, name, z
-        self.cond, self.fade_ms, self.dy = cond, int(fade_ms), dy
-        self.states = []  # (cond, fade_ms, rgba bytes of the whole canvas)
+        self.cond, self.fade_ms, self.dy, self.dx = cond, int(fade_ms), dy, dx
+        # the sheet: sw x sh pixels, its top-left pixel at canvas (ox, oy) (default: the canvas)
+        self.sw, self.sh = (scene.cw if sw is None else sw), (scene.ch if sh is None else sh)
+        self.ox, self.oy = ox, oy
+        self.states = []  # (cond, fade_ms, rgba bytes of the whole sheet)
         self.mods = []    # (kind, bytes after the layer index): pixel modifiers, in file order
 
+    @property
+    def canvas_sheet(self):
+        """the sheet is the canvas at its corner (the default layer)"""
+        s = self.scene
+        return (self.sw, self.sh, self.ox, self.oy) == (s.cw, s.ch, 0, 0)
+
+    def _sheet_fields(self):
+        """write the sheet fields (param dx, u16 sw, sh, i16 ox, oy) only when one differs from the default"""
+        return not (self.canvas_sheet and isinstance(self.dx, (int, float)) and self.dx == 0)
+
+    def sheet_xy(self, x, y):
+        """visible coordinates of the sheet at rest -> sheet coordinates"""
+        m = self.scene.margin
+        return x + m - self.ox, y + m - self.oy
+
+    def _pixels(self, pixels, what):
+        """a raster of the layer -> one value per sheet pixel: the sheet (sw*sh); for a default layer also the visible
+        w*h (the margin then gets `None`)"""
+        s = self.scene
+        pixels = list(pixels)
+        if len(pixels) == self.sw * self.sh:
+            return pixels
+        if self.canvas_sheet and len(pixels) == s.w * s.h:
+            out = [None] * (s.cw * s.ch)
+            for y in range(s.h):
+                for x in range(s.w):
+                    out[(y + s.margin) * s.cw + x + s.margin] = pixels[y * s.w + x]
+            return out
+        if self.canvas_sheet:
+            raise ValueError(f"layer {self.name!r}: {what} of {len(pixels)} pixels, expected {s.w * s.h} "
+                             f"(visible) or {s.cw * s.ch} (canvas with margin)")
+        raise ValueError(f"layer {self.name!r}: {what} of {len(pixels)} pixels, expected {self.sw * self.sh} "
+                         f"(its {self.sw} x {self.sh} sheet)")
+
     def state(self, pixels, when=None, fade_ms=1000):
-        """Add a map state. `pixels` is a list of (r,g,b,a) (linear LED values, straight alpha),
-        row-major, either the whole canvas (W+2m)*(H+2m) or only the visible W*H (then the
-        margin is transparent). With `when` (a condition string) the state is shown while it holds: the first
-        state whose condition holds wins, none = the layer is transparent; switching crossfades over this
-        state's fade_ms. At most 8 states per layer."""
+        """Add a map state. `pixels` is a list of (r,g,b,a) (linear LED values, straight alpha), row-major over the
+        layer's sheet (sw*sh); for a default layer (the sheet is the canvas) either the whole canvas (W+2m)*(H+2m)
+        or only the visible W*H (then the margin is transparent). With `when` (a condition string) the state is
+        shown while it holds: the first state whose condition holds wins, none = the layer is transparent;
+        switching crossfades over this state's fade_ms. At most 8 states per layer."""
         s = self.scene
         fade_ms = _u16(fade_ms, "fade_ms")
         if len(self.states) >= MAX_STATES:
             raise ValueError(f"layer {self.name!r}: more than {MAX_STATES} map states")
         cond = s._cond(when)
-        pixels = list(pixels)
-        if len(pixels) == s.cw * s.ch:
-            canvas = pixels
-        elif len(pixels) == s.w * s.h:
-            canvas = [(0, 0, 0, 0)] * (s.cw * s.ch)
-            for y in range(s.h):
-                for x in range(s.w):
-                    canvas[(y + s.margin) * s.cw + x + s.margin] = pixels[y * s.w + x]
-        else:
-            raise ValueError(f"layer {self.name!r}: {len(pixels)} pixels, expected {s.w * s.h} "
-                             f"(visible) or {s.cw * s.ch} (canvas with margin)")
-        self.states.append((cond, int(fade_ms), b"".join(_rgba(p) for p in canvas)))
+        sheet = [(0, 0, 0, 0) if p is None else p for p in self._pixels(pixels, "a state")]
+        self.states.append((cond, int(fade_ms), b"".join(_rgba(p) for p in sheet)))
         return self
 
     # --- pixel modifiers -------------------------------------------------------------------------
@@ -404,19 +431,32 @@ class Scene:
         self._mod_px = 0                    # targeted pixels of all modifiers (capped)
         self._dyn = set()                   # layer indexes particles and clips draw on (for cost())
 
-    def layer(self, name, z=None, when=None, fade_ms=1000, dy=0):
+    def layer(self, name, z=None, when=None, fade_ms=1000, dy=0, dx=0, size=None, at=None):
         """New layer. Layers are ordered by z only; z=None: above the layers added so far (0, 1, 2...).
-        `when`: the layer fades in/out over fade_ms as the condition changes. `dy`: vertical offset in
-        pixels (a number or ByValue; fractional offsets resample linearly)."""
+        `when`: the layer fades in/out over fade_ms as the condition changes. `dy`, `dx`: vertical / horizontal
+        offset in pixels (a number, ByValue or ByVar; fractional offsets resample linearly on both axes).
+        `size=(w, h)`: the layer is a sheet of that many pixels (default: the canvas), its top-left pixel at
+        `at=(x, y)` in visible coordinates (default (-m, -m): the canvas corner). Everything later placed on the
+        layer (states, modifier targets, object paths and points, line anchors, particle areas, surface masks, clip
+        frames) is given in visible coordinates of the sheet at rest (as if dx = dy = 0)."""
         if len(self.layers) >= LIMITS["layers"]:
             raise ValueError(f"more than {LIMITS['layers']} layers")
         fade_ms = _u16(fade_ms, "fade_ms")
         cond = self._cond(when)    # may raise: validate before touching _next_z
         self._check_param(dy)    # a Range here is refused: it has nothing to be drawn for
+        self._check_param(dx)
+        sw, sh = (self.cw, self.ch) if size is None else size
+        if not all(isinstance(v, int) and not isinstance(v, bool) for v in (sw, sh)) or not (
+                1 <= sw <= 0xFFFF and 1 <= sh <= 0xFFFF and sw * sh <= MAX_CANVAS_PX):
+            raise ValueError(f"layer {name!r}: a sheet of 1 .. {MAX_CANVAS_PX} pixels (w x h, integers), got {size!r}")
+        ax, ay = (-self.margin, -self.margin) if at is None else at
+        if not all(isinstance(v, int) and not isinstance(v, bool) for v in (ax, ay)) or not (
+                -0x8000 <= ax + self.margin <= 0x7FFF and -0x8000 <= ay + self.margin <= 0x7FFF):
+            raise ValueError(f"layer {name!r}: at=(x, y) integers (visible coordinates), got {at!r}")
         if z is None:
             z = self._next_z
             self._next_z += 1
-        layer = Layer(self, name, z, cond, fade_ms, dy)
+        layer = Layer(self, name, z, cond, fade_ms, dy, dx, sw, sh, ax + self.margin, ay + self.margin)
         self.layers.append(layer)
         return layer
 
@@ -1010,7 +1050,9 @@ class Scene:
         layr = maps = fx = b""
         self._fades = 0
         for i, layer in enumerate(self.layers):
-            layr += self._record(1, struct.pack("<hHH", layer.z, layer.cond, layer.fade_ms) + self._param(layer.dy))
+            layr += self._record(1, struct.pack("<hHH", layer.z, layer.cond, layer.fade_ms) + self._param(layer.dy) + (
+                self._param(layer.dx) + struct.pack("<HHhh", layer.sw, layer.sh, layer.ox, layer.oy)
+                if layer._sheet_fields() else b""))
             for cond, fade, rgba in layer.states:
                 maps += self._record(1, struct.pack("<BHH", i, cond, fade) + rgba)
         for z, cond, fade, rgba in self.tints:

@@ -40,16 +40,28 @@ static const int LINE_SLACK = 16;  // line anchors are clamped to the canvas plu
 struct MapState {
   uint16_t cond;
   uint16_t fade_ms;
-  std::vector<uint8_t> rgba;  // canvas (W+2m) x (H+2m) x 4
+  std::vector<uint8_t> rgba;  // the layer's sheet, sw x sh x 4
 };
 
+// A layer is a sheet of sw x sh pixels whose top-left pixel sits at canvas (ox, oy), shifted by (dx, dy):
+// sheet pixel (sx, sy) shows at canvas (ox + dx + sx, oy + dy + sy). Everything of the layer (map states,
+// modifier targets, objects, lines, particles, surfaces, clips) is in sheet coordinates.
 struct Layer {
   int16_t z;
   uint16_t cond;
   uint16_t fade_ms = 1000;  // fade in/out when `cond` changes
-  Param dy;                 // vertical pixel offset (q8), constant or ByValue
+  Param dy;                 // vertical pixel offset (q8)
+  Param dx;                 // horizontal pixel offset (q8)
+  uint16_t sw = 0, sh = 0;  // the sheet (the parser sets the canvas when the record has none)
+  int16_t ox = 0, oy = 0;   // canvas position of the sheet's top-left pixel
   std::vector<MapState> states;
 };
+
+// The layer's offset now: canvas position of sheet pixel (0, 0), q8.
+inline void layer_offset(const Layer &l, const Values &v, int32_t &x, int32_t &y) {
+  x = (int32_t) l.ox * 256 + eval_param(l.dx, v);
+  y = (int32_t) l.oy * 256 + eval_param(l.dy, v);
+}
 
 // A translucent colour veil at z: acts on the layers below it only.
 struct Tint {
@@ -61,7 +73,7 @@ struct Tint {
 enum : uint8_t { MOD_FLICKER = 1, MOD_BLINK = 2, MOD_WAVE = 3, MOD_SWAY = 4, MOD_GLOW = 5 };
 enum : int { MAX_FLICKER_COLOURS = 8, MAX_GLOW_RADIUS = 4 };
 
-// A pixel modifier on a layer. `px` = the targeted canvas pixel indices (y * cw + x), sorted, unique
+// A pixel modifier on a layer. `px` = the targeted sheet pixel indices (y * sw + x), sorted, unique
 // (list, rect and mask targets are all resolved to this at load). Params by kind (docs/format.md):
 // flicker p[0] strength (mode 0), p[1] period_ms; blink p[0] on_ms, p[1] off_ms, p[2] jitter;
 // wave p[0] speed px/s, p[1] width px, p[2] strength (mode 0); sway p[0] amp px, p[1] period_ms;
@@ -73,6 +85,7 @@ struct Mod {
   uint8_t mode = 0;    // flicker/wave: 0 strength, 1 colour(s)
   uint8_t dir = 0;     // wave: 0 right, 1 left, 2 down, 3 up
   uint8_t radius = 1;  // glow
+  uint8_t axis = 0;    // sway: 0 along x, 1 along y
   uint8_t ncol = 0;    // flicker colours (rgba each) or wave colour (1)
   uint8_t col[MAX_FLICKER_COLOURS * 4] = {0};
 };
@@ -205,6 +218,10 @@ struct Scene {
   unsigned warnings = 0;  // skipped: unknown record kinds, section tags, target / variant / anchor kinds
   int cw() const { return w + 2 * margin; }
   int ch() const { return h + 2 * margin; }
+  // the layer's sheet is the canvas at (0, 0) and it does not move sideways (it may move vertically)
+  bool canvas_sheet(const Layer &l) const {
+    return l.sw == cw() && l.sh == ch() && !l.ox && !l.oy && l.dx.kind == 0 && !l.dx.c;
+  }
 };
 
 // Visit every param of the scene (S may be const): the one list used for checks and fade slots.
@@ -222,6 +239,7 @@ void for_each_param(S &s, F f) {
     for (auto *p : {&o.speed, &o.pause, &o.dwell, &o.leave, &o.away}) f(*p);
   for (auto &o : s.psrcs)
     for (auto *p : {&o.rate, &o.velocity, &o.drift, &o.wobble, &o.life, &o.lie_ms, &o.fade_in, &o.rvel}) f(*p);
+  for (auto &l : s.layers) f(l.dx);  // last: the fade slots of older params keep their numbers
 }
 
 // Parse a whole file. On failure returns false and fills `err`.
