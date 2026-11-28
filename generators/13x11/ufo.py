@@ -113,7 +113,6 @@ LIGHTS = [(3, 5), (5, 5), (7, 5), (9, 5)]
 LIGHT_COLS = [(255, 60, 60), (255, 220, 40), (80, 230, 255), (90, 255, 120)]
 LEGS = {(4, 7): (90, 95, 105), (8, 7): (90, 95, 105), (3, 8): (90, 95, 105), (9, 8): (90, 95, 105)}
 BEAM = {(x, y): a for x, y, a in ((5, 7, .3), (6, 7, .45), (7, 7, .3), (5, 8, .3), (6, 8, .45), (7, 8, .3))}
-EXHAUST = {(5, 7): .35, (6, 7): .7, (7, 7): .35, (6, 8): .3}
 
 # --- the aliens: 1 x 2 (head, body); paths of the top-left: y 7 = standing on the field, y 5 = inside the saucer
 # (rows 5-6, behind the hull and the rim). They come out one by one: B (to the left edge), A (wanders left),
@@ -294,7 +293,7 @@ def scene():
     g, d, _ = od.ground(sc, ground, z=9)
     g.dy = d.dy = ByVar("alt", scale=1)
 
-    # --- the saucer's legs (folded up on take-off), the beam, the aliens, the exhaust, the saucer
+    # --- the saucer's legs (folded up on take-off), the beam, the aliens, the saucer (no exhaust: owner)
     legs = sc.layer("legs", z=11, when="!alt>=1", fade_ms=800)
     legs.state(px_of({p: od.lc(c) for p, c in LEGS.items()}))
     beam = sc.layer("beam", z=12, when="walk>0", fade_ms=600)
@@ -323,10 +322,6 @@ def scene():
         on, off = window(rc, RET_TO, RET_RISE, RET_HOLD, 0)
         sc.obj(spr, aliens, Pass(back, timed(back, on, off), dir="fwd", pause=Range(70000, 70000), flip=False,
                                  hidden_ends=True), when=f"ret>={rc}", fade_ms=200, motion="snap")
-    exhaust = sc.layer("exhaust", z=14, when="alt>=1", fade_ms=1200)
-    exhaust.state(px_of({p: od.lc((255, 170, 80), a, floor=0) for p, a in EXHAUST.items()}))
-    exhaust.flicker(list(EXHAUST), colours=[od.lc((255, 170, 80), .7, floor=0), od.lc((120, 220, 255), .6, floor=0),
-                                            od.lc((255, 230, 150), .5, floor=0)], period_ms=Range(120, 300))
     saucer = sc.layer("saucer", z=15)
     saucer.state(px_of({p: od.lc(c) for p, c in {**DOME, **HULL, **RIM}.items()}))
     saucer.flicker(LIGHTS, colours=[od.lc(c) for c in LIGHT_COLS], period_ms=Range(1800, 3200))   # smooth (owner)
