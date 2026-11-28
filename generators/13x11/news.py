@@ -7,8 +7,8 @@
 - a burst of static (0.6 s), then a story (18 s), static, the anchor again...
 - eight stories, picked at random but never one of the last two (an event group with no_repeat=2): the weather
   (as it really is: sun, clouds, rain or snow by `weather` and `season`), football (a shot into the net), a rocket
-  launch, traffic in the city, a whale jumping, fireworks over the city, the stock market, and a cat after a ball of
-  yarn;
+  launch, traffic in the city, a whale jumping, fireworks over the city, the stock market (now and then a crash), and a cat after a
+  ball of yarn;
 - timing: one group fired strictly in turn (anchor, story slot); the story is picked when the anchor starts (so the
   preview box knows it) and holds through the slot. `slot` ramps 0 -> 12 over the first 6 s of a story, which the
   stories use as their own clock (the rocket lifts off at 12)."""
@@ -149,27 +149,37 @@ def weather(sc, z, k):
 
 
 def football(sc, z, k):
+    """a shot every few seconds (event `kick`: rises while the ball flies, holds through the celebration); the
+    crowd and the net come alive only when the ball is in the net (owner)"""
     on = story(k)
+    shot = [(-2, 8), (3, 7), (6, 6), (9, 5), (11, 5)]
+    speed = 3
+    to_goal = sum(math.hypot(b[0] - a[0], b[1] - a[1]) for a, b in zip(shot, shot[1:])) - 1   # to the goal line x 10
+    sc.event(Range(2500, 4000), "kick", 10, rise_ms=round(to_goal / speed * 1000), hold=2500, fall_ms=0, when=on,
+             after_end=True)
+    goal = on + "+kick>=10"
     f = sc.layer("f-field", z=z, when=on, fade_ms=0)
     cells = {(x, y): L((50, 150, 50) if (y // 2) % 2 else (40, 130, 45)) for x in range(W) for y in range(3, H)}
+    crowd = [(220, 40, 40), (240, 240, 240), (60, 60, 75), (40, 90, 220), (60, 60, 75), (255, 210, 60)]
     cells.update({(x, y): L((60, 60, 75)) for x in range(W) for y in range(0, 3)})       # the stands
+    cells.update({(x, y): L(crowd[(x * 2 + y * 3) % 6], .7) for x in range(W) for y in (1, 2)})   # the crowd, still
     cells.update({(10, y): L(Wt) for y in range(4, 8)})                                    # the goal
     cells.update({(11, y): L((170, 170, 180), .6) for y in range(4, 8)})
     cells[(11, 4)] = L(Wt)
     f.state(px_of(cells))
-    f.flicker([(x, y) for x in range(W) for y in (1, 2)], colours=[L(c) for c in
-              ((220, 40, 40), (240, 240, 240), (60, 60, 75), (40, 90, 220), (60, 60, 75), (255, 210, 60))],
-              period_ms=Range(500, 1500))                                                  # the crowd
-    f.flicker([(11, y) for y in range(5, 8)], colours=[L((170, 170, 180), .6), L(Wt)], period_ms=Range(250, 500))
-    play = sc.layer("f-play", z=z + 1, when=on, fade_ms=0)
-    shot = [(-2, 8), (3, 7), (6, 6), (9, 5), (11, 5)]
+    cheer = sc.layer("f-goal", z=z + 1, when=goal, fade_ms=0)
+    cheer.state(px_of({**{(x, y): L(crowd[(x + y) % 6]) for x in range(W) for y in (1, 2)},
+                       **{(11, y): L((170, 170, 180), .6) for y in range(5, 8)}}))
+    cheer.flicker([(x, y) for x in range(W) for y in (1, 2)], colours=[L(c) for c in crowd], period_ms=Range(250, 600))
+    cheer.flicker([(11, y) for y in range(5, 8)], colours=[L((170, 170, 180), .6), L(Wt)], period_ms=Range(200, 400))
+    play = sc.layer("f-play", z=z + 2, when=on, fade_ms=0)
     ball = sprite_of(sc, {(0, 0): L(Wt)}, 1, 1)
-    sc.obj(ball, play, Pass(shot, 3, dir="fwd", pause=Range(2500, 4000), flip=False, hidden_ends=True), when=on,
-           fade_ms=0)   # into the net and on out of the picture
+    sc.obj(ball, play, Pass(shot, speed, dir="fwd", pause=Range(1000, 1000), flip=False, hidden_ends=True),
+           when=on + "+kick>0", fade_ms=0)   # into the net and on out of the picture
     player = sprite_of(sc, [{(0, 0): L(SKIN), (0, 1): L((220, 40, 40))}, {(0, 0): L(SKIN), (0, 1): L((180, 30, 30))}],
                        1, 2, phase_ms=200)
-    sc.obj(player, play, Pass([(-3, 6), (7, 6)], 2.2, dir="fwd", pause=Range(2500, 4000), flip=False, hidden_ends=True), when=on,
-           fade_ms=0, motion="snap")
+    sc.obj(player, play, Pass([(-3, 6), (7, 6)], 2.2, dir="fwd", pause=Range(1000, 1000), flip=False,
+                              hidden_ends=True), when=on + "+kick>0", fade_ms=0, motion="snap")
 
 
 def rocket(sc, z, k):
@@ -255,19 +265,77 @@ def fireworks(sc, z, k):
     bg.flicker([(1, 8), (2, 7), (3, 9), (5, 9), (7, 6), (8, 8), (10, 9), (11, 7), (12, 9)],
                colours=[L((255, 210, 100))] * 3 + [L((20, 20, 30))], period_ms=Range(3000, 7000))
     sky = sc.layer("fw-sky", z=z + 1, when=on, fade_ms=0)
+    # several kinds of firework (owner), each a list of 7 x 7 phases (centre 3, 3) after the rising spark; every
+    # launch spot runs its own sequence of kinds with its own pauses, so the mix keeps changing
+    C = 3
 
-    def burst(col, shift):
-        """a 5 x 7 firework: a rising spark, a flash, a ring, fading sparks, then dark (phases rotated by `shift`)"""
+    def rise():
+        return [{(C, 6): L((255, 230, 180))}, {(C, 5): L((255, 230, 180))}, {(C, 4): L((255, 240, 200), .9)},
+                {(C, 3): L((255, 255, 230))}]
+
+    def ring(col):
         c, dim = L(col), L(col, .45)
-        phases = [{(2, 6): L((255, 230, 180))}, {(2, 4): L((255, 230, 180))}, {(2, 2): L((255, 255, 230))},
-                  {(2, 2): c, (1, 2): c, (3, 2): c, (2, 1): c, (2, 3): c},
-                  {(0, 2): c, (4, 2): c, (2, 0): c, (2, 4): c, (1, 1): c, (3, 1): c, (1, 3): c, (3, 3): c},
-                  {(0, 2): dim, (4, 2): dim, (2, 0): dim, (2, 4): dim, (1, 1): dim, (3, 3): dim},
-                  {(0, 3): dim, (4, 3): dim}, {}, {}, {}, {}]
-        phases = phases[shift:] + phases[:shift]
-        return sprite_of(sc, phases, 5, 7, phase_ms=170)
-    for (x, y), col, shift in (((0, 0), (255, 80, 200), 0), ((4, 1), (80, 220, 255), 4), ((8, 0), (255, 210, 60), 8)):
-        sc.obj(burst(col, shift), sky, Still((x, y)), when=on, fade_ms=0)
+        return [{(C, C): c, (C - 1, C): c, (C + 1, C): c, (C, C - 1): c, (C, C + 1): c},
+                {(C - 2, C): c, (C + 2, C): c, (C, C - 2): c, (C, C + 2): c, (C - 1, C - 1): c, (C + 1, C - 1): c,
+                 (C - 1, C + 1): c, (C + 1, C + 1): c},
+                {(C - 2, C): dim, (C + 2, C): dim, (C, C - 2): dim, (C, C + 2): dim, (C - 1, C - 1): dim,
+                 (C + 1, C + 1): dim},
+                {(C - 2, C + 1): dim, (C + 2, C + 1): dim}]
+
+    def double(a, b):
+        A, Bc = L(a), L(b)
+        return [{(C, C): A, (C - 1, C): A, (C + 1, C): A, (C, C - 1): A, (C, C + 1): A},
+                {(C - 1, C - 1): A, (C + 1, C - 1): A, (C - 1, C + 1): A, (C + 1, C + 1): A,
+                 (C - 3, C): Bc, (C + 3, C): Bc, (C, C - 3): Bc, (C, C + 3): Bc},
+                {(C - 2, C - 2): Bc, (C + 2, C - 2): Bc, (C - 2, C + 2): Bc, (C + 2, C + 2): Bc,
+                 (C - 3, C): L(b, .5), (C + 3, C): L(b, .5), (C, C + 3): L(b, .5)},
+                {(C - 2, C - 1): L(b, .35), (C + 2, C - 1): L(b, .35), (C, C + 3): L(b, .3)}]
+
+    def willow():
+        g, d1, d2 = L((255, 200, 80)), L((255, 170, 60), .6), L((230, 140, 40), .35)
+        top = [(C - 2, C - 1), (C - 1, C - 2), (C, C - 2), (C + 1, C - 2), (C + 2, C - 1)]
+        return [{(C, C): L((255, 240, 190)), (C - 1, C - 1): g, (C + 1, C - 1): g},
+                {p: g for p in top} | {(C - 3, C): g, (C + 3, C): g}]+[
+                {(x, y + k): (d1 if k < 2 else d2) for (x, y) in top + [(C - 3, C), (C + 3, C)]} for k in (1, 2, 3)]
+
+    def crackle():
+        w = L((255, 255, 235))
+        spots = [[(1, 1), (4, 2), (2, 4), (5, 5), (3, 0)], [(0, 3), (5, 1), (3, 5), (1, 2), (6, 4)],
+                 [(2, 1), (4, 4), (0, 5), (6, 2), (3, 3)], [(1, 4), (5, 3), (2, 0), (4, 6)]]
+        return [{(C, C): w, (C - 1, C): w, (C + 1, C): w}] + [{p: L((255, 255, 235), .9 - .2 * i) for p in sp}
+                                                               for i, sp in enumerate(spots)]
+
+    def palm(col):
+        c, dim = L(col), L(col, .5)
+        return [{(C, C): c, (C - 1, C - 1): c, (C + 1, C - 1): c},
+                {(C - 2, C - 2): c, (C + 2, C - 2): c, (C, C - 2): c, (C - 2, C): c, (C + 2, C): c},
+                {(C - 3, C - 2): c, (C + 3, C - 2): c, (C, C - 3): c, (C - 3, C + 1): dim, (C + 3, C + 1): dim},
+                {(C - 3, C - 1): dim, (C + 3, C - 1): dim, (C - 3, C + 2): L(col, .3), (C + 3, C + 2): L(col, .3)}]
+
+    def chrysanthemum(a, b):
+        A = L(a)
+        full = [(C + dx, C + dy) for dx in range(-3, 4) for dy in range(-3, 4) if 2 <= abs(dx) + abs(dy) <= 3
+                and not (abs(dx) == 3 and abs(dy) == 3)]
+        return [{(C, C): A, (C - 1, C): A, (C + 1, C): A, (C, C - 1): A, (C, C + 1): A},
+                {p: A for p in full}, {p: L(b) for p in full}, {p: L(b, .5) for p in full[::2]},
+                {p: L(b, .25) for p in full[::3]}]
+
+    dark = [{}]
+    kinds = {"ring-pink": ring((255, 80, 200)), "ring-cyan": ring((80, 220, 255)),
+             "double": double((255, 210, 60), (255, 70, 60)), "willow": willow(), "crackle": crackle(),
+             "palm": palm((90, 255, 120)), "chrys": chrysanthemum((255, 120, 220), (120, 160, 255))}
+
+    def show(seq, gaps):
+        phases = []
+        for name, gap in zip(seq, gaps):
+            phases += rise() + kinds[name] + dark * gap
+        return sprite_of(sc, phases, 7, 7, phase_ms=170)
+    spots = [((-1, 0), ["ring-pink", "willow", "chrys"], [3, 5, 2]),
+             ((3, -1), ["crackle", "double", "palm", "ring-cyan"], [6, 2, 4, 3]),
+             ((7, 1), ["chrys", "ring-cyan", "willow"], [4, 3, 6]),
+             ((5, 2), ["palm", "crackle", "double"], [8, 5, 7])]
+    for (x, y), seq, gaps in spots:
+        sc.obj(show(seq, gaps), sky, Still((x, y)), when=on, fade_ms=0)
 
 
 def stocks(sc, z, k):
@@ -282,13 +350,27 @@ def stocks(sc, z, k):
     bg.state(px_of(cells))
     bg.flicker([(11, 1)], colours=[L((90, 255, 120))] * 3 + [L((255, 60, 60))] * 2, period_ms=Range(5000, 5000))
     chart = sc.layer("s-chart", z=z + 1, when=on, fade_ms=0)
-    ys = [7, 7, 6, 6, 5, 6, 5, 4, 4, 5, 6, 6, 5, 4, 3, 3, 4, 3, 2, 2, 3, 4, 4, 3, 2, 2, 1, 2, 3, 3]
-    line = {}
-    for x, y in enumerate(ys):
-        up = x == 0 or y <= ys[x - 1]
-        line[(x, y - 1)] = L((90, 255, 120) if up else (255, 70, 60))
-    sc.obj(sprite_of(sc, line, len(ys), 8), chart, Pass([(W + 1, 2), (-len(ys) - 1, 2)], 1.8, dir="fwd",
-                                                        pause=Range(0, 500), flip=False), when=on, fade_ms=0)
+
+    def line_of(ys):
+        """a chart: green where it rises or holds, red where it falls; a drop of several rows is drawn as a red
+        stroke down (a crash reads as one cliff)"""
+        out = {}
+        for x, y in enumerate(ys):
+            prev = ys[x - 1] if x else y
+            up = y <= prev
+            for yy in range(min(prev, y) if not up else y, max(prev, y) + 1 if not up else y + 1):
+                out[(x, yy - 1)] = L((90, 255, 120) if up else (255, 60, 50))
+        return out
+    calm = [7, 7, 6, 6, 5, 6, 5, 4, 4, 5, 6, 6, 5, 4, 3, 3, 4, 3, 2, 2, 3, 4, 4, 3, 2, 2, 1, 2, 3, 3]
+    crash = [7, 6, 6, 5, 5, 4, 4, 3, 3, 2, 2, 2, 1, 1, 2, 5, 8, 10, 10, 9, 10, 10, 9, 10, 10, 10, 9, 10, 10, 10]
+    n = len(calm)
+    charts = [sprite_of(sc, line_of(ys), n, 11) for ys in (calm, crash)]
+    # the two charts alternate from one stocks story to the next (a crossing outlasts the story: one per story)
+    # the chart is on screen from the first frame (its start already drawn: owner) and slides left so that its last
+    # day reaches the right edge as the story ends
+    sc.obj(charts[0], chart, Pass([(0, 0), (-n - 1, 0)], (n - W) / (STORY_MS / 1000), dir="fwd",
+                                  pause=Range(0, 500), flip=False, hidden_ends=True),
+           when=on, fade_ms=0, variants=charts)
 
 
 def cat(sc, z, k):
@@ -309,7 +391,7 @@ def cat(sc, z, k):
 
 def scene():
     sc = Scene(W, H, seed=71)
-    for v in ["anchor", "slot"] + [f"s{k}" for k in range(len(STORIES))]:
+    for v in ["anchor", "slot", "kick"] + [f"s{k}" for k in range(len(STORIES))]:
         sc.var(v, 0)
     # the show: anchor, story, anchor... with a burst of static between
     sc.event(GAP_MS, "anchor", 1, rise_ms=0, hold=ANCHOR_MS, fall_ms=0, group="show", after_end=True, in_turn=True)
