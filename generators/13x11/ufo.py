@@ -99,7 +99,7 @@ SPACE_SUN = ((1, 8), (255, 240, 170))         # at night it is not up on the gro
 def sky_frame(top, bot, stars):
     def s(x, y):
         c = mix(top, bot, max(0.0, min(1.0, y / (GROUND_Y - .5))))
-        return mix(c, (200, 205, 255), .55) if stars and (round(x), round(y)) in od.STARS else c
+        return mix(c, (255, 250, 235), .55) if stars and (round(x), round(y)) in od.STARS else c
     return od.frame_px(render(s, screen=True))
 
 
@@ -261,7 +261,7 @@ def scene():
     # --- space: black, a few dim stars (z 0-1)
     sc.layer("space", z=0).state([(0, 0, 0, 255)] * (W * H))   # the background LEDs off (owner)
     star = sc.layer("stars", z=1, when="alt>=14", fade_ms=4000)
-    star.state(px_of({p: od.lc((210, 215, 255), .3, floor=0) for p in STARS}))
+    star.state(px_of({p: od.lc((255, 250, 235), .3, floor=0) for p in STARS}))   # white (a touch warm: dim LEDs lean blue)
     star.flicker(STARS, strength=.45, period_ms=Range(1500, 4500))
 
     # --- the sky by the time of day (z 2), until the clouds are passed
