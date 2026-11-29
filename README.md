@@ -112,7 +112,7 @@ All of them are for a 13 x 11 grid and are drawn by Python generators in `genera
 | `rainbow` | rain clears up, the sun comes out, and sometimes a rainbow appears |
 | `ufo` | a flying saucer lands on a field; four aliens come out, two walk off and come back; it flies a "П": up past the clouds, right past Saturn, Jupiter and a made-up pink planet, down again |
 | `news` | the whole picture is a TV: an anchor talks, then one of eight stories (the real weather, football, a rocket launch, traffic, a whale, fireworks, the stock market, a cat), never one of the last two |
-| `pyramid` | a pyramid in Egypt by the real time of day: by day a sandstorm blows the old one away and two teams build it again block by block (about 40 min), in the evening and at night it stands finished with a gilded capstone and torches |
+| `pyramid` | a pyramid in Egypt by the real time of day: by day a sandstorm blows the old one away and two teams build it again block by block (about 40 min), in the evening and at night it stands finished with a gilded capstone, at night the workers sit at a campfire in front of it |
 
 Most scenes react to `time`, `season`, `weather` and `moon`: night tint, the moon by its phase,
 clouds and rain by the weather level, thunderstorms.

@@ -5,7 +5,7 @@
   a palm on each side;
 - the building runs as one variable `b` (one event, about 40 min): it starts only in the morning or by day, so it
   is done before night; between two buildings (and all evening and night) the finished pyramid stands with a gilded
-  capstone that glints, a caravan passes now and then, two torches burn at its foot at night;
+  capstone that glints, a caravan passes now and then, at night the workers sit at a campfire in front of it;
 - a building: a sandstorm blows in from the left, the old pyramid sinks under it, the storm clears over an empty site,
   then two teams (left and right) haul blocks up the steps and the pyramid grows 9-7-5-3-1, a block (or a pair, one
   per side) at a time, bottom row first, from the middle outwards;
@@ -119,20 +119,27 @@ def scene():
     cap.state([od.lc(GOLD)])
     cap.flicker([(CX, tip_y)], strength=.5, period_ms=Range(1500, 4000))
 
-    # --- torches at the foot at night
-    torch = sc.layer("torches", z=8, when="time=night", fade_ms=3000)
-    tp = [(0, 0, 0, 0)] * (W * H)
-    for x in (1, 11):
-        tp[BASE_Y * W + x] = od.lc((255, 140, 40))
-    torch.state(tp)
-    torch.flicker([(1, BASE_Y), (11, BASE_Y)], colours=[od.lc((255, 90, 20)), od.lc((255, 190, 70))],
-                  period_ms=Range(150, 400))
-    torch.glow([(1, BASE_Y), (11, BASE_Y)], radius=1, strength=.35)
+    # --- at night the workers sit at a campfire on the sand in front of the pyramid (owner 2026-11-29); it lights the
+    # foot of the pyramid, single sparks rise over its face
+    FIRE = (CX, 9)
+    camp = sc.layer("camp", z=8, when="time=night", fade_ms=4000)
+    cp = [(0, 0, 0, 0)] * (W * H)
+    cp[FIRE[1] * W + FIRE[0]] = od.lc((255, 140, 40))
+    for x in (4, 8, 9):                                         # the men round the fire, lit on the side that faces it
+        cp[FIRE[1] * W + x] = od.lc((60, 30, 15), floor=0)
+    camp.state(cp)
+    camp.flicker([FIRE], colours=[od.lc((255, 80, 15)), od.lc((255, 150, 40)), od.lc((255, 200, 90))],
+                 period_ms=Range(120, 350))
+    camp.glow([FIRE], radius=1, strength=.15)
+    sparks = sc.layer("sparks", z=9)
+    sc.particles([od.lc((255, 170, 60), floor=0), od.lc((255, 220, 120), floor=0)], [Plane(sparks)], rate=.35,
+                 velocity=Range(-1.8, -1.1), drift=.1, wobble=.3, life=Range(1800, 3200), area=Rect(FIRE[0], FIRE[1] - 1, 1, 1),
+                 max_alive=5, motion="snap", when="time=night")
 
     # --- the teams: for the row being built, haulers come up the steps on each side with a block and walk back
     # without one (by day and at dusk, not at night)
     walk = worker_sprite(sc)
-    crew = sc.layer("crew", z=9)
+    crew = sc.layer("crew", z=10)
     starts = [next(i for i, (r, _) in enumerate(st) if r == row) for row in range(len(ROWS))]
     for row in range(len(ROWS)):
         lo = CLEAR if row == 0 else ks[starts[row]]
@@ -155,7 +162,7 @@ def scene():
     t = (0, 0, 0, 0)
     cam = sc.sprite([[[t, rider, t, t], [camel, camel, camel, camel]], [[t, rider, t, t], [camel, camel, camel, t]]],
                     phase_ms=400)
-    sc.obj(cam, sc.layer("caravan", z=10), Pass([(-5, 8), (W + 1, 8)], speed=.6, pause=Range(60000, 180000)),
+    sc.obj(cam, sc.layer("caravan", z=11), Pass([(-5, 8), (W + 1, 8)], speed=.6, pause=Range(60000, 180000)),
            when=f"!b+{DAYTIME}", fade_ms=2000, motion="snap")
 
     # --- the sandstorm: a sand veil and streaks blowing right while b is between 0 and CLEAR
