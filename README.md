@@ -20,7 +20,8 @@ at random.
 </tr>
 </table>
 
-<sub>Recorded in the browser emulator ("realistic" view) on the 13 x 11 reference picture.</sub>
+<sub>Recorded in the browser emulator ("realistic" view) on the 13 x 11 reference picture.
+**All 17 scenes with previews: [docs/scenes.md](docs/scenes.md).**</sub>
 
 ## Why it is different
 
@@ -92,7 +93,8 @@ A wrong field is reported by its path, for example `$.grid.width`.
 
 ## The scenes
 
-All of them are for a 13 x 11 grid and are drawn by Python generators in `generators/13x11/`.
+All of them are for a 13 x 11 grid and are drawn by Python generators in `generators/13x11/`. Animated previews of
+every one: [docs/scenes.md](docs/scenes.md).
 
 | scene | what happens |
 |---|---|
@@ -187,7 +189,7 @@ of the scene's values) with the host simulator `tools/lpsim`.
 | `profiles/strips/` | strip chips: protocol, colour order, brightness field, current per channel |
 | `profiles/devices/` | demo devices; yours go to `profiles/devices/local/` (gitignored) |
 | `firmware/` | the player (`player.h`), strip drivers (`components/`), the ESPHome template, partition tables |
-| `tools/` | `build.py` (profile to firmware), `led.py` (upload scenes), `scenes.py` (build, preview), `lpsim/` (host simulator), `lib/scene.py` (the writer), `flags.py` (values), `board.py` (HTTP client) |
+| `tools/` | `build.py` (profile to firmware), `led.py` (upload scenes), `scenes.py` (build, preview), `previews.py` (animated previews for the docs), `lpsim/` (host simulator), `lib/scene.py` (the writer), `flags.py` (values), `board.py` (HTTP client) |
 | `firmware/components/lp_core/` | the scene core (portable C++17), shared by the firmware, the simulator and the emulator |
 | `generators/` | scene generators, one folder per grid size; `.lps` files are built into `.build/scenes/` |
 | `emulator/` | the browser emulator (the core compiled to WebAssembly) |
