@@ -16,7 +16,8 @@ COST_LIMIT_US = {"sakura": 17000, "campfire": 9000,     # us/frame; estimates 20
                  "forest": 15000, "mountains": 14500, "pond": 14500, "rainbow": 9600,   # 7467, 7220, 7246, 4793
                  "sea-sunset": 8000, "tropical": 7400, "aquarium": 8300, "balloon": 8800,   # 3951, 3666, 4116, 4409
                  "ufo": 9600,   # 4812 (2026-11-28)
-                 "news": 19500}   # 9588 (2026-11-29)
+                 "news": 19500,   # 9588 (2026-11-29)
+                 "pyramid": 11000}   # 5512 (2026-11-29)
 HARD_LIMIT_US = 25000      # the whole frame budget on the board: no scene may be estimated near it
 
 
