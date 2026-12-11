@@ -28,6 +28,29 @@ int32_t ms_of(int64_t q8) { return q8 <= 0 ? 0 : (int32_t) std::min<int64_t>(q8 
 
 int cell(int64_t q8) { return (int) ((q8 + 128) >> 8); }
 // the cell for landing: a position inside the canvas never rounds up to the cell past its last row / column
+// The steps i of 1..n at which c0 + (c1 - c0) * i / n (C division) lies in 0..m-1: [lo, hi], empty when lo > hi.
+// The value is monotone in i, so both ends are found by bisection: a walk over a long step costs only the cells
+// inside the sheet, however far the particle went (64 bits: cells stay within +-2^23, n too).
+void cell_steps(int64_t c0, int64_t c1, int64_t n, int64_t m, int64_t &lo, int64_t &hi) {
+  auto at = [&](int64_t i) { return c0 + (c1 - c0) * i / n; };
+  auto first = [&](auto pred) {  // pred false .. true over 1..n: the first true (n + 1: none)
+    int64_t a = 1, b = n + 1;
+    while (a < b) {
+      int64_t c = a + (b - a) / 2;
+      if (pred(at(c))) b = c;
+      else a = c + 1;
+    }
+    return a;
+  };
+  if (c1 >= c0) {
+    lo = first([](int64_t v) { return v >= 0; });
+    hi = first([&](int64_t v) { return v > m - 1; }) - 1;
+  } else {
+    lo = first([&](int64_t v) { return v <= m - 1; });
+    hi = first([](int64_t v) { return v < 0; }) - 1;
+  }
+}
+
 int in_cell(int64_t q8, int n) { return q8 >= 0 && q8 < (int64_t) n * 256 ? std::min(cell(q8), n - 1) : cell(q8); }
 
 int32_t wobble(const Part &p, int32_t amp) {
@@ -208,16 +231,26 @@ void advance_part(const Scene &s, size_t si, PartRT &rt, const Values &v, Part &
   int64_t ty = (int64_t) p.vy * dt + p.carry_y, tx = vx * dt + p.carry_x;
   p.carry_y = (int32_t) (ty % 1000);
   p.carry_x = (int32_t) (tx % 1000);
-  p.y += (int32_t) (ty / 1000);
-  p.x += (int32_t) (tx / 1000);
+  // kept within +-2^30 (q8; far outside any sheet, where it is dropped): a huge velocity must not wrap it back in
+  const int64_t LIM = (int64_t) 1 << 30;
+  p.y = (int32_t) std::max(-LIM, std::min(LIM, (int64_t) p.y + ty / 1000));
+  p.x = (int32_t) std::max(-LIM, std::min(LIM, (int64_t) p.x + tx / 1000));
   int X1 = in_cell((int64_t) p.x + wobble(p, wamp), T.C), Y1 = in_cell(p.y, T.L);
   if (P.surface != NO_IDX && p.vy > 0 && p.grace <= 0) {
     const Surface &def = s.surfs[P.surface];
     SurfRT &sf = rt.surf[P.surface];
-    int n = std::max(std::abs(X1 - X0), std::abs(Y1 - Y0));
+    const int64_t n = std::max(std::abs((int64_t) X1 - X0), std::abs((int64_t) Y1 - Y0));
     bool landed = false;
-    for (int i = 1; i <= n && !landed; i++) {
-      int cx = X0 + (X1 - X0) * i / n, cy = Y0 + (Y1 - Y0) * i / n;
+    int64_t i0 = 1, i1 = n;
+    if (n) {  // only the steps whose cell is inside the walked grid (C x L) can land
+      int64_t a, b;
+      cell_steps(X0, X1, n, T.C, a, b);
+      i0 = std::max(i0, a), i1 = std::min(i1, b);
+      cell_steps(Y0, Y1, n, T.L, a, b);
+      i0 = std::max(i0, a), i1 = std::min(i1, b);
+    }
+    for (int64_t i = i0; i <= i1 && !landed; i++) {
+      int cx = (int) (X0 + ((int64_t) X1 - X0) * i / n), cy = (int) (Y0 + ((int64_t) Y1 - Y0) * i / n);
       if (!surf_at(def, T.t, cx, cy) || (P.scatter && cy < p.tgt)) continue;
       int sx, sy;
       to_sheet(T.t, cx, cy, sx, sy);
@@ -405,11 +438,11 @@ void draw_box(uint16_t *canvas, int cw, int ch, int64_t x, int64_t y, int64_t si
               uint64_t alpha, uint8_t blend, const SheetClip &clip) {
   if (size <= 0 || !pa || !alpha) return;
   int64_t x1 = x + size, y1 = y + size;
-  for (int64_t Y = y >> 8; Y <= (y1 - 1) >> 8; Y++) {
-    if (Y < 0 || Y >= ch) continue;
+  // only the canvas pixels under the box: a huge particle costs the canvas, not its size
+  const int64_t X0 = std::max<int64_t>(x >> 8, 0), X1 = std::min<int64_t>((x1 - 1) >> 8, cw - 1);
+  for (int64_t Y = std::max<int64_t>(y >> 8, 0); Y <= std::min<int64_t>((y1 - 1) >> 8, ch - 1); Y++) {
     int64_t oy = std::min(y1, (Y + 1) * 256) - std::max(y, Y * 256);
-    for (int64_t X = x >> 8; X <= (x1 - 1) >> 8; X++) {
-      if (X < 0 || X >= cw) continue;
+    for (int64_t X = X0; X <= X1; X++) {
       int64_t ox = std::min(x1, (X + 1) * 256) - std::max(x, X * 256);
       uint64_t A = (uint64_t) (ox * oy) * pa * alpha / ONE;
       if (!A) continue;

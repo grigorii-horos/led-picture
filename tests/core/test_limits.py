@@ -513,3 +513,46 @@ def test_no_signed_overflow_on_extreme_values(tmp_path, lpsim_ubsan):
     r = subprocess.run([str(lpsim_ubsan), str(tmp_path / "x.lps"), "--ms", "3000", "--set", "k=0",
                         "--set-at", "1000:k=1"], capture_output=True, text=True)
     assert r.returncode == 0 and "runtime error" not in r.stderr, r.stderr[-2000:]
+
+
+# --- particle cost bounded by the sheet (review 2026-12) ----------------------------------------------------------
+
+def _timed(lpsim, path, *args):
+    t = time.monotonic()
+    r = run(lpsim, path, *args, timeout=60)
+    assert r.returncode == 0, r.stderr
+    return time.monotonic() - t
+
+
+def test_huge_particle_costs_the_canvas_not_its_size(tmp_path, lpsim):
+    # draw_box looped over every pixel of the box and skipped those off the canvas: seconds per frame
+    from scene import Plane
+    sc = Scene(4, 3, seed=1)
+    a = sc.layer("a")
+    sc.particles([W1], [Plane(a, size=8388000)], rate=100, velocity=1, max_alive=64)
+    sc.write(tmp_path / "big.lps")
+    assert _timed(lpsim, tmp_path / "big.lps", "--ms", 2000, "--every", 200) < 1.5
+
+
+def test_fast_particles_walk_only_the_sheet(tmp_path, lpsim):
+    # the landing walk went over every cell passed in a step, far outside the sheet too (and in int)
+    from scene import Plane
+    sc = Scene(13, 11, seed=1)
+    a = sc.layer("a")
+    surf = sc.surface(Rect(0, 10, 13, 1), 255)
+    for _ in range(4):
+        sc.particles([W1], [Plane(a, surface=surf)], rate=50, velocity=5_000_000, max_alive=64)
+    sc.write(tmp_path / "fast.lps")
+    assert _timed(lpsim, tmp_path / "fast.lps", "--ms", 20000, "--every", 1000, "--step", 2000) < 2
+
+
+def test_fast_particles_still_land(tmp_path, lpsim):
+    # the walk is cut to the sheet, not skipped: a particle crossing the surface in one step lies on it
+    from scene import Plane
+    sc = Scene(5, 5, seed=1)
+    a = sc.layer("a")
+    surf = sc.surface(Rect(0, 4, 5, 1), 5)
+    sc.particles([W1], [Plane(a, surface=surf)], rate=20, velocity=100000, max_alive=8, lie_ms=Range(60000, 60000))
+    sc.write(tmp_path / "land.lps")
+    tr = lpsim.pstats(tmp_path / "land.lps", "--ms", 3000)
+    assert tr[-1]["p"][0]["landed"] > 0, tr[-1]["p"][0]
