@@ -84,7 +84,8 @@ ones: a reader may rely on this order).
 
 A *value* is a named key set at runtime (`set_value("season", "winter")`, HA, HTTP). Values are strings;
 a numeric string also has a number. The player keeps them in a **fixed table sized at load** from the
-`VALS` names: at most 64 names, each value at most 23 characters. `set_value` allocates nothing. A key
+`VALS` names: at most 64 names, each value at most 23 characters (a name at most 23 bytes too: the firmware's
+flags take no longer key; `scene.py` refuses one). `set_value` allocates nothing. A key
 the scene does not name, or a value that is too long, is **ignored and counted** (`ignored_sets()`,
 `"ignored"` in the lpsim trace); it does not rebuild anything. `clear_value` unsets a key.
 

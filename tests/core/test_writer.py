@@ -3,7 +3,7 @@ import zlib
 
 import pytest
 
-from scene import Scene, chars, srgb, led, mix
+from scene import Scene, ByValue, chars, srgb, led, mix
 from .lpshelper import make_lps, solid
 
 
@@ -138,3 +138,47 @@ def test_range_checks():
         sc.layer(str(i))
     with pytest.raises(ValueError, match="64 layers"):
         sc.layer("x")
+
+
+
+# --- writer checks found in review (2026-12) -------------------------------------------------------------------------
+
+def test_numbers_in_conditions_as_the_core_reads_them(tmp_path):
+    import subprocess
+    from .lpshelper import LPSIM_DIR
+    sc = Scene(2, 2, seed=1)
+    sc.layer("a", when="x<123456789.5").state([(255, 255, 255, 255)] * 4)
+    sc.write(tmp_path / "ok.lps")
+    subprocess.run(["make", "-s"], cwd=LPSIM_DIR, check=True)
+    r = subprocess.run([str(LPSIM_DIR / "lpsim"), str(tmp_path / "ok.lps"), "--ms", "100"], capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+    for bad in ("x<1234567890", "x<" + chr(0x663), "x>=" + chr(0x661) + "2"):
+        with pytest.raises(ValueError, match="when"):
+            Scene(2, 2)._cond(bad)
+
+
+def test_a_literal_named_twice_is_one_bit():
+    sc = Scene(2, 2)
+    sc._cond("b")
+    assert sc._cond("a+a") == sc._cond("a")
+    assert sc._cond("b+!a+!a") == sc._cond("b+!a")
+
+
+def test_clip_too_big_packed_refused_at_clip():
+    import random
+    rnd = random.Random(1)
+    sc = Scene(13, 11)
+    a = sc.layer("a")
+    frames = [[(rnd.randrange(256), rnd.randrange(256), rnd.randrange(256), 255) for _ in range(13 * 11)]
+              for _ in range(200)]
+    with pytest.raises(ValueError, match="packed"):
+        sc.clip(frames, 40, a)
+
+
+def test_value_name_at_most_23_bytes():
+    sc = Scene(2, 2)
+    sc.layer("a", when="k" * 23)
+    with pytest.raises(ValueError, match="23 bytes"):
+        sc.layer("b", when="k" * 24)
+    with pytest.raises(ValueError, match="23 bytes"):
+        sc.brightness(ByValue("v" * 24, {0: 0, 1: 1}))

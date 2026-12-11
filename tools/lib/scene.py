@@ -55,7 +55,8 @@ MAX_GLOW_RADIUS, MAX_FLICKER_COLOURS = 4, 8
 MAX_RAW = 1 << 20
 MAX_RECORD = 0xFFFF
 COND_OR, MAX_LITS, MAX_VALS, MAX_STATES, LIT_LEN = 4, 32, 64, 8, 32
-LIT_RE = re.compile(r"[A-Za-z_][\w-]*(?:=[\w.-]+(?:\|[\w.-]+)*|(?:<=|>=|<|>)-?\d+(?:\.\d+)?)?")
+KEY_LEN = 23  # a value name, in bytes: the firmware's flags (HTTP / HA) take no longer key
+LIT_RE = re.compile(r"[A-Za-z_][\w-]*(?:=[\w.-]+(?:\|[\w.-]+)*|(?:<=|>=|<|>)-?[0-9]{1,9}(?:\.[0-9]+)?)?")
 _LIT_PARTS = re.compile(r"([A-Za-z_][\w-]*)(?:(=)(.+)|(<=|>=|<|>)(.+))?")
 _OPS = {"=": 1, "<": 2, ">": 3, "<=": 4, ">=": 5}
 
@@ -235,6 +236,14 @@ def _u16(v, what):
     if not 0 <= v <= 0xFFFF:
         raise ValueError(f"{what} {v} out of range 0..65535")
     return v
+
+
+def _bits(idx):
+    """literal indices -> a bit mask (a literal named twice is one bit, not a carry into the next)"""
+    m = 0
+    for i in idx:
+        m |= 1 << i
+    return m
 
 
 def _q8(v):
@@ -914,9 +923,12 @@ class Scene:
             prev = cur
         if len(data) > MAX_CLIP_BYTES:
             raise ValueError(f"clip: {len(data)} bytes unpacked exceeds the 1 MiB limit")
+        z = zlib.compress(bytes(data), 9)
+        if len(z) > MAX_RECORD - 20:
+            raise ValueError(f"clip: {len(z)} bytes packed, a CLIP record holds {MAX_RECORD - 20}: fewer or simpler frames")
         self._dyn.add(self.layers.index(layer))
         self.clips.append(struct.pack("<BHBIIHHI", self.layers.index(layer), cond, mode, lo, hi, frame_ms, len(frames),
-                                      len(data)) + zlib.compress(bytes(data), 9))
+                                      len(data)) + z)
 
     # --- values and conditions -------------------------------------------------------------------
 
@@ -998,6 +1010,8 @@ class Scene:
         if any(n == name for n, _ in self._vars):
             raise ValueError(f"{name!r} is a variable, not a value (a name is one or the other)")
         if name not in self._vals:
+            if len(name.encode()) > KEY_LEN:
+                raise ValueError(f"value name {name!r}: at most {KEY_LEN} bytes (the board takes no longer key)")
             if len(self._vals) >= MAX_VALS:
                 raise ValueError(f"more than {MAX_VALS} distinct values")
             self._vals.append(name)
@@ -1029,7 +1043,7 @@ class Scene:
         rec = b""
         alts = parse_when(when)
         for st, cl in alts:
-            rec += struct.pack("<II", sum(1 << self._lit(n) for n in st), sum(1 << self._lit(n) for n in cl))
+            rec += struct.pack("<II", _bits(self._lit(n) for n in st), _bits(self._lit(n) for n in cl))
         rec = bytes([len(alts)]) + rec
         if rec not in self._conds:
             if len(self._conds) >= LIMITS["conds"]:
