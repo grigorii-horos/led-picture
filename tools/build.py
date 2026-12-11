@@ -94,6 +94,14 @@ def http_token(d):
     raise profiles.ProfileError("$.http_token_secret", f"{key} not found in secrets.yaml", d.get("profile_path"))
 
 
+def fallback_ssid(name, suffix=" Fallback", limit=32):
+    """the fallback AP's SSID: the name cut to whole characters so that it and the suffix fit 32 bytes (UTF-8)"""
+    room = limit - len(suffix.encode())
+    while len(name.encode()) > room:
+        name = name[:-1]
+    return name.rstrip() + suffix
+
+
 def render(d, out_dir):
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -108,7 +116,8 @@ def render(d, out_dir):
         config_h=str((out_dir / "device_config.h").resolve()), sid=d["name"].replace("-", "_"),
         platform="apa102_like" if spi else "ws2812_like",
         strip_class="esphome::apa102_like::Apa102LikeStrip" if spi else "esphome::ws2812_like::Ws2812LikeStrip",
-        rate=rate_text(d.get("data_rate_hz", 200000)), xt=d["features"].get("crosstalk"), num=num)
+        rate=rate_text(d.get("data_rate_hz", 200000)), xt=d["features"].get("crosstalk"), num=num,
+        ap_ssid=fallback_ssid(d["friendly_name"]))
     text = env.get_template("template.yaml.j2").render(**ctx)
     if d.get("extra_yaml"):
         extra = Path(d["profile_path"]).parent / d["extra_yaml"]

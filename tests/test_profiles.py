@@ -40,6 +40,8 @@ def broken(tmp_path, change):
     (lambda d: d["pins"].pop("clock"), "$.pins.clock"),
     (lambda d: d["brightness"].update(virtual_positions=300), "$.brightness.virtual_positions"),
     (lambda d: d["layout"].update(start_corner="middle"), "$.layout.start_corner"),
+    (lambda d: d.update(network={"static_ip": "192.0.2.5"}), "$.network.gateway"),
+    (lambda d: d["grid"].update(width=200, height=200), "$.grid"),
 ])
 def test_bad_profile_reports_path(tmp_path, change, path):
     with pytest.raises(profiles.ProfileError) as e:
@@ -50,7 +52,7 @@ def test_bad_profile_reports_path(tmp_path, change, path):
 def test_extends_merges(tmp_path):
     base = ROOT / "profiles" / "devices" / "picture-13x11-hd107s.json"
     p = tmp_path / "mine.json"
-    p.write_text(json.dumps({"extends": str(base), "name": "mine", "network": {"static_ip": "10.0.0.5"}}))
+    p.write_text(json.dumps({"extends": str(base), "name": "mine", "network": {"static_ip": "10.0.0.5", "gateway": "10.0.0.1"}}))
     d = profiles.load_device(p)
     assert d["name"] == "mine" and d["grid"]["width"] == 13 and d["network"]["static_ip"] == "10.0.0.5"
 

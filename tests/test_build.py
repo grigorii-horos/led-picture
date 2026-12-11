@@ -111,3 +111,15 @@ def test_dummy_secrets_key_is_valid(tmp_path):
     key = yaml.safe_load((tmp_path / "s.yaml").read_text())["led_picture_api_key"]
     raw = base64.b64decode(key)
     assert len(raw) == 32 and raw != bytes(32)
+
+
+
+def test_friendly_name_with_yaml_specials_and_long_utf8(tmp_path):
+    for name in ("Картина: лес", "a" * 40, "Светодиодная картина в спальне", 'He said "hi" # not a comment'):
+        mine = tmp_path / "mine.json"
+        mine.write_text(json.dumps({"extends": str(DEMO), "name": "led-picture", "friendly_name": name}))
+        out = build.render(profiles.load_device(mine), tmp_path / "out")
+        y = yaml.load(out.read_text(), Loader)
+        assert y["esphome"]["friendly_name"] == name
+        ssid = y["wifi"]["ap"]["ssid"]
+        assert len(ssid.encode()) <= 32 and ssid.endswith(" Fallback") and name.startswith(ssid[:-len(" Fallback")])

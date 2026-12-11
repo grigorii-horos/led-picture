@@ -3,7 +3,7 @@
 # from the {{ d.layout.start_corner }} corner{{ ", serpentine" if d.layout.serpentine else "" }}.
 esphome:
   name: {{ d.name }}
-  friendly_name: {{ d.friendly_name }}
+  friendly_name: {{ d.friendly_name | tojson }}
   # device constants first (grid, layout table, brightness scale), then the player (glue around
   # the core, components/lp_core, loaded by the strip driver)
   includes:
@@ -124,7 +124,7 @@ wifi:
 {%- endif %}
 {%- endif %}
   ap:
-    ssid: "{{ d.friendly_name[:24] }} Fallback"
+    ssid: {{ ap_ssid | tojson }}
 
 captive_portal:
 

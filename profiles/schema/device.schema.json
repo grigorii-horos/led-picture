@@ -245,6 +245,11 @@
         "dns": {
           "type": "string"
         }
+      },
+      "dependentRequired": {
+        "static_ip": [
+          "gateway"
+        ]
       }
     },
     "http_token_secret": {

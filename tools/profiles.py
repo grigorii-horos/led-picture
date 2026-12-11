@@ -10,6 +10,7 @@ import jsonschema
 
 ROOT = Path(__file__).resolve().parent.parent
 PROFILES = ROOT / "profiles"
+MAX_CANVAS_PX = 16382   # the scene core's cap on (w + 2m) x (h + 2m) (docs/format.md, Limits)
 
 
 class ProfileError(Exception):
@@ -32,7 +33,7 @@ def _check(data, kind, file):
     if errors:
         e = errors[0]
         path = list(e.path)
-        if e.validator == "required":          # name the missing field itself
+        if e.validator in ("required", "dependentRequired"):   # name the missing field itself
             path.append(e.message.split("'")[1])
         raise ProfileError(_path(path), e.message, file)
 
@@ -90,6 +91,10 @@ def load_device(path):
         strip = load_strip(data["strip"])
     except ProfileError as e:
         raise ProfileError(e.json_path, e.message, str(path))
+    w, h = data["grid"]["width"], data["grid"]["height"]
+    if w * h > MAX_CANVAS_PX:
+        raise ProfileError("$.grid", f"{w} x {h} is over {MAX_CANVAS_PX} pixels: no scene can be made for it "
+                           "(the scene core's canvas cap, margin included)", str(path))
     if strip["protocol"] == "spi" and "clock" not in data["pins"]:
         raise ProfileError("$.pins.clock", f"strip {strip['id']} needs a clock pin (data + clock)", str(path))
     # brightness defaults by the strip: with the 5-bit field 51 virtual positions and 2 levels
