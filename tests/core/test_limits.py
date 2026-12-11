@@ -556,3 +556,57 @@ def test_fast_particles_still_land(tmp_path, lpsim):
     sc.write(tmp_path / "land.lps")
     tr = lpsim.pstats(tmp_path / "land.lps", "--ms", 3000)
     assert tr[-1]["p"][0]["landed"] > 0, tr[-1]["p"][0]
+
+
+# --- clips and records found in review (2026-12) ------------------------------------------------------------------
+
+def _clip_scene(tmp_path, when=None):
+    sc = Scene(13, 11, seed=1)
+    a = sc.layer("a")
+    a.state([W1] * (13 * 11))
+    frame = [(10, 20, 30, 255)] * (13 * 11)
+    sc.clip([frame] * 1000, 40, a, when=when, loop=True)
+    return sc.write(tmp_path / "clip.lps")
+
+
+def _patch_clip(data, fn):
+    secs = sections(data)
+    for s in secs:
+        if s[0] == 11:
+            fn(s[1])
+    return assemble(data, secs)
+
+
+def test_broken_clip_is_not_inflated_every_step(tmp_path, lpsim):
+    data = _clip_scene(tmp_path)
+
+    def corrupt(p):
+        p[-1] ^= 0xFF  # the zlib stream's adler32
+    (tmp_path / "bad.lps").write_bytes(_patch_clip(data, corrupt))
+    # it was inflated again on every step (up to 1 MiB each, ~100 ms on the board's ROM inflater)
+    tr = lpsim.trace(tmp_path / "bad.lps", "--ms", 2000, "--step", 40)
+    assert all(f["clipmem"] == 0 for f in tr)
+    assert tr[-1]["inflates"] <= 2, tr[-1]["inflates"]   # the body, the clip once
+    good = lpsim.trace(tmp_path / "clip.lps", "--ms", 2000, "--step", 40)
+    assert good[-1]["clipmem"] > 0 and good[-1]["inflates"] == 2
+
+
+def test_clip_with_unknown_condition_refused(tmp_path, lpsim):
+    data = _clip_scene(tmp_path, when="x")
+
+    def other_cond(p):
+        p[3 + 1:3 + 3] = struct.pack("<H", 7)  # the record's u16 cond: no condition 7
+    (tmp_path / "c.lps").write_bytes(_patch_clip(data, other_cond))
+    refused(lpsim, tmp_path / "c.lps", "clip names an unknown condition")
+
+
+def test_layer_record_of_5_bytes_refused(tmp_path, lpsim):
+    sc = Scene(4, 3, seed=1)
+    sc.layer("a").state([W1] * 12)
+    data = sc.write(tmp_path / "ok.lps")
+    secs = sections(data)
+    for s in secs:
+        if s[0] == 3:
+            s[1] = bytearray(rec(1, bytes(s[1][3:3 + 5])))
+    (tmp_path / "l5.lps").write_bytes(assemble(data, secs))
+    refused(lpsim, tmp_path / "l5.lps", "LAYR")

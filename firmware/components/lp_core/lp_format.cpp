@@ -41,7 +41,7 @@ bool parse_layr(const uint8_t *p, size_t n, Scene &s, std::string &err) {
     i += 3;
     if (i + len > n) return fail(err, "LAYR record overruns section");
     if (kind == 1) {
-      if (len < 4) return fail(err, "LAYR record too short");
+      if (len < 4 || len == 5) return fail(err, len < 4 ? "LAYR record too short" : "LAYR record: fade_ms cut short");
       if (s.layers.size() >= (size_t) MAX_LAYERS) return fail(err, "more than 64 layers");
       Layer l;
       l.z = (int16_t) rd16(p + i);
@@ -748,6 +748,8 @@ bool check_refs(Scene &s, std::string &err) {
   }
   for (auto &l : s.lits)
     if (l.vi >= 0x80 && l.vi - 0x80u >= s.vars.size()) return fail(err, "COND literal names an unknown variable");
+  for (auto &c : s.clips)
+    if (bad(c.cond)) return fail(err, "clip names an unknown condition");
   for (auto &e : s.events) {
     if (e.var >= s.vars.size()) return fail(err, "event names an unknown variable");
     if (bad(e.cond)) return fail(err, "event names an unknown condition");

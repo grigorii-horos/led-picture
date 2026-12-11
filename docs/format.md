@@ -168,7 +168,7 @@ at most 16382 pixels (about 125x125 with margin 2, 128x128 without); `scene.py` 
 
 `i16 z, u16 cond, u16 fade_ms, param dy [, param dx, u16 sw, u16 sh, i16 ox, i16 oy]` (`cond` 0xFFFF = always;
 `fade_ms` and `dy` are optional in the reader: default 1000 and 0; the sheet fields come all or none, a record
-with only some of them is an error). While `cond` is false the layer is faded out; it fades in/out over `fade_ms`
+with only some of them is an error; so is a record of 5 bytes, a cut `fade_ms`). While `cond` is false the layer is faded out; it fades in/out over `fade_ms`
 (0 = at once). Layers compose bottom to top by z, ties by layer index.
 
 **Sheet.** A layer is a sheet of `sw x sh` pixels (default: the canvas, `(w+2m) x (h+2m)`; at least 1 x 1, at most
@@ -543,8 +543,9 @@ counted down while `cond` holds and no play runs; each time it reaches 0 the cli
 by the writer. A clip stops at once when `cond` ends (no fade of its own; the frames carry their alpha).
 **Lazy unpack**: the core keeps one buffer, allocated at load, as large as the biggest clip; only the clip that
 plays is inflated and delta-decoded into it (when its play starts) and the buffer is released when the play ends, so
-one clip plays at a time and one that finds the buffer taken starts in the next step it is free (a once clip keeps its pending start). lpsim trace `"clipmem"` =
-bytes of the clip that plays (0 when nothing plays), `"clipcap"` = the buffer (exactly the largest clip's unpacked size, allocated at load; 0 without clips); `Player::clip_mem()`, `clip_capacity()`. A once clip whose start finds the buffer taken keeps its pending start (cleared when it plays or `cond` ends).
+one clip plays at a time and one that finds the buffer taken starts in the next step it is free (a once clip keeps its pending start). A clip whose stream
+does not inflate (corrupt, or not `usize` bytes) never plays: it is not tried again (until the scene is reseeded). lpsim trace `"clipmem"` =
+bytes of the clip that plays (0 when nothing plays), `"inflates"` = inflate calls so far (the body, then one per clip start), `"clipcap"` = the buffer (exactly the largest clip's unpacked size, allocated at load; 0 without clips); `Player::clip_mem()`, `clip_capacity()`. A once clip whose start finds the buffer taken keeps its pending start (cleared when it plays or `cond` ends).
 
 ## Crosstalk and scene brightness
 

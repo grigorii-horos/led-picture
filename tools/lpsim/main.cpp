@@ -41,7 +41,9 @@ void operator delete[](void *p, size_t) noexcept { count_delete(p); }
 void operator delete(void *p, const std::nothrow_t &) noexcept { count_delete(p); }
 void operator delete[](void *p, const std::nothrow_t &) noexcept { count_delete(p); }
 
+static unsigned g_inflates = 0;  // inflate calls so far (the trace's "inflates": a clip unpacks only when it starts)
 static bool host_inflate(const uint8_t *src, size_t n, uint8_t *dst, size_t dst_len) {
+  g_inflates++;
   uLongf out = dst_len;
   return uncompress(dst, &out, src, n) == Z_OK && out == dst_len;
 }
@@ -209,7 +211,7 @@ int main(int argc, char **argv) {
       if (!s.applied && s.t <= t) { p.set_value(s.k, s.v); s.applied = true; }
     p.render(fr);
     if (trace) {
-      printf("{\"t\":%llu,\"rebuilds\":%u,\"clipmem\":%u,\"clipcap\":%u,\"level\":%d,\"ignored\":%u,\"warnings\":%u,\"objs\":[", (unsigned long long) t, p.cache_rebuilds(), p.clip_mem(), p.clip_capacity(), fr.level_shift_q8, p.ignored_sets(), p.warnings());
+      printf("{\"t\":%llu,\"rebuilds\":%u,\"clipmem\":%u,\"clipcap\":%u,\"inflates\":%u,\"level\":%d,\"ignored\":%u,\"warnings\":%u,\"objs\":[", (unsigned long long) t, p.cache_rebuilds(), p.clip_mem(), p.clip_capacity(), g_inflates, fr.level_shift_q8, p.ignored_sets(), p.warnings());
       for (size_t i = 0; i < p.object_count(); i++) printf(i ? ",%u" : "%u", p.object_alive(i));
       printf("],\"vars\":[");
       for (int i = 0; i < p.var_count(); i++) printf(i ? ",%d" : "%d", p.var_q8(i));

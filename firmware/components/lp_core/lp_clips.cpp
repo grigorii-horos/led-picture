@@ -67,10 +67,10 @@ void clips_step(const Scene &s, uint32_t mask, ClipSet &c, uint32_t dt) {
         else stop(c, i);
       }
     }
-    const bool want = !r.playing && (cl.mode == CLIP_LOOP || (cl.mode == CLIP_ONCE && r.pending) ||
+    const bool want = !r.playing && !r.broken && (cl.mode == CLIP_LOOP || (cl.mode == CLIP_ONCE && r.pending) ||
                                      (cl.mode == CLIP_EVERY && !r.wait));
     // one buffer: a clip that finds it taken waits for the next step
-    if (want && c.owner < 0 && unpack(s, c, i)) {
+    if (want && c.owner < 0 && !(r.broken = !unpack(s, c, i))) {
       r.playing = true;
       r.pending = false;
       r.t = 0;

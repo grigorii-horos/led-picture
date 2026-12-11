@@ -20,6 +20,7 @@ struct ClipRT {
   bool pending = false;  // CLIP_ONCE: the condition began and the play has not started yet (buffer taken)
   uint32_t t = 0;     // ms into the play
   uint32_t wait = 0;  // CLIP_EVERY: ms to the next play (counts down while the condition holds)
+  bool broken = false;  // its stream did not inflate: it never plays (not tried again every step)
 };
 
 struct ClipSet {
