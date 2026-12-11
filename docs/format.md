@@ -595,7 +595,7 @@ streaks, while the long-run shares stay those of a plain draw. Each keeps a few 
   from the same quarter.
 - `Luck` (an event's `chance`, a Hover object's `leave_chance`): an accumulator `acc` (q16) grows by the
   chance on every roll, the roll is "yes" with probability `acc` (certain at 65536 or more, never at 0 or
-  less) and a "yes" takes 65536 off. The long-run rate is exactly the chance; long dry spells and a "yes"
+  less) and a "yes" takes 65536 off. A chance of 0 is always "no" (whatever `acc` starts at). The long-run rate is exactly the chance; long dry spells and a "yes"
   right after a "yes" are rare. It starts at a random value in -32768..32767 (drawn at init, before the
   first `every` / pause draw).
 

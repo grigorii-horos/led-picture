@@ -172,6 +172,12 @@ def test_event_chance(tmp_path, lpsim):
     assert rises(1.0) >= 170
 
 
+def test_event_chance_zero_never_fires_whatever_the_seed(tmp_path, lpsim):
+    p = write(tmp_path, wind_scene(every_ms=500, rise_ms=0, hold=0, fall_ms=100, chance=0.0))
+    for seed in range(1, 25):
+        assert max(x for _, x in vars_of(lpsim.trace(p, "--seed", seed, "--ms", 20000, "--every", 50))) == 0, seed
+
+
 def test_events_on_one_variable_give_the_maximum(tmp_path, lpsim):
     sc = lone()
     sc.var("wind", 0.5)

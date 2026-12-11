@@ -143,6 +143,17 @@ def test_hover_leaves_and_returns(tmp_path, lpsim):
     assert len(stretches) >= 3 and all(900 <= s <= 1500 for s in stretches[:-1]), stretches
 
 
+def test_hover_with_no_leave_chance_never_leaves(tmp_path, lpsim):
+    # Luck started at a random acc: with chance 0 about half the seeds still left once (review 2026-12)
+    sc = Scene(9, 1, seed=1)
+    sc.obj(sc.sprite(dot(), 100), sc.layer("a"),
+           Hover([(2, 0), (6, 0)], speed=30, dwell=Range(100, 100), leave_chance=0), motion="snap")
+    p = write(tmp_path, sc)
+    for seed in range(1, 25):
+        tr = lpsim.trace(p, "--seed", seed, "--ms", 6000, "--every", 50)
+        assert all(lit(f, 9, 1) for f in tr[2:]), seed
+
+
 # --- groups ----------------------------------------------------------------------------------------
 
 def group_scene(tmp_path, mx):

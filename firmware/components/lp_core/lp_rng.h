@@ -86,6 +86,7 @@ struct Luck {
   int32_t acc = 0;
   bool roll(Rng &r, uint32_t p16) {
     if (p16 >= 65536) return true;
+    if (!p16) return false;  // never: acc may start above 0, and would otherwise give one "yes"
     acc += (int32_t) p16;
     bool yes = acc > 0 && (acc >= 65536 || (int32_t) (r.next() & 0xFFFF) < acc);
     if (yes) acc -= 65536;
