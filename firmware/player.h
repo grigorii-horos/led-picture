@@ -896,7 +896,7 @@ template<typename Strip> inline void render(esphome::light::AddressableLight &it
     return;
   }
   const int64_t t_start = esp_timer_get_time();
-  const uint32_t now = esphome::millis();
+  uint32_t now = esphome::millis();
   // the effect was not running (light off) for a while: carry on from where the scene stood
   // instead of racing through the missed time, and do not crossfade from the stale last frame
   static uint32_t last_render = 0;
@@ -912,10 +912,17 @@ template<typename Strip> inline void render(esphome::light::AddressableLight &it
   const bool loading = !player.ready();
   player.step(dt);
   player.render(frame);
-  if (loading)
+  if (loading) {
+    // the load (the warmup) took real time: the switch and the next frame's dt count from its end, or a load
+    // over a second dropped the switch (the next frame saw a gap) and a shorter one ate part of it
+    const uint32_t after = esphome::millis();
+    sw_t0 += after - now;
+    last_render = after;
+    now = after;
     ESP_LOGD(TAG, "scene load ms: %u ('%s' warmup %u ms in %u ms steps)",
              (unsigned) ((esp_timer_get_time() - t_start) / 1000), current.c_str(),
              (unsigned) player.scene().warmup_ms, (unsigned) player.scene().warmup_step_ms);
+  }
   if (frame.w != W || frame.h != H || frame.px.size() < (size_t) N * 3) {
     for (int p = 0; p < it.size(); p++)
       it[p] = esphome::Color::BLACK;
