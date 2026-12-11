@@ -33,13 +33,13 @@ int64_t rnd(int64_t q8) { return (q8 + 128) >> 8; }
 
 // a Range is drawn from the object's stream, anything else is evaluated now (q8)
 int64_t draw(const Param &p, Rng &r, const Values &v) {
-  if (p.kind == 2) return p.lo + (int64_t) r.range(0, (uint32_t) (p.hi - p.lo));
+  if (p.kind == 2) return p.lo + (int64_t) r.range(0, (uint32_t) ((int64_t) p.hi - p.lo));
   return eval_param(p, v);
 }
 
 // the same, a Range drawn from a bag of its quarters (no long streaks of short or long ones)
 int64_t draw(const Param &p, Rng &r, Bag4 &b, const Values &v) {
-  if (p.kind == 2) return p.lo + (int64_t) b.range(r, 0, (uint32_t) (p.hi - p.lo));
+  if (p.kind == 2) return p.lo + (int64_t) b.range(r, 0, (uint32_t) ((int64_t) p.hi - p.lo));
   return eval_param(p, v);
 }
 
@@ -132,15 +132,15 @@ void move_pass(const Obj &o, ObjInst &in, int64_t adv) {
   for (;;) {
     a = &o.pts[in.rev ? n - 1 - in.seg : in.seg];
     b = &o.pts[in.rev ? n - 2 - in.seg : in.seg + 1];
-    int64_t dx = b->x - a->x, dy = b->y - a->y;
+    int64_t dx = (int64_t) b->x - a->x, dy = (int64_t) b->y - a->y;
     len = isqrt(dx * dx + dy * dy);
     if (in.seg_t >= len && in.seg < n - 2) { in.seg_t -= len; in.seg++; continue; }
     break;
   }
   in.ended = in.seg == n - 2 && in.seg_t >= len;
   if (!len) { in.x = b->x; in.y = b->y; return; }
-  in.x = a->x + (int64_t) (b->x - a->x) * in.seg_t / len;  // past the end it goes on straight
-  in.y = a->y + (int64_t) (b->y - a->y) * in.seg_t / len;
+  in.x = a->x + ((int64_t) b->x - a->x) * in.seg_t / len;  // past the end it goes on straight
+  in.y = a->y + ((int64_t) b->y - a->y) * in.seg_t / len;
 }
 
 void move_hover(const Scene &s, const Obj &o, ObjRT &r, ObjInst &in, const Values &v, int64_t adv, uint32_t dt) {

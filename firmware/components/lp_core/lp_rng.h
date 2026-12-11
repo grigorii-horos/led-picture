@@ -17,7 +17,7 @@ struct Rng {
   // uniform-ish integer in [lo, hi] inclusive (modulo; bias is irrelevant at these sizes)
   uint32_t range(uint32_t lo, uint32_t hi) {
     if (hi <= lo) return lo;
-    return lo + next() % (hi - lo + 1);
+    return lo + (uint32_t) (next() % ((uint64_t) hi - lo + 1));  // 64 bits: the full range 0..0xFFFFFFFF too
   }
 };
 

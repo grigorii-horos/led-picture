@@ -9,7 +9,7 @@ import zlib
 
 import pytest
 
-from scene import Scene, Still, Rect, Mask, Range, ByValue
+from scene import Scene, Still, Pass, Hover, Rect, Mask, Range, ByValue
 from .lpshelper import make_lps, solid
 
 W1 = (255, 255, 255, 255)
@@ -444,3 +444,72 @@ def test_fading_params_counted_over_the_whole_scene(tmp_path):
 def test_write_twice_counts_the_same(tmp_path):
     sc = _points_scene(16)
     assert sc.write(tmp_path / "a.lps") == sc.write(tmp_path / "b.lps")
+
+
+# --- extreme values found in review (2026-12): full-width ranges, int32 differences ------------------------------
+
+def test_full_int32_range_does_not_divide_by_zero(tmp_path, lpsim):
+    # Range(lo, hi) spanning all of int32 (q8): hi - lo + 1 wrapped to 0 and the draw took next() % 0
+    lo, hi = -8388608, (2 ** 31 - 1) / 256   # q8 INT32_MIN .. INT32_MAX
+    sc = Scene(9, 1, seed=1)
+    sc.obj(sc.sprite(dot(), 100), sc.layer("a"),
+           Hover([(2, 0), (6, 0)], speed=30, dwell=Range(100, 100), leave_chance=Range(lo, hi)))
+    sc.write(tmp_path / "h.lps")
+    r = run(lpsim, tmp_path / "h.lps", "--ms", 5000)
+    assert r.returncode == 0, (r.returncode, r.stderr)
+    sc = Scene(4, 3, seed=1)
+    a = sc.layer("a")
+    sc.particles([W1], [sc_plane(a, None)], rate=20, velocity=Range(lo, hi), life=500)
+    sc.write(tmp_path / "p.lps")
+    r = run(lpsim, tmp_path / "p.lps", "--ms", 3000)
+    assert r.returncode == 0, (r.returncode, r.stderr)
+
+
+def test_byvalue_between_far_points(tmp_path, lpsim):
+    # b.res - a.res overflowed int32 before it was widened: halfway between -5e6 and 5e6 gave about -8.4e6 px
+    sc = Scene(4, 3, seed=1)
+    sc.layer("a", dy=ByValue("k", {0: -5e6, 1: 5e6})).state([W1] * 12)
+    sc.write(tmp_path / "d.lps")
+    tr = lpsim.trace(tmp_path / "d.lps", "--ms", 100, "--set", "k=0.5")
+    assert any(any(f["px"]) for f in tr)
+
+
+def test_event_to_far_above_rest(tmp_path, lpsim):
+    # e.to - rest overflowed int32: the variable never rose
+    sc = Scene(2, 2, seed=1)
+    sc.layer("a").state([W1] * 4)
+    sc.var("v", -1)
+    sc.event(every_ms=500, var="v", to=8388607, rise_ms=0, hold=1000, fall_ms=0)
+    sc.write(tmp_path / "e.lps")
+    tr = lpsim.trace(tmp_path / "e.lps", "--ms", 3000, "--every", 50)
+    assert max(f["vars"][0] for f in tr) > 0
+
+
+@pytest.fixture(scope="module")
+def lpsim_ubsan(tmp_path_factory):
+    import shutil
+    from .lpshelper import LPSIM_DIR
+    cxx = shutil.which("g++") or shutil.which("c++")
+    if not cxx:
+        pytest.skip("no C++ compiler")
+    exe = tmp_path_factory.mktemp("ubsan") / "lpsim"
+    core = LPSIM_DIR.parents[1] / "firmware" / "components" / "lp_core"
+    r = subprocess.run([cxx, "-O1", "-std=c++17", "-fsanitize=undefined", "-fno-sanitize-recover=undefined",
+                        f"-I{core}", "-o", str(exe), str(LPSIM_DIR / "main.cpp"), *map(str, core.glob("*.cpp")), "-lz"],
+                       capture_output=True, text=True)
+    if r.returncode:
+        pytest.skip("no UBSan: " + r.stderr[-300:])
+    return exe
+
+
+def test_no_signed_overflow_on_extreme_values(tmp_path, lpsim_ubsan):
+    sc = Scene(9, 1, seed=1)
+    a = sc.layer("a", dy=ByValue("k", {0: -5e6, 1: 5e6}, fade_ms=1000))
+    a.state([W1] * 9)
+    sc.obj(sc.sprite(dot(), 100), a, Pass([(-8388000, 0), (8388000, 0)], speed=1000))
+    sc.var("v", -1)
+    sc.event(every_ms=500, var="v", to=8388607, rise_ms=200, hold=200, fall_ms=200)
+    sc.write(tmp_path / "x.lps")
+    r = subprocess.run([str(lpsim_ubsan), str(tmp_path / "x.lps"), "--ms", "3000", "--set", "k=0",
+                        "--set-at", "1000:k=1"], capture_output=True, text=True)
+    assert r.returncode == 0 and "runtime error" not in r.stderr, r.stderr[-2000:]

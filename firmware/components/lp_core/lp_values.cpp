@@ -133,7 +133,7 @@ int32_t eval_raw(const Param &p, const Values &v) {
     if (k <= b.key) {
       int64_t span = (int64_t) b.key - a.key;
       if (span <= 0) return b.res;
-      return (int32_t) (a.res + ((int64_t) (b.res - a.res) * (k - a.key)) / span);
+      return (int32_t) (a.res + ((int64_t) b.res - a.res) * (k - a.key) / span);
     }
   }
   return p.pts.back().res;
@@ -203,7 +203,7 @@ bool Values::advance(uint32_t dt) {
     if (tgt != f.goal) { f.from = f.cur; f.goal = tgt; f.el = 0; }
     if (f.cur == f.goal) continue;
     f.el = f.el + dt > 0x7FFFFFFF ? 0x7FFFFFFF : f.el + dt;
-    int32_t nv = f.el >= p.fade_ms ? f.goal : (int32_t) (f.from + (int64_t) (f.goal - f.from) * f.el / p.fade_ms);
+    int32_t nv = f.el >= p.fade_ms ? f.goal : (int32_t) (f.from + ((int64_t) f.goal - f.from) * f.el / p.fade_ms);
     if (nv != f.cur) { f.cur = nv; changed = true; fade_moved_ |= 1ull << i; }
   }
   return changed;

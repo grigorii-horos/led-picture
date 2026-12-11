@@ -20,7 +20,7 @@ int32_t sin_q15(uint32_t ph) {
 }
 
 int64_t draw(const Param &p, Rng &r, const Values &v) {
-  if (p.kind == 2) return p.lo + (int64_t) r.range(0, (uint32_t) (p.hi - p.lo));
+  if (p.kind == 2) return p.lo + (int64_t) r.range(0, (uint32_t) ((int64_t) p.hi - p.lo));
   return eval_param(p, v);
 }
 

@@ -143,7 +143,7 @@ bool events_step(const Scene &s, Values &v, uint32_t mask, std::vector<EvRT> &rt
     const Event &e = s.events[i];
     EvRT &r = rt[i];
     const int32_t rest = s.vars[e.var].rest;
-    r.c = e.to > rest ? rest + (int32_t) ((int64_t) (e.to - rest) * progress(e, r) >> 16) : rest;
+    r.c = e.to > rest ? (int32_t) (rest + (((int64_t) e.to - rest) * progress(e, r) >> 16)) : rest;
   }
   bool changed = false;
   for (size_t k = 0; k < s.vars.size(); k++) {
