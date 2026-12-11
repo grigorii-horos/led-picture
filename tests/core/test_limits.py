@@ -379,3 +379,68 @@ def test_past_2_32_ms_frames_stay_sane(tmp_path, lpsim):
     assert r.returncode == 0, r.stderr
     for f in map(json.loads, r.stdout.splitlines()):
         assert f["p"][0]["alive"] <= 16 and f["p"][0]["lying"] <= 4 + 8   # pools bounded (max_lying + slack)
+
+
+# --- caps found in review (2026-12): conditions, ByValue points, fading params counted over the whole scene -----
+
+def test_conditions_capped_in_the_core(tmp_path, lpsim):
+    # a COND record is 4 bytes in the file and a few dozen in memory: uncapped, a 1 KB upload asked for ~14 MB
+    sc = Scene(4, 3, seed=1)
+    sc.layer("a", when="x").state([W1] * 12)
+    data = sc.write(tmp_path / "ok.lps")
+    (tmp_path / "at.lps").write_bytes(_dup_records(data, 2, 2, 1024))
+    r = run(lpsim, tmp_path / "at.lps")
+    assert r.returncode == 0, r.stderr
+    (tmp_path / "over.lps").write_bytes(_dup_records(data, 2, 2, 1025))
+    refused(lpsim, tmp_path / "over.lps", "conditions")
+
+
+def test_conditions_capped_in_the_writer():
+    from scene import LIMITS
+    sc = Scene(2, 2)
+    whens = [f"l{i}+!l{j}" for i in range(32) for j in range(32) if i != j] + \
+        [f"l{i}+l{j}" for i in range(32) for j in range(i + 1, 32)]
+    for w in whens[:LIMITS["conds"]]:
+        sc._cond(w)
+    with pytest.raises(ValueError, match="conditions"):
+        sc._cond(whens[LIMITS["conds"]])
+
+
+def _points_scene(groups):
+    sc = Scene(2, 2, seed=1)
+    sc.layer("a").state([W1] * 4)
+    for i in range(groups):
+        sc.group(f"g{i}", ByValue("x", {k: 1 for k in range(255)}))
+    return sc
+
+
+def test_byvalue_points_capped_in_the_core(tmp_path, lpsim, monkeypatch):
+    import scene
+    _points_scene(16).write(tmp_path / "at.lps")   # 16 x 255 = 4080 points
+    assert run(lpsim, tmp_path / "at.lps").returncode == 0
+    monkeypatch.setitem(scene.LIMITS, "points", 1 << 20)
+    _points_scene(17).write(tmp_path / "over.lps")
+    refused(lpsim, tmp_path / "over.lps", "ByValue points")
+
+
+def test_byvalue_points_capped_in_the_writer(tmp_path):
+    _points_scene(16).write(tmp_path / "at.lps")
+    with pytest.raises(ValueError, match="ByValue points"):
+        _points_scene(17).write(tmp_path / "over.lps")
+
+
+def test_fading_params_counted_over_the_whole_scene(tmp_path):
+    # modifier params are encoded while the scene is built, layer params in write(): both count against one cap
+    from scene import MAX_FADES
+    sc = Scene(2, 2, seed=1)
+    a = sc.layer("a", dy=ByValue("x", {0: 0, 1: 1}, fade_ms=100))
+    a.state([W1] * 4)
+    for _ in range(MAX_FADES):
+        a.flicker((0, 0), strength=ByValue("x", {0: 0, 1: 1}, fade_ms=100))
+    with pytest.raises(ValueError, match="fade_ms"):
+        sc.write(tmp_path / "f.lps")
+
+
+def test_write_twice_counts_the_same(tmp_path):
+    sc = _points_scene(16)
+    assert sc.write(tmp_path / "a.lps") == sc.write(tmp_path / "b.lps")

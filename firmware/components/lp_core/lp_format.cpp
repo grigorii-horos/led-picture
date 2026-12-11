@@ -24,6 +24,15 @@ bool fail(std::string &err, const char *msg) {
   return false;
 }
 
+// a param, its ByValue points counted against the scene's cap (a param holds at most 255: what one parse
+// allocates is bounded, the cap bounds all of them together)
+bool scene_param(Scene &s, const uint8_t *p, size_t n, size_t &used, Param &out, std::string &err) {
+  if (!parse_param(p, n, used, out, err)) return false;
+  s.points += (uint32_t) out.pts.size();
+  if (s.points > MAX_POINTS) return fail(err, "more than 4096 ByValue points");
+  return true;
+}
+
 bool parse_layr(const uint8_t *p, size_t n, Scene &s, std::string &err) {
   size_t i = 0;
   while (i + 3 <= n) {
@@ -42,10 +51,10 @@ bool parse_layr(const uint8_t *p, size_t n, Scene &s, std::string &err) {
       l.sh = (uint16_t) s.ch();
       if (len > 6) {
         size_t used = 0, o = 6;
-        if (!parse_param(p + i + o, len - o, used, l.dy, err)) return false;
+        if (!scene_param(s, p + i + o, len - o, used, l.dy, err)) return false;
         o += used;
         if (o < len) {  // the sheet: param dx, u16 sw, u16 sh, i16 ox, i16 oy (all or none)
-          if (!parse_param(p + i + o, len - o, used, l.dx, err)) return false;
+          if (!scene_param(s, p + i + o, len - o, used, l.dx, err)) return false;
           o += used;
           if (o + 8 != len) return fail(err, "LAYR sheet fields size mismatch");
           l.sw = (uint16_t) rd16(p + i + o);
@@ -133,6 +142,7 @@ bool parse_cond(const uint8_t *p, size_t n, Scene &s, std::string &err) {
     } else if (kind == 2) {  // condition: u8 nalts, nalts x (u32 set, u32 clr)
       if (len < 1 || len != 1u + 8u * p[i]) return fail(err, "COND condition size mismatch");
       if (p[i] > COND_OR) return fail(err, "COND condition has more than 4 alternatives");
+      if (s.conds.size() >= (size_t) MAX_CONDS) return fail(err, "more than 1024 conditions");
       Cond c;
       c.n = p[i];
       for (int a = 0; a < c.n; a++) {
@@ -172,7 +182,7 @@ bool parse_fx(const uint8_t *p, size_t n, Scene &s, std::string &err) {
       if (s.brights.size() >= (size_t) MAX_BRIGHTS) return fail(err, "more than 16 brightness records");
       Param pr;
       size_t used = 0;
-      if (!parse_param(p + i, len, used, pr, err)) return false;
+      if (!scene_param(s, p + i, len, used, pr, err)) return false;
       s.brights.push_back(std::move(pr));
     } else {
       s.warnings++;
@@ -252,7 +262,7 @@ bool parse_mods(const uint8_t *p, size_t n, Scene &s, std::string &err) {
       if (s.mod_px > MAX_MOD_PIXELS) return fail(err, "more than 65536 modifier pixels in all");
       auto par = [&](Param &dst) {
         if (o >= len) return fail(err, "MODS record too short");
-        if (!parse_param(q + o, len - o, used, dst, err)) return false;
+        if (!scene_param(s, q + o, len - o, used, dst, err)) return false;
         o += used;
         return true;
       };
@@ -353,7 +363,7 @@ bool parse_obj(const uint8_t *q, size_t len, Scene &s, std::string &err) {
   size_t used = 0;
   auto par = [&](Param &dst) {
     if (i >= len) return fail(err, tooshort);
-    if (!parse_param(q + i, len - i, used, dst, err)) return false;
+    if (!scene_param(s, q + i, len - i, used, dst, err)) return false;
     i += used;
     return true;
   };
@@ -435,10 +445,10 @@ bool parse_objs(const uint8_t *p, size_t n, Scene &s, std::string &err) {
       if (s.groups.size() >= (size_t) MAX_GROUPS) return fail(err, "more than 32 groups");
       Group g;
       size_t used = 0;
-      if (!parse_param(q, len, used, g.max, err)) return false;
+      if (!scene_param(s, q, len, used, g.max, err)) return false;
       if (used < len) {  // optional second param: the minimum (an old file has none: 0)
         size_t u2 = 0;
-        if (!parse_param(q + used, len - used, u2, g.min, err)) return false;
+        if (!scene_param(s, q + used, len - used, u2, g.min, err)) return false;
         if (used + u2 != len) return fail(err, "OBJS group size mismatch");
       }
       s.groups.push_back(std::move(g));
@@ -491,7 +501,7 @@ bool parse_psrc(const uint8_t *q, size_t len, Scene &s, std::string &err) {
   size_t used = 0;
   for (Param *pr : {&o.rate, &o.velocity, &o.drift, &o.wobble, &o.life, &o.lie_ms}) {
     if (i >= len) return fail(err, tooshort);
-    if (!parse_param(q + i, len - i, used, *pr, err)) return false;
+    if (!scene_param(s, q + i, len - i, used, *pr, err)) return false;
     i += used;
   }
   if (i >= len) return fail(err, tooshort);
@@ -515,11 +525,11 @@ bool parse_psrc(const uint8_t *q, size_t len, Scene &s, std::string &err) {
   }
   // optional tail: param fade_in [, param relaunch velocity] [, u8 axis] (a param is never a single byte)
   if (i < len && len - i != 1) {
-    if (!parse_param(q + i, len - i, used, o.fade_in, err)) return false;
+    if (!scene_param(s, q + i, len - i, used, o.fade_in, err)) return false;
     i += used;
   }
   if (i < len && len - i != 1) {
-    if (!parse_param(q + i, len - i, used, o.rvel, err)) return false;
+    if (!scene_param(s, q + i, len - i, used, o.rvel, err)) return false;
     i += used;
     o.has_rvel = true;
   }

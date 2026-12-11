@@ -32,8 +32,9 @@ static const int MAX_MARGIN = 8;
 static const uint32_t MAX_CANVAS_PX = 16382;
 enum : int {
   MAX_LAYERS = 64, MAX_TINTS = 64, MAX_BRIGHTS = 16, MAX_MODS = 64, MAX_SPRITES = 128, MAX_GROUPS = 32,
-  MAX_OBJS = 128, MAX_LINES = 64, MAX_PSRCS = 32, MAX_SURFS = 16,
+  MAX_OBJS = 128, MAX_LINES = 64, MAX_PSRCS = 32, MAX_SURFS = 16, MAX_CONDS = 1024,
 };
+static const uint32_t MAX_POINTS = 4096;  // ByValue points of all params together
 static const uint32_t MAX_MOD_PIXELS = 65536;  // targeted pixels of all modifiers together
 static const int LINE_SLACK = 16;  // line anchors are clamped to the canvas plus this many pixels around it
 
@@ -223,6 +224,7 @@ struct Scene {
   uint32_t warmup_ms = 0;  // SCEN: the core steps the scene this long before the first frame
   uint32_t warmup_step_ms = DEFAULT_WARMUP_STEP_MS;  // SCEN kind 2: the size of those steps
   uint32_t mod_px = 0;    // targeted pixels of all modifiers (capped at MAX_MOD_PIXELS)
+  uint32_t points = 0;    // ByValue points of all params (capped at MAX_POINTS)
   unsigned warnings = 0;  // skipped: unknown record kinds, section tags, target / variant / anchor kinds
   int cw() const { return w + 2 * margin; }
   int ch() const { return h + 2 * margin; }

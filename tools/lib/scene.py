@@ -47,7 +47,7 @@ MAX_ALIVE = 32
 # Caps the core enforces (docs/format.md "Limits"); the writer refuses a scene over one.
 MAX_MARGIN, MAX_CANVAS_PX, MAX_MOD_PIXELS, LINE_SLACK = 8, 16382, 65536, 16
 LIMITS = {"layers": 64, "tints": 64, "brights": 16, "mods": 64, "sprites": 128, "groups": 32, "objs": 128,
-          "lines": 64, "psrcs": 32, "surfaces": 16}
+          "lines": 64, "psrcs": 32, "surfaces": 16, "conds": 1024, "points": 4096}
 MAX_OBJS, MAX_SPRITES = LIMITS["objs"], LIMITS["sprites"]
 MOD_FLICKER, MOD_BLINK, MOD_WAVE, MOD_SWAY, MOD_GLOW = 1, 2, 3, 4, 5
 DIRECTIONS = {"right": 0, "left": 1, "down": 2, "up": 3}
@@ -453,7 +453,7 @@ class Scene:
         self.warmup_step_ms = DEFAULT_WARMUP_STEP_MS
         self._next_z = 0
         self._vals, self._lits, self._lit_recs, self._conds = [], [], [], []
-        self._fades = 0
+        self._fades = self._points = 0
         self._vars, self._events = [], []   # EVNT: (name, rest q8), event records
         self._egroups = []                  # event group names (index = the id in the records)
         self.clips = []                     # CLIP records
@@ -1032,6 +1032,8 @@ class Scene:
             rec += struct.pack("<II", sum(1 << self._lit(n) for n in st), sum(1 << self._lit(n) for n in cl))
         rec = bytes([len(alts)]) + rec
         if rec not in self._conds:
+            if len(self._conds) >= LIMITS["conds"]:
+                raise ValueError(f"more than {LIMITS['conds']} distinct conditions")
             self._conds.append(rec)
         return self._conds.index(rec)
 
@@ -1094,6 +1096,9 @@ class Scene:
                 self._fades += 1
                 if self._fades > MAX_FADES:
                     raise ValueError(f"more than {MAX_FADES} ByValue params with fade_ms")
+            self._points += len(p.points)
+            if self._points > LIMITS["points"]:
+                raise ValueError(f"more than {LIMITS['points']} ByValue points over all params")
             out = (bytes([4]) + struct.pack("<H", p.fade_ms) if p.fade_ms else b"\x01") + \
                 bytes([self._val(p.key), 1 if p.str else 0, len(p.points)])
             for k, v in p.points:
@@ -1105,7 +1110,17 @@ class Scene:
     def write(self, path):
         """Write the file, return its bytes."""
         layr = maps = fx = b""
-        self._fades = 0
+        # the params encoded here (layers, brightness, groups) count on top of those encoded while the scene was
+        # built (modifiers, objects, particles): the core caps them all together; restored after, so a second
+        # write counts the same
+        built = (self._fades, self._points)
+        try:
+            return self._write(path)
+        finally:
+            self._fades, self._points = built
+
+    def _write(self, path):
+        layr = maps = fx = b""
         for i, layer in enumerate(self.layers):
             layr += self._record(1, struct.pack("<hHH", layer.z, layer.cond, layer.fade_ms) + self._param(layer.dy) + (
                 self._param(layer.dx) + struct.pack("<HHhh", layer.sw, layer.sh, layer.ox, layer.oy)

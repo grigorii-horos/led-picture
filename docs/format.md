@@ -41,6 +41,10 @@ player allocate or loop over.
 | sprites / groups / objects / lines (OBJS) | 128 / 32 / 128 / 64 |
 | particle sources / surfaces (PART) | 32 / 16 |
 | values / literals / variables / events / clips | 64 / 32 / 32 / 64 / 16 |
+| conditions (COND kind 2) | 1024 |
+| ByValue points over all params | 4096 |
+| ByValue params with `fade_ms` | 64 |
+| a clip's zlib stream | 65515 bytes (what one CLIP record holds) |
 
 Line anchors are clamped, not refused: a fixed anchor to its layer's sheet (the canvas for a default layer) plus 16
 pixels around it, an object offset to the canvas size plus 16 either way (`scene.py` refuses anchors past that); when
