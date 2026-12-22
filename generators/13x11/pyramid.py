@@ -21,7 +21,7 @@ from scene import Scene, Range, Pass, Plane, Rect, main  # noqa: E402
 import outdoors as od                                                    # noqa: E402
 
 W, H = 13, 11
-BASE_Y, BASE_X = 8, 2                     # the bottom row of the pyramid: y 8, x 2..10
+BASE_Y = 8                                # the bottom row of the pyramid: y 8, x 2..10
 ROWS = [9, 7, 5, 3, 1]
 CX = 6
 UNIT_MS = 150000                          # one step of `b` (a block or a pair) about every 2.5 min

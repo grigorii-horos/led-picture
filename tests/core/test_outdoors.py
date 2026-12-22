@@ -45,3 +45,11 @@ def test_where_it_snows_snow_lies(py, built, tmp_path, lpsim):   # noqa: F811
     for k, extra in enumerate(({"weather": 0}, {"weather": 2}, {"weather": 2, "thaw": "true"})):
         assert pale(frame(lpsim, built[py.stem].path, tmp_path / f"w{k}", season="winter", time="day", **extra)) > .7
     assert pale(frame(lpsim, built[py.stem].path, tmp_path / "s", season="summer", time="day", weather=0)) < .3
+
+
+@pytest.mark.parametrize("py", OUTDOOR, ids=lambda p: p.stem)
+def test_the_night_sky_is_dark(py, built, tmp_path, lpsim):   # noqa: F811
+    """owner 2026-12-22, the review of all scenes: the sun shone at night in forest, the sky stayed blue in pond and sakura"""
+    top = {t: frame(lpsim, built[py.stem].path, tmp_path / t, time=t, season="summer", weather=0, moon="new")[0].max(axis=1).mean()
+           for t in ("day", "night")}
+    assert top["night"] < .5 * top["day"]

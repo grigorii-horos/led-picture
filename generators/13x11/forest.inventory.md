@@ -51,9 +51,11 @@ wind-windy 7 / animals 8 (squirrel, butterflies) / birds 9 / rain 11 / tints 20 
 `bfly_a`, `bfly_b`, `flash_r`, `flash_l`, `flash_far`. Warmup 40 s. Estimated cost ~1.52 ms per frame (budget in
 tests/core/test_scenes.py: 3.0 ms). Lint: clean.
 
-Since 2026-12-22 (owner: it snowed over green grass) `season=winter` has its own look: `front` holds a second map state
-(snow on the ground, a blue haze behind the trunks, snow on the tip and the ends of each tier's upper row of the firs),
-no wind light and no butterfly; the squirrel, the birds and the other seasons are as before.
-
-Kept from the old look: the sun stays in the sky at night under the night veil (the old scene had no night sky of its
-own, only the tint).
+Since 2026-12-22 (owner: it snowed over green grass; then all scenes reviewed for the seasons and the time of day):
+- the sky is the shared `od.sky` (stars and the moon at (9, 1) at night, sunrise and sunset low between the trees), the
+  ground `od.ground` + `dusk` over the wind light; the old whole-scene tints (M10) are gone. By day the sun is the
+  breathing sprite; it no longer shines at night or in the rain;
+- four seasons: spring (fresh grass, three flowers), summer (the old drawing), autumn (faded grass), winter (snow on the
+  ground and on the tips and tier ends of the firs, no wind light); the butterfly in spring and summer only.
+Layers now: sky 0 / clouds 1 / overcast 2 / moon 3 / bolts 4 / rain-far 5 / ground 6 / wind 7 / dusk 8 / animals 9 /
+birds 10 / rain 20 / light 22.

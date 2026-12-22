@@ -1,11 +1,15 @@
 """Shared outdoor pieces for new-style scenes (scene.py): the shared drawings (ledlib.py)
-(their colours and drawing code are reused), redone with the scene model: map states by value, tints,
+(their colours and drawing code are reused), redone with the scene model: map states by value,
 brightness, objects for clouds and birds, particles for rain and snow, events and objects for lightning.
+
+A scene: sky() at z 0, weather_behind(), its ground() from z 6 (a picture per season; the time of day is in the sky and
+in the shade over the ground), its own life, birds(), weather_front() from z 20.
 
 Values (as before, from HA or /flags): time = morning|day|evening|night, season = spring|summer|autumn|winter,
 moon = new|first|full|last, weather = 0..5 (>= 1 windy, >= 2 rain or snow, >= 4 dense, >= 5 thunder),
 thaw = true: a winter day above zero, its rain is rain and not snow (the snow on the ground stays).
 Everything is written so that with no values at all a plain day shows."""
+import inspect
 import math
 import random
 
@@ -183,36 +187,19 @@ def birds(sc, layer, rows=(0, 1, 2), n=12, seed=3, pause=(10000, 30000), kinds=N
     return out
 
 
-def moon(sc, x, y, z, lift=None):
+def moon(sc, x, y, z):
     """The moon by its phase at night (2 x 2 at x, y; full by default; first: left column dim, last: right
     column dim, new: none), hidden in heavy weather, dimmed behind the light overcast. Its own layer at z, below the
-    rain (the drops pass in front of it) and so under the night tint; `lift` (a layer above the tints) gets a light
-    sprite per phase that adds back what the night tint takes (the old `lit` exception), a drop in front included.
-    lift=None: a scene without a night tint (the time of day is in its sky and ground), nothing to add back."""
+    rain (the drops pass in front of it)."""
     lit = (250, 245, 215)
-    shapes = {"full": (1.0, 1.0), "first": (.25, 1.0), "last": (1.0, .25)}
-    when = NIGHT + "+!weather>=4"
-    L = sc.layer("moon", z=z, when=when, fade_ms=2000)
-    keep = 1 - TINTS["night"][1]                           # what the night tint leaves of the moon
-
-    def px(al, ar, k):
-        out = [(0, 0, 0, 0)] * (W * H)
-        for dx, a in ((0, al), (1, ar)):
-            for dy in (0, 1):
-                out[(y + dy) * W + x + dx] = lc(lit, a * k)
-        return out
+    shapes = {"first": (.25, 1.0), "last": (1.0, .25), "full": (1.0, 1.0)}
+    L = sc.layer("moon", z=z, when=NIGHT + "+!weather>=4", fade_ms=2000)
     conds = {"first": "moon=first", "last": "moon=last", "full": "!moon=first|last|new"}
     for wet in (True, False):
-        for nm in ("first", "last", "full"):
+        for nm, (al, ar) in shapes.items():
             k = .35 if wet else 1.0
-            L.state(px(*shapes[nm], k), when=conds[nm] + ("+" + WET if wet else ""), fade_ms=2000)
-            if lift is None:
-                continue
-            al, ar = shapes[nm]
-            c = lc(lit)[:3]
-            spr = sc.sprite([[[(*c, round(255 * a * k * (1 - keep))) for a in (al, ar)]] * 2])
-            sc.obj(spr, lift, Still((x, y)), when=when + "+" + conds[nm] + ("+" if wet else "+!") + WET,
-                   fade_ms=2000, blend="light")
+            cells = {(x + dx, y + dy): lc(lit, a * k) for dx, a in ((0, al), (1, ar)) for dy in (0, 1)}
+            L.state(px_of(cells), when=conds[nm] + ("+" + WET if wet else ""), fade_ms=2000)
     return L
 
 
@@ -249,19 +236,6 @@ def overcast(sc, layer_z, seed=7, heavy_rows=4):
             L.state(pix, when=TOD[tod] + ("+weather>=4" if lvl == "heavy" else "+!weather>=4"), fade_ms=3000)
     L.wave(Rect(0, 0, W, heavy_rows + 1), "right", speed=.6, width=6, strength=.25)
     return L
-
-
-TINTS = {"night": ((5, 10, 40), .3, NIGHT),
-         "evening": ((70, 30, 80), .35, EVENING),
-         "morning": ((255, 220, 170), .07, MORNING),
-         "overcast": ((130, 140, 160), .35, "!time=night|evening|morning+weather>=2")}
-
-
-def tints(sc, z):
-    """Time of day over a scene drawn in daylight (the evening veil is back: in an older
-    table it had slipped into a comment)."""
-    for col, a, cond in TINTS.values():
-        sc.tint((*srgb(*col), a * 255), when=cond, z=z, fade_ms=3000)
 
 
 def levels(sc):
@@ -366,20 +340,23 @@ def meadow(season, depth, p, flowers):
     return c
 
 
-def season_cond(names):
-    """a set of seasons -> one literal (summer, the default, by exclusion)"""
+def season_cond(names, default="summer"):
+    """a set of seasons -> one literal (the default season, shown with no value, by exclusion)"""
     names = set(names)
     if names >= set(SEASONS):
         return None
-    if "summer" in names:
+    if default in names:
         return "!season=" + "|".join(s for s in SEASONS if s not in names)
     return "season=" + "|".join(s for s in SEASONS if s in names)
 
 
-def sky(sc, horizon, z=0, stars=None):
+def sky(sc, horizon, z=0, stars=None, glow=None, sun=None):
     """The sky by the time of day and the weather (seven skies, a sun and stars), map states that
-    crossfade over 3 s; the stars twinkle at night (a flicker that is off by day). horizon(x) -> the ground line."""
+    crossfade over 3 s; the stars twinkle at night (a flicker that is off by day). horizon(x) -> the ground line.
+    glow: the row the sunrise and the sunset glow from, where the open sky ends above the horizon (peaks, a treeline).
+    sun: {"clear" | "morning" | "evening": (x, y) or None} where this scene shows it instead of SUN_AT (None: not)."""
     stars = STARS if stars is None else stars
+    sun_at = {**SUN_AT, **(sun or {})}
 
     def frame(nm):
         top, bot, _ = SKIES[nm]
@@ -387,11 +364,12 @@ def sky(sc, horizon, z=0, stars=None):
         def s(x, y):
             t = max(0.0, min(1.0, y / max(1.0, horizon(x))))
             if nm in ("morning", "evening"):
-                c = mix(top, bot, max(0.0, 1 - (horizon(x) - y) / 2.6) ** 1.5)
+                low = horizon(x) if glow is None else glow
+                c = mix(top, bot, min(1.0, max(0.0, 1 - (low - y) / 2.6)) ** 1.5)
             else:
                 c = mix(top, bot, t)
-            if nm in SUN_AT:
-                sx, sy = SUN_AT[nm]
+            if sun_at.get(nm):
+                sx, sy = sun_at[nm]
                 c = mix(c, SUN_COL[nm], math.exp(-((round(x) - sx) ** 2 + (round(y) - sy) ** 2) / (2 * .9 ** 2)))
             if nm == "night" and (round(x), round(y)) in stars:
                 c = mix(c, (200, 205, 255), .55)
@@ -421,49 +399,58 @@ def over(d, t):
     return (*(max(0, min(255, round(dv + (tv - dv) * 255 / a8))) for dv, tv in zip(d[:3], t[:3])), a8)
 
 
-def ground(sc, draw, z, name="ground"):
-    """The ground: draw(season, x, y[, light]) -> a screen colour, None (sky) or (colour, 'lit')
-    (not shaded: a lamp, snow catching the moonlight). Layer `name` at z holds a map state per season (the day
-    picture); a layer `dusk` at z + 1 lays the evening and night shade over it, solved per pixel so that the day
-    picture under it gives exactly the old shaded one (lit pixels included). Both are static (cached)."""
-    import inspect
+def season_frames(draw, tod="day"):
+    """draw(season, x, y[, light]) -> {season: the frame at `tod`}: a screen colour, None (what is behind shows) or
+    (colour, 'lit') (not shaded: a lamp, snow catching the moonlight)"""
     with_light = len(inspect.signature(draw).parameters) >= 4
+    sh = SHADE.get(tod)
 
-    def fr(sn, td):
-        sh = SHADE.get(td)
-
+    def frame(sn):
         def smp(x, y):
-            c = draw(sn, x, y, td) if with_light else draw(sn, x, y)
+            c = draw(sn, x, y, tod) if with_light else draw(sn, x, y)
             if c is None:
                 return None
             if len(c) == 2 and c[1] == "lit":
                 return (c[0], 1.0)
             return (mix(c, sh[0], sh[1]) if sh else c, 1.0)
         return frame_px(render_overlay(smp))
+    return {sn: frame(sn) for sn in SEASONS}
 
-    def group(frames):
-        """{season: frame} -> [(frame, seasons)] with equal frames merged"""
-        out = []
-        for sn, f in frames.items():
-            for g in out:
-                if g[0] == f:
-                    g[1].append(sn)
-                    break
-            else:
-                out.append((f, [sn]))
-        return out
-    day = {sn: fr(sn, "day") for sn in SEASONS}
-    G = sc.layer(name, z=z)
-    for f, sns in group(day):
-        G.state(f, when=season_cond(sns), fade_ms=3000)
-    D = sc.layer("dusk", z=z + 1)
-    D.veil = True
+
+def season_states(layer, frames, when=None, default="summer"):
+    """a map state per season on `layer` ({season: frame}, equal frames merged), 3 s crossfades"""
+    merged = []
+    for sn, f in frames.items():
+        for g in merged:
+            if g[0] == f:
+                g[1].append(sn)
+                break
+        else:
+            merged.append((f, [sn]))
+    for f, sns in merged:
+        layer.state(f, when="+".join(c for c in (when, season_cond(sns, default)) if c) or None, fade_ms=3000)
+
+
+def dusk(sc, draw, z, default="summer"):
+    """The evening and night shade over what draw() draws, solved per pixel so that the day picture under it gives
+    exactly the shaded one (lit pixels included). Layers between the drawing and the veil (petals, glints, wind light)
+    are shaded with it."""
+    day = season_frames(draw)
+    veil = sc.layer("dusk", z=z)
+    veil.veil = True
     for td in ("evening", "night"):
-        ov = {sn: [over(d, t) for d, t in zip(day[sn], fr(sn, td))] for sn in SEASONS}
-        for f, sns in group(ov):
-            sc_ = season_cond(sns)
-            D.state(f, when=TOD[td] + ("" if sc_ is None else "+" + sc_), fade_ms=3000)
-    return G, D, day
+        season_states(veil, {sn: [over(d, t) for d, t in zip(day[sn], f)] for sn, f in season_frames(draw, td).items()},
+                      when=TOD[td], default=default)
+    return veil
+
+
+def ground(sc, draw, z, name="ground", dusk_z=None):
+    """The ground: layer `name` at z with a map state per season (the day picture of draw(), season_frames) and its
+    dusk() at dusk_z (default: right over it). Both are static (cached)."""
+    day = season_frames(draw)
+    G = sc.layer(name, z=z)
+    season_states(G, day)
+    return G, dusk(sc, draw, z + 1 if dusk_z is None else dusk_z), day
 
 
 def wind_waves(sc, z, area, col, wavelength, when=None, levels=((.12, 6000), (.3, 4000), (.42, 2500))):

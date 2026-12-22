@@ -70,3 +70,7 @@ Gaps in the scene model (details and proposals: the Task 11 report):
 2. (closed in 11b: `Pass(speed_at='spawn')`.)
 3. A wave is one crest at a time (no repeating crests / phase): the crown ripple is thinner than the old sine pattern.
 4. (closed in 11b: `particles(fade_in_ms=...)`.)
+
+Since 2026-12-22 (the review of all scenes for the time of day: the night sky stayed blue): the sky is the shared
+`od.sky` (sun, sunrise and sunset, stars), `od.dusk` (z 10) shades the tree, the grass and the petals in the evening and
+at night; the whole-scene tints and the moon's lift are gone. Birds 11 / rain 20.

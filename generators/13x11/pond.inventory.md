@@ -45,6 +45,11 @@ Layers by z: sky 0 / clouds 1 (objects) / overcast 2 / bolts 4 / rain-far 5 / fr
 birds 9 / rain 11 / tints 20 / light 22. Variables `flash_r`, `flash_l`, `flash_far`. Warmup 40 s. Estimated cost
 ~1.36 ms per frame (budget in tests/core/test_scenes.py: 2.8 ms). Lint: clean.
 
-Since 2026-12-22 (owner: it snowed over a green pond) `season=winter` has its own look: `front` holds a second map state
-(pale ice, snowy banks, snow on the tops of the far trees with dark wood under it, dry reeds, no lilies), no glints
-(frozen) and no dragonfly; the other seasons are as before.
+Since 2026-12-22 (owner: it snowed over a green pond; then all scenes reviewed for the seasons and the time of day):
+- the sky is the shared `od.sky` (a low sun over the wood, stars and the moon at (10, 0) at night), the ground `od.ground` +
+  `dusk` over the glints; the old whole-scene tints (M6) are gone. The dips of the treeline are open sky;
+- four seasons: spring (fresh green, pads alone), summer (the old drawing), autumn (a wood in many colours, faded banks,
+  dry reeds, yellowed pads), winter (pale ice, snowy banks and wood, no glints); the dragonfly in spring and summer only;
+- the glints no longer fall on the reed at (12, 7).
+Layers now: sky 0 / clouds 1 / overcast 2 / moon 3 / bolts 4 / rain-far 5 / ground 6 / glints 7 / dusk 8 / dragonfly 9 /
+birds 10 / rain 20 / light 22.

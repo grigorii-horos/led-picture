@@ -11,8 +11,8 @@ snow) as map states by season; the motion redone with the scene model.
   (lying ones too), none fall in a strong wind; winter: bare branches with snow;
 - wind ripple over the crown by the weather level (wave + flicker), clouds and birds crossing (objects), the moon by
   its phase at night (behind the rain), overcast, rain / snow at three depths over the whole width, storm dusk and
-  lightning (events: the bolt behind the tree, a linked light over everything, the brightness jump), tints and
-  brightness by the time of day;
+  lightning (events: the bolt behind the tree, a linked light over everything, the brightness jump), the sky, the shade
+  over the tree and the grass and the brightness by the time of day (outdoors.py);
 - warmup: the scene starts already lived-in (petals lying, a cloud on its way).
 Inventory and the check against the old scene: sakura.inventory.md."""
 import math
@@ -59,10 +59,6 @@ COND = {"spring": None, "summer": "season=summer", "autumn": "season=autumn", "w
 ORDER = ("summer", "autumn", "winter", "spring")       # the first state that holds wins; spring = the rest
 
 
-def sky_px(x, y):
-    return mix((70, 140, 255), (190, 225, 255), y / 8)
-
-
 def ground_px(season, x, y):
     """hills, grass, trunk, flowers, winter branches: what stands in front of the clouds (None = sky)"""
     S = SEASON[season]
@@ -83,7 +79,7 @@ def ground_px(season, x, y):
 def crown_px(season, x, y):
     """the crown's fixed pattern (the old one with the wind at rest)"""
     S = SEASON[season]
-    if not crown(x, y) or is_trunk(x, y):
+    if not S["crown"] or not crown(x, y) or is_trunk(x, y):
         return None
     u = x * 1.1 + y * .9
     w = 0.5 + 0.5 * math.sin(u) * math.cos(y * .9 - x * .4)
@@ -108,13 +104,8 @@ def field_cells():
 def scene():
     sc = Scene(W, H, seed=11)
     # --- the sky and what passes behind the tree
-    sc.layer("sky", z=0).state(layer_px(lambda x, y: sky_px(x, y)))
-    clouds = sc.layer("clouds", z=1)
-    od.clouds(sc, clouds)
-    od.overcast(sc, layer_z=2)
-    moon = 3                                       # the moon layer (made below, once the light layer exists)
-    bolts = sc.layer("bolts", z=4)                 # lightning bolts: behind the tree, in front of the overcast
-    rain_far = sc.layer("rain-far", z=5)
+    od.sky(sc, hill, z=0)
+    behind = od.weather_behind(sc, moon_at=(11, 0))
 
     # --- the tree and the ground
     ground = sc.layer("ground", z=6)
@@ -166,15 +157,15 @@ def scene():
                  drift=ByValue("weather", {1: 4, 3: 5.5}), area=Rect(2, 2, 9, 4), max_alive=10,
                  fade_in_ms=Range(300, 500), motion="snap", when="season=autumn+weather>=1+!weather>=4")
 
-    # --- birds, rain / snow in front, the time of day, the moon, lightning
-    od.birds(sc, sc.layer("birds", z=10))
-    od.precip(sc, rain_far, sc.layer("rain", z=11))
-    od.tints(sc, z=20)
-    od.levels(sc)
-    light = sc.layer("light", z=22)                # above the tints: the moon's lift and the lightning's flash
-    od.moon(sc, 11, 0, z=moon, lift=light)
-    od.lightning(sc, bolts, light)
-    sc.warmup(40000)
+    # --- the evening / night shade over the tree, the grass and what lies on it
+    def tree(sn, x, y):
+        x, y = round(x), round(y)                      # by the pixel centre, as the layers under it (ss=1)
+        return crown_px(sn, x, y) or ground_px(sn, x, y)
+    od.dusk(sc, tree, z=10, default="spring")
+
+    # --- birds, rain / snow in front, lightning, brightness
+    od.birds(sc, sc.layer("birds", z=11))
+    od.weather_front(sc, behind)
     return sc
 
 

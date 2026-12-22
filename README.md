@@ -104,8 +104,8 @@ every one: [docs/scenes.md](docs/scenes.md).
 | `sea-sunset` | a lighthouse blinks, the surf runs up the sand, a sailboat sometimes crosses the horizon, seagulls |
 | `tropical` | an island at sunset, a swaying palm, pink clouds, a sailboat |
 | `aquarium` | three layers of fish at different depths, swaying seaweed, bubbles |
-| `pond` | water lilies and reeds; a dragonfly hovers, flies between spots, leaves and comes back |
-| `forest` | spruces, a calm or windy day, clouds, birds, a squirrel, a butterfly |
+| `pond` | a pond by a wood through the seasons: lilies in flower and a dragonfly in summer, a wood in many colours in autumn, ice in winter |
+| `forest` | spruces through the seasons, a calm or windy day, the sun or the moon between the trees, birds, a squirrel, a butterfly |
 | `field` | rows towards a windmill: lavender, sunflowers, haystacks or snow by season; the wind waves over it |
 | `mountains` | two peaks, a stream, an eagle; flowers, brown slopes or snow by season |
 | `kite` | a child flies a kite on a hill, only when it is light and dry |
@@ -116,8 +116,8 @@ every one: [docs/scenes.md](docs/scenes.md).
 | `news` | the whole picture is a TV: an anchor talks, then one of eight stories (the real weather, football, a rocket launch, traffic, a whale, fireworks, the stock market, a cat), never one of the last two |
 | `pyramid` | a pyramid in Egypt by the real time of day: by day a sandstorm blows the old one away and two teams build it again block by block (about 40 min), in the evening and at night it stands finished with a gilded capstone, at night the workers sit at a campfire in front of it |
 
-Most scenes react to `time`, `season`, `weather` and `moon`: night tint, the moon by its phase,
-clouds and rain by the weather level, thunderstorms.
+Most scenes react to `time`, `season`, `weather` and `moon`: sunrise, sunset and a starry night, the moon by its
+phase, clouds and rain by the weather level (snow in winter, rain when it `thaw`s), thunderstorms.
 
 ## Other grid sizes
 

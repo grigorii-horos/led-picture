@@ -34,7 +34,7 @@ column is filled in after the rewrite (present / changed: how / dropped: why).
 | M2 | eagle | big slow bird (wide wings, glides between flaps), dark brown: right -> left on row 2, left -> right on row 1, a paler one high (row 0) right -> left; every 15-45 s, light and dry only; one bird at a time with M3 | changed: the three old eagle crossings (`ledlib.birds('big', ...)`, the old rows and colours) as Pass objects via `od.birds(specs=...)`, pause 45-135 s each (the old 15-45 s over three crossings); each crossing may now run either way (Pass dir any, mirrored); one bird at a time with M3 (shared group); light and dry only |
 | M3 | birds | bird_mix rows 1, 2, 3, 5 (seed 20), every 8-25 s, light and dry only; one at a time with the eagle | changed: `od.birds` rows 1, 2, 3, 5 seed 20 (the old kinds, own wing beats), Pass objects, the old pause x 12 per kind, sharing the group with the eagle; light and dry only |
 | M4 | clouds | scenery.clouds: two layers, white and grey clouds on rows .3 / 1.4 / .8 with relatives; at most 2 (1-2 at weather 1, 2 at >= 2); not at night | changed: `od.clouds` with the old rows (white and grey clouds, grey a third as often, relatives of the white ones), Pass objects behind the mountains, group `clouds` max 2, min 1 at weather 0-1 and 2 from weather 2 (the old counter, present: a cloud starts without waiting for its pause when below the minimum); long pauses (40-200 s): at weather 0 or 1 one cloud is up 64 % of the time and two 36 % (30 simulated minutes), from weather 2 two 99.8 %; not at night |
-| M5 | moon | 2x2 at (6, 0) by phase, night, hidden at weather >= 4; behind the overcast | present: `od.moon` (no lift: no night tint here), dimmed .35 behind the light overcast, hidden at >= 4 |
+| M5 | moon | 2x2 at (6, 0) by phase, night, hidden at weather >= 4; behind the overcast | present: `od.moon`, dimmed .35 behind the light overcast, hidden at >= 4 |
 | M6 | overcast | weather >= 2: band rows 0-2 (light) / 0-4 (heavy), colours by time of day, sliding sideways | changed: `od.overcast` map states (light / heavy x day / evening / night); the sideways slide replaced by a slow lighter crest |
 | M7 | precipitation | rain streaks (light / dense), snow in winter (light / dense), one layer over everything | changed: `od.precip` particles over the whole width at three depths (far behind the mountains, middle and near in front); new: the middle snow plane lies on the top of every column (peaks, slopes, the meadow) 20-40 s |
 | M8 | lightning | weather >= 5, not winter: three strikes (right, left, far) with brightness +6 | changed: `od.lightning` (events `flash_r`, `flash_l`, `flash_far`, bolts behind the mountains, linked light over everything, brightness +6 / +3) |
@@ -46,3 +46,7 @@ Layers by z: sky 0 / clouds 1 (objects) / overcast 2 / moon 3 / bolts 4 / rain-f
 (evening / night shade) / stream 8 (glints) / birds 9 (eagle and small birds) / rain 20 / light 22. Variables
 `flash_r`, `flash_l`, `flash_far`. Warmup 40 s. Estimated cost ~1.32 ms per frame (budget in tests/core/test_scenes.py:
 2.7 ms). Lint: clean.
+
+Since 2026-12-22 (the review of all scenes): the sun stands between the peaks (6, 1) instead of behind the left one, at
+sunrise in the saddle, at sunset by the right edge; the sunrise and the sunset glow from row 4.5 (before, they were
+hidden behind the meadow).

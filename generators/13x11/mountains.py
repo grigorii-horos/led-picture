@@ -88,7 +88,9 @@ def ground(season, x, y):
 def scene():
     sc = Scene(W, H, seed=23)
     # --- the sky and what passes behind the mountains
-    od.sky(sc, lambda x: 7.0, z=0)
+    # the open sky ends in the saddle between the peaks (rows 3-4): the sun stands over it by day and in it
+    # at sunrise, at sunset by the right edge; both glow from there (they were hidden behind the meadow)
+    od.sky(sc, lambda x: 7.0, z=0, glow=4.5, sun={"clear": (6, 1), "morning": (6, 3.5), "evening": (12, 3.5)})
     behind = od.weather_behind(sc, moon_at=(6, 0), rows=((0.3, 3.0, 1.0), (1.4, 2.2, .7), (0.8, 1.5, .55)), dry=2,
                                pause=(40000, 200000), least=ByValue("weather", {0: 1, 1: 1, 2: 2}))
 
