@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
-"""Summer pond (scene v2): blue sky with drifting clouds, a green treeline on the far bank, a turquoise pond between
+"""Pond (scene v2): blue sky with drifting clouds, a green treeline on the far bank, a turquoise pond between
 green banks (no reflections), three water lilies (yellow flower + green pad), glints of small waves, reeds with brown
-cattails at the sides, and a red dragonfly that hovers and darts around. The old drawing is kept pixel for pixel (the
+cattails at the sides, and a red dragonfly that hovers and darts around; in winter the pond is frozen between snowy
+banks, the trees stand in snow, no lilies and no dragonfly. The old drawing is kept pixel for pixel (the
 sky and the front as two map layers, the clouds pass between them); the motion is redone with the scene model:
 
-- every water pixel glints now and then on its own rhythm (a flicker that rests clear and flashes pale);
+- every water pixel glints now and then on its own rhythm (a flicker that rests clear and flashes pale), not in winter;
 - the dragonfly hovers at one of four points, darts to another, now and then flies off the picture and comes back
-  (a hovering object), only while it is light and dry;
+  (a hovering object), only while it is light and dry, not in winter;
 - the shared outdoor pieces (outdoors.py): clouds over the open sky (one or two), birds, rain clouds, rain / snow at
   three depths over the whole width (snow lies on the treeline), lightning by events, the time-of-day tints and
   brightness by time and weather;
@@ -27,6 +28,12 @@ PAD_C = (20, 140, 20)
 REEDS = {(0, 6), (0, 7), (0, 8), (0, 9), (12, 7), (12, 8), (12, 9)}
 CATTAILS = {(0, 5), (12, 6)}
 REED_C, CATTAIL_C = (30, 120, 30), (120, 55, 15)
+# winter (owner 2026-12-22: it snowed over a green summer pond): ice, snowy banks, snow on the far trees, dry reeds
+WINTER = "season=winter"
+ICE = ((150, 200, 222), (178, 220, 236))    # pale, or it reads as open water; still bluer than the snow on the banks
+SNOW = ((235, 240, 255), (205, 215, 245))   # the banks, as the winter meadow in mountains
+TREE_SNOW, TREE_DARK = (215, 224, 246), (30, 85, 60)
+DRY_REED = (150, 115, 55)
 DF_HEAD, DF_TAIL = (240, 30, 20), (170, 25, 10)
 # the dragonfly's hover points (top-left of tail + head, the old a / b / c / d: head at x 9.5, 6, 4, 8), kept below the
 # clouds (a red dragonfly over a cloud made it look reddish) and off the reeds
@@ -45,6 +52,20 @@ def treeline(x):
 
 def sky_px(px, py):
     return py < treeline(px) - .3       # clouds only over open sky
+
+
+def winter(x, y):
+    """the frozen pond (what stands in front of the sky; the sky is the same all year)"""
+    px, py = round(x), round(y)
+    if (px, py) in CATTAILS:
+        return CATTAIL_C
+    if (px, py) in REEDS:
+        return DRY_REED
+    if pond(px, py):
+        return mix(*ICE, (y - 5) / 4)
+    if py < 5:                       # snow on the top of every tree, the wood dark under it, the sky in the dips
+        return picture(x, y) if y < treeline(x) else TREE_SNOW if y - 1 < treeline(x) else TREE_DARK
+    return mix(*SNOW, (y - 5) / 5)
 
 
 def picture(x, y):
@@ -87,18 +108,22 @@ def scene():
     rain_far = sc.layer("rain-far", z=5)
 
     # --- the treeline, the pond, the lilies, the banks and the reeds: in front of the clouds
-    sc.layer("front", z=6).state([(0, 0, 0, 0) if sky_px(i % W, i // W) else p for i, p in enumerate(rest)])
+    front = sc.layer("front", z=6)
+    for px, when in ((od.frame_px(render(winter, screen=True, ss=1)), WINTER), (rest, None)):
+        front.state([(0, 0, 0, 0) if sky_px(i % W, i // W) else p for i, p in enumerate(px)], when=when, fade_ms=3000)
 
-    # --- glints of small waves: every open water pixel rests clear and now and then flashes pale, on its own rhythm
+    # --- glints of small waves: every open water pixel rests clear and now and then flashes pale, on its own rhythm;
+    # not in winter (frozen)
     water = [(x, y) for y in range(H) for x in range(W) if pond(x, y) and (x, y) not in LILIES and (x, y) not in PADS]
-    glints = sc.layer("glints", z=7)
+    glints = sc.layer("glints", z=7, when=f"!{WINTER}", fade_ms=3000)
     glints.state([(0, 0, 0, 0)] * (W * H))
     g = od.lc((225, 255, 245), .85, floor=0)
     glints.flicker(Mask([(x, y) in water for y in range(H) for x in range(W)]), colours=[(*g[:3], 0)] * 4 + [g],
                    period_ms=Range(2500, 5000))
 
-    # --- the dragonfly: hovers at a point, darts to another, now and then flies off and comes back; light and dry
-    dfly = sc.layer("dragonfly", z=8, when=od.OUTDOORS, fade_ms=1500)
+    # --- the dragonfly: hovers at a point, darts to another, now and then flies off and comes back; light and dry,
+    # not in winter
+    dfly = sc.layer("dragonfly", z=8, when=f"{od.OUTDOORS}+!{WINTER}", fade_ms=1500)
     spr = sc.sprite([[[od.lc(DF_TAIL), od.lc(DF_HEAD)]]])
     sc.obj(spr, dfly, Hover(POINTS, speed=2, dwell=Range(2000, 7000), leave_chance=.06, away=Range(8000, 16000)),
            motion="snap")

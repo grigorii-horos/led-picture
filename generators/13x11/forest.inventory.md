@@ -51,5 +51,9 @@ wind-windy 7 / animals 8 (squirrel, butterflies) / birds 9 / rain 11 / tints 20 
 `bfly_a`, `bfly_b`, `flash_r`, `flash_l`, `flash_far`. Warmup 40 s. Estimated cost ~1.52 ms per frame (budget in
 tests/core/test_scenes.py: 3.0 ms). Lint: clean.
 
+Since 2026-12-22 (owner: it snowed over green grass) `season=winter` has its own look: `front` holds a second map state
+(snow on the ground, a blue haze behind the trunks, snow on the tip and the ends of each tier's upper row of the firs),
+no wind light and no butterfly; the squirrel, the birds and the other seasons are as before.
+
 Kept from the old look: the sun stays in the sky at night under the night veil (the old scene had no night sky of its
 own, only the tint).

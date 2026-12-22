@@ -1,15 +1,16 @@
 #!/usr/bin/env python3
 """Forest (scene v2; remake of the static 'forest' from the first slideshow): blue sky with a sun, two fir trees
 drawn on the pixel grid (rows 1-1-3-3-5-5 wide), a big near fir on the right cut by the screen edge (objects may be
-cut by the edges, owner), grass below. The old drawing is kept pixel for pixel (the sky and the front as two map
-layers, the clouds pass between them); the motion is redone with the scene model:
+cut by the edges, owner), grass below; in winter snow on the ground and on the tiers of the firs. The old drawing is
+kept pixel for pixel (the sky and the front as two map layers, the clouds pass between them); the motion is redone with
+the scene model:
 
 - wind light runs over the crowns: calm usually, now and then a windy minute (an event; always windy at weather
   >= 4) with stronger, faster light, eased in and out over 4 s;
 - the sun's glow breathes (a sprite on the sky, 10 s), the clouds drift over it;
 - pairs and flocks of birds fly in front of the trees (two sets, one bird at a time), a squirrel runs across the
   grass either way or stops in the middle flicking its tail, a butterfly flutters between the left trunks or by
-  the middle trunk (events) - only while it is light and dry;
+  the middle trunk (events, not in winter) - only while it is light and dry;
 - the shared outdoor pieces (outdoors.py): clouds, rain clouds, rain / snow at three depths over the whole width
   (snow lies on the fir tops and the grass), lightning by events, the time-of-day tints and brightness by time and
   weather;
@@ -39,6 +40,11 @@ GAP = {(4, 5)}
 SUN = (3, 1)                                # left, clear of the big tree (owner)
 SQUIRREL_C, TAIL_C = (230, 110, 25), (180, 80, 20)
 BFLY = ((255, 245, 150), (255, 255, 230))   # the butterfly's two colours, 200 ms each
+# winter (owner 2026-12-22: it snowed over green grass): the ground, the haze behind the trunks, the snow on the tiers
+WINTER = "season=winter"
+SNOW = ((232, 238, 252), (200, 212, 240))   # the ground, as in sakura
+SNOW_HAZE = (95, 125, 175)                  # darker than the snow below it
+SNOW_TIER = (225, 232, 250)
 GLOW_PHASES = 40                            # the sun's breath: 40 steps of 250 ms = the old 10 s
 
 
@@ -62,8 +68,16 @@ def sky_px(px, py):
     return py < 6 and not tree_px(px, py)   # clouds only over open sky (over the sun too)
 
 
-def base(breath):
-    """the old picture at rest (no wind light), the sun's glow at `breath` (-1..1 of its sine)"""
+def snowy(px, py, cx, top, extra=0):
+    """winter: the snow on a fir: its tip and the ends of each tier's upper row (the middle stays green, so the tree
+    does not turn into stripes)"""
+    d = py - top
+    return d % 2 == 0 and abs(px - cx) >= d // 2 + extra - (1 if extra else 0)
+
+
+def base(breath, winter=False):
+    """the old picture at rest (no wind light), the sun's glow at `breath` (-1..1 of its sine); winter: the same trees
+    in snow"""
     glow = 1.8 + .35 * breath
 
     def s(x, y):
@@ -71,16 +85,19 @@ def base(breath):
         c = mix((40, 125, 255), (155, 210, 255), y / GROUND)                       # sky
         # low down the sky fades into a green-blue haze of the forest behind, so the gap
         # under the crowns does not read as open sky (owner)
-        c = mix(c, (40, 150, 120), smooth(min(1.0, max(0.0, (y - 5.5) / 3))))
+        c = mix(c, SNOW_HAZE if winter else (40, 150, 120), smooth(min(1.0, max(0.0, (y - 5.5) / 3))))
         r2 = (px - SUN[0]) ** 2 + (py - SUN[1]) ** 2
         c = mix(c, (255, 225, 130), (.4 + .08 * breath) * math.exp(-r2 / (2 * glow ** 2)))
         c = mix(c, (255, 240, 160), math.exp(-r2 / (2 * .8 ** 2)))                # bright core
         if py >= GROUND:
-            c = mix((25, 95, 15), (15, 75, 10), (py - GROUND) / 1.5)              # grass: dark, as in the first version (owner)
+            # grass: dark, as in the first version (owner)
+            c = mix(*(SNOW if winter else ((25, 95, 15), (15, 75, 10))), (py - GROUND) / 1.5)
         for cx, top, c0, c1 in FIRS:
             if fir(px, py, cx, top):
                 c = mix(c0, c1, (py - top) / (GROUND - top))
-                if (py - top) % 2 == 0:
+                if winter and snowy(px, py, cx, top):
+                    c = SNOW_TIER
+                elif (py - top) % 2 == 0:
                     c = mix(c, (200, 255, 150), .2)                              # lit top of each tier
         if (px, py) == (0, 6):                                                     # soften the left tree's edge
             c = mix(mix(FIRS[0][2], FIRS[0][3], 3 / 6), (60, 150, 210), .45)
@@ -91,7 +108,9 @@ def base(breath):
         cx, top, c0, c1 = BIG
         if fir(px, py, cx, top, extra=1):
             c = mix(c0, c1, (py - top) / GROUND)
-            if (py - top) % 2 == 0:
+            if winter and snowy(px, py, cx, top, extra=1):
+                c = SNOW_TIER
+            elif (py - top) % 2 == 0:
                 c = mix(c, (150, 230, 120), .15)
         return c
     return od.frame_px(render(s, screen=True, ss=1))
@@ -143,13 +162,15 @@ def scene():
 
     # --- the firs, the trunks, the haze between them and the grass: in front of the clouds
     front = sc.layer("front", z=6)
-    front.state(only(rest, lambda x, y: not sky_px(x, y)))
+    front.state(only(base(0, winter=True), lambda x, y: not sky_px(x, y)), when=WINTER, fade_ms=3000)
+    front.state(only(rest, lambda x, y: not sky_px(x, y)), fade_ms=3000)
 
-    # --- wind light over the crowns: calm, or a windy minute now and then (always windy at weather >= 4)
+    # --- wind light over the crowns: calm, or a windy minute now and then (always windy at weather >= 4); not on the snow
     sc.var("windy", 0)
     sc.event(60000, "windy", 1, rise_ms=0, hold=56000, fall_ms=0, chance=.25)
     crowns = Mask([crown_px(x, y) for y in range(H) for x in range(W)])
-    for name, cond, amp, speed in (("calm", "!windy+!weather>=4", .22, .75), ("windy", "windy,weather>=4", .47, 1.75)):
+    for name, cond, amp, speed in (("calm", f"!windy+!weather>=4+!{WINTER}", .22, .75),
+                                   ("windy", f"windy+!{WINTER},weather>=4+!{WINTER}", .47, 1.75)):
         L = sc.layer(f"wind-{name}", z=7, when=cond, fade_ms=4000)
         L.state([(0, 0, 0, 0)] * (W * H))
         L.wave(crowns, "right", speed=speed, width=4, colour=od.lc((190, 255, 150), amp, floor=0))
@@ -171,7 +192,8 @@ def scene():
     sc.obj(squirrel_sprite(sc, "." * 8 + "s" * 8 + "." * (plan - 16)), animals, Still((6, GROUND - 1)),
            link=runner, motion="snap")
 
-    # --- the butterfly: between the left trunks (8 s) or by the middle trunk (6 s), now and then, one at a time
+    # --- the butterfly: between the left trunks (8 s) or by the middle trunk (6 s), now and then, one at a time; not in
+    # winter
     sc.var("bfly_a", 0)
     sc.var("bfly_b", 0)
     sc.event(Range(14000, 42000), "bfly_a", 1, rise_ms=0, hold=8000, fall_ms=0, when="!bfly_b")
@@ -179,7 +201,7 @@ def scene():
     bfly = sc.sprite([[[od.lc(c)]] for c in BFLY], phase_ms=200)
     for var, spots in (("bfly_a", [(4, 8), (3, 8), (5, 8), (4, 7), (3, 9), (4, 9), (5, 9)]),
                        ("bfly_b", [(8, 8), (9, 8), (8, 9), (9, 7), (9, 9), (8, 7)])):
-        sc.obj(bfly, animals, Hover(spots, speed=1.5, dwell=Range(200, 700)), when=var, fade_ms=800, motion="snap")
+        sc.obj(bfly, animals, Hover(spots, speed=1.5, dwell=Range(200, 700)), when=f"{var}+!{WINTER}", fade_ms=800, motion="snap")
 
     # --- birds in front of the trees (two sets, one bird at a time), rain / snow in front (snow lies on the fir tops
     # and the grass), the time of day, lightning, brightness
