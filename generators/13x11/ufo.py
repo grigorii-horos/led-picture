@@ -24,7 +24,7 @@ import sys
 from pathlib import Path as _P
 sys.path.insert(0, str(_P(__file__).resolve().parents[2] / "tools" / "lib"))
 from ledlib import mix, render                                           # noqa: E402
-from scene import Scene, Range, Pass, ByVar, ByValue                     # noqa: E402
+from scene import Scene, Range, Pass, ByVar, ByValue, main  # noqa: E402
 import outdoors as od                                                    # noqa: E402
 
 W, H = 13, 11
@@ -32,15 +32,6 @@ ALT, EAST = 40, 80                         # `alt` at the top; how far right the
 CLIMB, CRUISE, DESCENT = 18000, 40000, 18000
 GROUND_Y = 9                               # the field: rows 9-10, flat (the saucer's legs stand on row 9)
 CLEAR = (0, 0, 0, 0)
-
-
-def px_of(cells):
-    """{(x, y): rgba} -> a visible W*H RGBA list"""
-    out = [CLEAR] * (W * H)
-    for (x, y), c in cells.items():
-        if 0 <= x < W and 0 <= y < H:
-            out[y * W + x] = c
-    return out
 
 
 def sheet_px(cells, size, at):
@@ -67,8 +58,6 @@ def moved(cells, dx, dy):
 
 # --- the ground and the sky ----------------------------------------------------------------------------------------
 
-GRASS = {"spring": ((95, 195, 60), (45, 140, 40)), "summer": ((60, 170, 45), (30, 115, 35)),
-         "autumn": ((175, 145, 45), (120, 85, 30)), "winter": ((228, 235, 252), (185, 200, 235))}
 FLOWERS = {(1, 10): (255, 90, 160), (4, 10): (255, 220, 0), (10, 10): (255, 255, 230), (12, 9): (255, 90, 160)}
 
 
@@ -76,11 +65,7 @@ def ground(season, x, y):
     px, py = round(x), round(y)
     if py < GROUND_Y:
         return None
-    top, bot = GRASS[season]
-    c = top if py == GROUND_Y else bot
-    if season in ("spring", "summer") and (px, py) in FLOWERS:
-        c = mix(c, FLOWERS[(px, py)], .8 if season == "spring" else .5)
-    return c
+    return od.meadow(season, py - GROUND_Y, (px, py), FLOWERS)
 
 
 SKY = {"night": ((12, 18, 60), (35, 45, 105), od.NIGHT), "morning": ((80, 130, 230), (255, 190, 160), od.MORNING),
@@ -261,7 +246,7 @@ def scene():
     # --- space: black, a few dim stars (z 0-1)
     sc.layer("space", z=0).state([(0, 0, 0, 255)] * (W * H))   # the background LEDs off (owner)
     star = sc.layer("stars", z=1, when="alt>=14", fade_ms=4000)
-    star.state(px_of({p: od.lc((255, 250, 235), .3, floor=0) for p in STARS}))   # white (a touch warm: dim LEDs lean blue)
+    star.state(od.px_of({p: od.lc((255, 250, 235), .3, floor=0) for p in STARS}))   # white (a touch warm: dim LEDs lean blue)
     star.flicker(STARS, strength=.45, period_ms=Range(1500, 4500))
 
     # --- the sky by the time of day (z 2), until the clouds are passed
@@ -276,26 +261,26 @@ def scene():
     for nm, ((sx, sy), col, cond) in SUN.items():
         move = dict(dx=ByVar("alt", scale=(tx - sx) / ALT), dy=ByVar("alt", scale=(ty - sy) / ALT))
         small = sc.layer(f"sun-{nm}", z=3, when=f"{cond}+!alt>={SUN_GROW}", fade_ms=0, **move)
-        small.state(px_of({(sx, sy): od.lc(col)}))
+        small.state(od.px_of({(sx, sy): od.lc(col)}))
         big = sc.layer(f"sun-{nm}-big", z=3, when=f"{cond}+alt>={SUN_GROW}", fade_ms=0, **move)
-        big.state(px_of({(sx + i, sy + j): od.lc(col) for i in range(2) for j in range(2)}))
+        big.state(od.px_of({(sx + i, sy + j): od.lc(col) for i in range(2) for j in range(2)}))
     (sx, sy), col = SPACE_SUN
     # at night it waits just under the horizon, behind the field (2 rows lower than its place in space); the field
     # drops away and uncovers it as it rises to its place over the climb (owner)
     L = sc.layer("sun-space", z=3, when=od.NIGHT, fade_ms=3000, dy=ByVar("alt", scale=-2 / ALT, offset=2))
-    L.state(px_of({(sx + i, sy + j): od.lc(col) for i in range(2) for j in range(2)}))
+    L.state(od.px_of({(sx + i, sy + j): od.lc(col) for i in range(2) for j in range(2)}))
 
     # --- the Moon (z 4): at night one pixel top right on the ground; on the climb it grows to a round 3 x 3 (at alt
     # MOON_GROW) and slides down out of the picture (gone by alt ~18; no fading: owner)
     mx, my = MOON_AT
     sink = ByVar("alt", scale=.6)
     small = sc.layer("moon", z=4, when=f"{od.NIGHT}+!alt>={MOON_GROW}", fade_ms=0, dy=sink)
-    small.state(px_of({MOON_AT: od.lc((225, 228, 240))}))
+    small.state(od.px_of({MOON_AT: od.lc((225, 228, 240))}))
     big = sc.layer("moon-big", z=4, when=f"{od.NIGHT}+alt>={MOON_GROW}", fade_ms=0, dy=sink)
     disc = {(mx + i, my + j): od.lc((225, 228, 240) if (i, j) != (1, 0) and (i, j) != (-1, 1) else (160, 162, 175),
                                     .5 if abs(i) + abs(j) == 2 else 1)
             for i in (-1, 0, 1) for j in (-1, 0, 1)}                   # soft corners, two dark spots
-    big.state(px_of(disc))
+    big.state(od.px_of(disc))
 
     # --- the planets (z 5): a strip wider than the picture, right of it at the top; `east` scrolls it through
     psize, pat = (EAST + 20, 15), (-2, -2)
@@ -328,7 +313,7 @@ def scene():
                 cc[(cx + k, cy)] = od.lc(col, .85 if 0 < k < w - 1 else .5, floor=0)
             for k in range(1, w - 1):
                 cc[(cx + k, cy - 1)] = od.lc(col, .45, floor=0)
-        clouds.state(px_of(cc), when=od.TOD[td], fade_ms=3000)
+        clouds.state(od.px_of(cc), when=od.TOD[td], fade_ms=3000)
 
     # --- the field (z 9, its evening / night shade z 10), dropping away as the saucer climbs
     g, d, _ = od.ground(sc, ground, z=9)
@@ -336,7 +321,7 @@ def scene():
 
     # --- the saucer's legs (folded up on take-off), the lift, the aliens, the saucer (no exhaust: owner)
     legs = sc.layer("legs", z=11, when="!alt>=1", fade_ms=0)
-    legs.state(px_of({p: od.lc(c) for p, c in LEGS.items()}))
+    legs.state(od.px_of({p: od.lc(c) for p, c in LEGS.items()}))
     # the lift (owner): a 3 x 2 cabin (two glassy side walls, the alien rides in the middle). Down: it leaves the
     # saucer with the alien and sinks into the field (its layer is below the field) as the alien steps out. Up: it
     # rises out of the field just in time to meet the alien and carries it in. One cabin per trip, at that alien's
@@ -385,7 +370,7 @@ def scene():
                                  hidden_ends=True), when=f"ret>={rc}", fade_ms=200, motion="snap")
         lift_up(f"ret>={rc}", v, back)
     saucer = sc.layer("saucer", z=15, dy=ByVar("up", scale=-1))   # a pixel higher in flight (owner)
-    saucer.state(px_of({p: od.lc(c) for p, c in {**DOME, **HULL, **RIM}.items()}))
+    saucer.state(od.px_of({p: od.lc(c) for p, c in {**DOME, **HULL, **RIM}.items()}))
     saucer.flicker(LIGHTS, colours=[od.lc(c) for c in LIGHT_COLS], period_ms=Range(1800, 3200))   # smooth (owner)
     saucer.flicker(list(DOME), strength=.15, period_ms=Range(1500, 3000))
 
@@ -395,7 +380,4 @@ def scene():
 
 
 if __name__ == "__main__":
-    out = _P(__file__).resolve().parents[2] / ".build" / "scenes" / "13x11" / "ufo.lps"
-    out.parent.mkdir(parents=True, exist_ok=True)
-    scene().write(out)
-    print(out)
+    main(scene, __file__)

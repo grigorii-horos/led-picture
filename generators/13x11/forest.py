@@ -21,7 +21,7 @@ import sys
 from pathlib import Path as _P
 sys.path.insert(0, str(_P(__file__).resolve().parents[2] / "tools" / "lib"))
 from ledlib import mix, smooth, render                                   # noqa: E402
-from scene import Scene, Range, Mask, Pass, Hover, Still                 # noqa: E402
+from scene import Scene, Range, Mask, Pass, Hover, Still, main  # noqa: E402
 import outdoors as od                                                    # noqa: E402
 
 W, H = 13, 11
@@ -220,7 +220,4 @@ def scene():
 
 
 if __name__ == "__main__":
-    out = _P(__file__).resolve().parents[2] / ".build" / "scenes" / "13x11" / "forest.lps"
-    out.parent.mkdir(parents=True, exist_ok=True)
-    scene().write(out)
-    print(out)
+    main(scene, __file__)

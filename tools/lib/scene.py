@@ -284,6 +284,7 @@ class Layer:
         self.states = []  # (cond, fade_ms, rgba bytes of the whole sheet)
         self.mods = []    # (kind, bytes after the layer index): pixel modifiers, in file order
         self.sway_y = False   # a vertical sway (the core then uses the sheet buffer)
+        self.veil = False     # a computed veil over other layers (a shade), not a drawing: lint skips its lines
         self.xpad = 0         # how far a sideways sway can bring a pixel into the window (the buffered sheet columns)
 
     @property
@@ -1217,7 +1218,7 @@ class Scene:
                     out.append(("white", f"{nw} pure white pixel(s) (bluish and the brightest: use a warm tone), first at {white}", where))
                 if nd:
                     out.append(("dark", f"{nd} opaque pixel(s) with max channel < {LINT_DARK_MAX} (every LED a little lit), first at {dark}", where))
-                for (x, y, axis) in self._half_lines(grid, layer):
+                for (x, y, axis) in () if layer.veil else self._half_lines(grid, layer):
                     kind = "columns" if axis == "v" else "rows"
                     out.append(("halfpixel", f"a line between two {kind} at ({x}, {y}): it splits 50/50 and fades; use whole pixels", where))
         for si, sp in enumerate(self.sprites):
@@ -1310,3 +1311,12 @@ class Scene:
         if len(payload) > MAX_RECORD:
             raise ValueError(f"record of {len(payload)} bytes exceeds 65535 (u16 length): canvas too big")
         return bytes([kind]) + struct.pack("<H", len(payload)) + payload
+
+
+def main(scene, file):
+    """`python3 generators/<WxH>/<name>.py`: write the scene where tools/scenes.py build puts it"""
+    file = Path(file).resolve()
+    out = file.parents[2] / ".build" / "scenes" / file.parent.name / (file.stem + ".lps")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    scene().write(out)
+    print(out)

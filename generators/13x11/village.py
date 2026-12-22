@@ -21,7 +21,7 @@ import sys
 from pathlib import Path as _P
 sys.path.insert(0, str(_P(__file__).resolve().parents[2] / "tools" / "lib"))
 from ledlib import mix                                                   # noqa: E402
-from scene import Scene, Range, Mask, Hover                              # noqa: E402
+from scene import Scene, Range, Mask, Hover, main  # noqa: E402
 import outdoors as od                                                    # noqa: E402
 
 W, H = 13, 11
@@ -107,14 +107,6 @@ PAL = [(255, 210, 40), (255, 160, 0), (255, 110, 10), (255, 40, 20)]
 BASE = [0, 2, 3, 3, 1]
 
 
-def px_of(cells):
-    """{(x, y): rgba} -> a visible W*H RGBA list"""
-    out = [(0, 0, 0, 0)] * (W * H)
-    for (x, y), c in cells.items():
-        out[y * W + x] = c
-    return out
-
-
 def tv_colours(pal):
     """a programme's palette at the old levels (.7..1): bright and dim shades alternating, so the flicker cuts in
     brightness as well as in colour (at most 8)"""
@@ -128,11 +120,7 @@ def scene():
     sc = Scene(W, H, seed=13)
     # --- the sky and what passes behind the village
     od.sky(sc, lambda x: HZ, z=0)
-    od.clouds(sc, sc.layer("clouds", z=1), rows=((0.4, 3.0, 1.0), (1.6, 2.2, .7), (0.0, 2.6, .9)), most=1)
-    od.overcast(sc, layer_z=2, heavy_rows=4)
-    od.moon(sc, 6, 0, z=3)
-    bolts = sc.layer("bolts", z=4)
-    rain_far = sc.layer("rain-far", z=5)
+    behind = od.weather_behind(sc, moon_at=(6, 0), rows=((0.4, 3.0, 1.0), (1.6, 2.2, .7), (0.0, 2.6, .9)), most=1)
 
     # --- the house, the trees, the meadow (z 6) and the evening / night shade over them (z 7)
     _, _, day = od.ground(sc, ground, z=6)
@@ -145,7 +133,7 @@ def scene():
     laundry = sc.layer("laundry", z=9, when="wash", fade_ms=1500)
     line = {(x, 7): od.lc((200, 200, 205), .6) for x in (1, 2, 3)}
     cloth = {(2, 8): od.lc((40, 110, 255), .85), (3, 8): od.lc((255, 120, 190), .85)}
-    laundry.state(px_of({**line, **cloth}))
+    laundry.state(od.px_of({**line, **cloth}))
     laundry.sway(list(cloth), amp_px=.3, period_ms=Range(1600, 2400))
     laundry.flicker(list(cloth), strength=.2, period_ms=Range(1600, 2400))
 
@@ -160,14 +148,14 @@ def scene():
         cols = tv_colours(TV_PALETTES[nm])
         prog = "!prog>0.5" if i == 0 else f"prog>{i - .5}" + ("" if i == len(names) - 1 else f"+!prog>{i + .5}")
         tv = sc.layer(f"tv-{nm}", z=10, when=EVENING_NIGHT + "+!lamp+" + prog, fade_ms=0)
-        tv.state(px_of({TV_WIN: cols[0]}))
+        tv.state(od.px_of({TV_WIN: cols[0]}))
         tv.flicker(TV_WIN, colours=cols, period_ms=Range(700, 1800))
     lamp = sc.layer("lamp", z=10, when=EVENING_NIGHT + "+lamp", fade_ms=600)
-    lamp.state(px_of({TV_WIN: od.lc(tuple(v * .75 for v in (255, 170, 60)))}))
+    lamp.state(od.px_of({TV_WIN: od.lc(tuple(v * .75 for v in (255, 170, 60)))}))
 
     # --- the garland on the fir (winter): every bulb wanders over the palette on its own
     gar = sc.layer("garland", z=11, when="season=winter", fade_ms=3000)
-    gar.state(px_of({p: od.lc(PAL[b]) for p, b in zip(BULBS, BASE)}))
+    gar.state(od.px_of({p: od.lc(PAL[b]) for p, b in zip(BULBS, BASE)}))
     gar.flicker(BULBS, colours=[od.lc(c) for c in PAL], period_ms=Range(1800, 4500))
 
     # --- a butterfly flitting over the meadow on fine spring and summer days
@@ -180,17 +168,9 @@ def scene():
     # --- birds, rain / snow in front (snow lies on the top of every column), lightning, brightness
     od.birds(sc, sc.layer("birds", z=13), rows=(0, 1, 2, 3), seed=13,
              kinds=("swallow", "sparrows", "swallow", "pair", "crow", "single", "flock"))
-    winter = day["winter"]
-    tops = [(x, min(y for y in range(H) if winter[y * W + x][3] == 255)) for x in range(W)]
-    od.precip(sc, rain_far, sc.layer("rain", z=20), snow_on=tops, max_lying=10)
-    od.levels(sc)
-    od.lightning(sc, bolts, sc.layer("light", z=22))
-    sc.warmup(40000)
+    od.weather_front(sc, behind, snow_on=od.tops(day["winter"]), max_lying=10)
     return sc
 
 
 if __name__ == "__main__":
-    out = _P(__file__).resolve().parents[2] / ".build" / "scenes" / "13x11" / "village.lps"
-    out.parent.mkdir(parents=True, exist_ok=True)
-    scene().write(out)
-    print(out)
+    main(scene, __file__)

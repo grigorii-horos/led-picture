@@ -18,7 +18,7 @@ import sys
 from pathlib import Path as _P
 sys.path.insert(0, str(_P(__file__).resolve().parents[2] / "tools" / "lib"))
 from ledlib import mix, srgb, led                                       # noqa: E402
-from scene import Scene, Still, Rect, Mask                              # noqa: E402
+from scene import Scene, Still, Rect, Mask, main  # noqa: E402
 import outdoors as od                                                   # noqa: E402
 
 W, H = 13, 11
@@ -129,11 +129,8 @@ def scene():
     sc = Scene(W, H, seed=15)
     # --- the sky and what passes behind the mill
     od.sky(sc, lambda x: HZ, z=0)
-    od.clouds(sc, sc.layer("clouds", z=1), rows=((0.1, 2.8, 1.1), (1.6, 1.8, .6), (0.8, 2.2, .8)))
-    od.overcast(sc, layer_z=2, heavy_rows=3)                 # the rain clouds stay above the field
-    od.moon(sc, 2, 0, z=3)
-    bolts = sc.layer("bolts", z=4)
-    rain_far = sc.layer("rain-far", z=5)
+    behind = od.weather_behind(sc, moon_at=(2, 0), heavy_rows=3,       # the rain clouds stay above the field
+                               rows=((0.1, 2.8, 1.1), (1.6, 1.8, .6), (0.8, 2.2, .8)))
 
     # --- the field and the tower (z 6), the evening / night shade (z 7)
     od.ground(sc, ground, z=6)
@@ -151,15 +148,9 @@ def scene():
 
     # --- birds, rain / snow in front (snow lies scattered over the field), lightning, brightness
     od.birds(sc, sc.layer("birds", z=10), rows=(0, 1, 2), seed=15)
-    od.precip(sc, rain_far, sc.layer("rain", z=20), snow_on=Rect(0, 5, W, 6), land="scatter", max_lying=14)
-    od.levels(sc)
-    od.lightning(sc, bolts, sc.layer("light", z=22))
-    sc.warmup(40000)
+    od.weather_front(sc, behind, snow_on=Rect(0, 5, W, 6), land="scatter", max_lying=14)
     return sc
 
 
 if __name__ == "__main__":
-    out = _P(__file__).resolve().parents[2] / ".build" / "scenes" / "13x11" / "field.lps"
-    out.parent.mkdir(parents=True, exist_ok=True)
-    scene().write(out)
-    print(out)
+    main(scene, __file__)

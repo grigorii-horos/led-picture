@@ -46,6 +46,20 @@ def frame_px(f):
     return out
 
 
+def px_of(cells):
+    """{(x, y): rgba} -> a visible W*H RGBA list (cells off the canvas are dropped)"""
+    out = [(0, 0, 0, 0)] * (W * H)
+    for (x, y), c in cells.items():
+        if 0 <= x < W and 0 <= y < H:
+            out[y * W + x] = c
+    return out
+
+
+def tops(frame):
+    """the first drawn cell of every column of a frame (roofs, crowns, the ground): where falling snow lands"""
+    return [(x, min(y for y in range(H) if frame[y * W + x][3] == 255)) for x in range(W)]
+
+
 def lc(col, alpha=1.0, floor=45):
     """a screen colour -> the linear LED RGBA the old render wrote for it (srgb, saturate 1.5, floor)"""
     return hexrgba(led_hex(col, alpha, floor=floor))
@@ -338,6 +352,20 @@ STARS = [(1, 1), (4, 0), (7, 2), (10, 1), (12, 3), (3, 3), (8, 0)]
 SHADE = {"evening": ((40, 20, 50), .35), "night": ((5, 8, 30), .35)}   
 
 
+# the meadow of the scenes with a plain one: (top, bottom) by season
+GRASS = {"spring": ((95, 195, 60), (45, 140, 40)), "summer": ((60, 170, 45), (30, 115, 35)),
+         "autumn": ((175, 145, 45), (120, 85, 30)), "winter": ((228, 235, 252), (185, 200, 235))}
+
+
+def meadow(season, depth, p, flowers):
+    """the plain meadow: the season's grass at `depth` (0 top .. 1 bottom), flowers {(x, y): colour} in spring and,
+    paler, in summer"""
+    c = mix(*GRASS[season], depth)
+    if season in ("spring", "summer") and p in flowers:
+        c = mix(c, flowers[p], .8 if season == "spring" else .5)
+    return c
+
+
 def season_cond(names):
     """a set of seasons -> one literal (summer, the default, by exclusion)"""
     names = set(names)
@@ -429,6 +457,7 @@ def ground(sc, draw, z, name="ground"):
     for f, sns in group(day):
         G.state(f, when=season_cond(sns), fade_ms=3000)
     D = sc.layer("dusk", z=z + 1)
+    D.veil = True
     for td in ("evening", "night"):
         ov = {sn: [over(d, t) for d, t in zip(day[sn], fr(sn, td))] for sn in SEASONS}
         for f, sns in group(ov):
@@ -448,3 +477,24 @@ def wind_waves(sc, z, area, col, wavelength, when=None, levels=((.12, 6000), (.3
         L.wave(area, "right", speed=wavelength * 1000 / period, width=4, colour=lc(col, amp, floor=0))
         out.append(L)
     return out
+
+
+# --- the frame every outdoor scene shares: what passes behind its ground, what falls in front --------
+
+def weather_behind(sc, moon_at, heavy_rows=4, **clouds_kw):
+    """Between the sky (z 0) and the scene's own ground (z 6): clouds 1 (`clouds_kw`: as clouds()), rain clouds 2, the
+    moon 3, lightning bolts 4, the far rain 5. -> what weather_front needs"""
+    clouds(sc, sc.layer("clouds", z=1), **clouds_kw)
+    overcast(sc, layer_z=2, heavy_rows=heavy_rows)
+    moon(sc, *moon_at, z=3)
+    return sc.layer("bolts", z=4), sc.layer("rain-far", z=5)
+
+
+def weather_front(sc, behind, **snow_kw):
+    """In front of everything: rain or snow 20 (`snow_kw`: where the snow lies, as precip()), the brightness by time and
+    weather, the light of a lightning 22; the scene starts lived-in (warmup)."""
+    bolts, rain_far = behind
+    precip(sc, rain_far, sc.layer("rain", z=20), **snow_kw)
+    levels(sc)
+    lightning(sc, bolts, sc.layer("light", z=22))
+    sc.warmup(40000)

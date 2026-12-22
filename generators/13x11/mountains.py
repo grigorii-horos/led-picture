@@ -22,7 +22,7 @@ import sys
 from pathlib import Path as _P
 sys.path.insert(0, str(_P(__file__).resolve().parents[2] / "tools" / "lib"))
 from ledlib import mix, birds                                            # noqa: E402
-from scene import Scene, Mask, ByValue                                            # noqa: E402
+from scene import Scene, Mask, ByValue, main  # noqa: E402
 import outdoors as od                                                    # noqa: E402
 
 W, H = 13, 11
@@ -89,12 +89,8 @@ def scene():
     sc = Scene(W, H, seed=23)
     # --- the sky and what passes behind the mountains
     od.sky(sc, lambda x: 7.0, z=0)
-    od.clouds(sc, sc.layer("clouds", z=1), rows=((0.3, 3.0, 1.0), (1.4, 2.2, .7), (0.8, 1.5, .55)), dry=2, pause=(40000, 200000),
-              least=ByValue("weather", {0: 1, 1: 1, 2: 2}))
-    od.overcast(sc, layer_z=2)
-    od.moon(sc, 6, 0, z=3)
-    bolts = sc.layer("bolts", z=4)
-    rain_far = sc.layer("rain-far", z=5)
+    behind = od.weather_behind(sc, moon_at=(6, 0), rows=((0.3, 3.0, 1.0), (1.4, 2.2, .7), (0.8, 1.5, .55)), dry=2,
+                               pause=(40000, 200000), least=ByValue("weather", {0: 1, 1: 1, 2: 2}))
 
     # --- the mountains and the meadow (z 6), the evening / night shade (z 7)
     _, _, day = od.ground(sc, ground, z=6)
@@ -116,17 +112,9 @@ def scene():
     od.birds(sc, layer, rows=(1, 2, 3, 5), seed=20, pause=(8000, 25000), group=flock)
 
     # --- rain / snow in front (snow lies on the top of every column), lightning, brightness
-    winter = day["winter"]
-    tops = [(x, min(y for y in range(H) if winter[y * W + x][3] == 255)) for x in range(W)]
-    od.precip(sc, rain_far, sc.layer("rain", z=20), snow_on=tops, max_lying=10)
-    od.levels(sc)
-    od.lightning(sc, bolts, sc.layer("light", z=22))
-    sc.warmup(40000)
+    od.weather_front(sc, behind, snow_on=od.tops(day["winter"]), max_lying=10)
     return sc
 
 
 if __name__ == "__main__":
-    out = _P(__file__).resolve().parents[2] / ".build" / "scenes" / "13x11" / "mountains.lps"
-    out.parent.mkdir(parents=True, exist_ok=True)
-    scene().write(out)
-    print(out)
+    main(scene, __file__)

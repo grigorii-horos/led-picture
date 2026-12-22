@@ -18,7 +18,7 @@ import sys
 from pathlib import Path as _P
 sys.path.insert(0, str(_P(__file__).resolve().parents[2] / "tools" / "lib"))
 from ledlib import mix                                                   # noqa: E402
-from scene import Scene, Range, Hover                                    # noqa: E402
+from scene import Scene, Range, Hover, main  # noqa: E402
 import outdoors as od                                                    # noqa: E402
 
 W, H = 13, 11
@@ -28,8 +28,6 @@ def hill(x):                                # the ground line: a hill on the lef
     return 8.3 - 1.0 * math.exp(-((x - 3) / 2.6) ** 2)
 
 
-GRASS = {"spring": ((95, 195, 60), (45, 140, 40)), "summer": ((60, 170, 45), (30, 115, 35)),
-         "autumn": ((175, 145, 45), (120, 85, 30)), "winter": ((228, 235, 252), (185, 200, 235))}
 CROWN = {"spring": (255, 160, 200), "summer": (35, 140, 40), "autumn": (240, 120, 20), "winter": None}
 FLOWERS = {(1, 9): (255, 90, 160), (6, 10): (255, 220, 0), (8, 9): (255, 255, 230), (10, 10): (255, 90, 160)}
 TREE_CROWN = {(11, 3), (12, 3), (10, 4), (11, 4), (12, 4), (11, 5), (12, 5)}
@@ -46,11 +44,7 @@ def ground(season, x, y):
         return mix(c, (0, 0, 0), .2) if px == 12 else c
     if py < hill(px):
         return None
-    top, bot = GRASS[season]
-    c = mix(top, bot, (py - hill(px)) / 3)
-    if season in ("spring", "summer") and (px, py) in FLOWERS:
-        c = mix(c, FLOWERS[(px, py)], .8 if season == "spring" else .5)
-    return c
+    return od.meadow(season, (py - hill(px)) / 3, (px, py), FLOWERS)
 
 
 HAND = (4, 6)
@@ -83,11 +77,7 @@ def scene():
     sc = Scene(W, H, seed=31)
     # --- the sky and what passes behind the hill
     od.sky(sc, hill, z=0)
-    od.clouds(sc, sc.layer("clouds", z=1), rows=((0.6, 2.6, .9), (1.8, 2.0, .6), (0.2, 3.4, 1.1)))
-    od.overcast(sc, layer_z=2)
-    od.moon(sc, 9, 1, z=3)
-    bolts = sc.layer("bolts", z=4)
-    rain_far = sc.layer("rain-far", z=5)
+    behind = od.weather_behind(sc, moon_at=(9, 1), rows=((0.6, 2.6, .9), (1.8, 2.0, .6), (0.2, 3.4, 1.1)))
 
     # --- the hill and the tree (z 6), the evening / night shade (z 7)
     _, _, day = od.ground(sc, ground, z=6)
@@ -109,17 +99,9 @@ def scene():
 
     # --- birds, rain / snow in front (snow lies on the hill and the tree), lightning, brightness
     od.birds(sc, sc.layer("birds", z=9), rows=(0, 1, 2), seed=31)
-    winter = day["winter"]
-    tops = [(x, min(y for y in range(H) if winter[y * W + x][3] == 255)) for x in range(W)]
-    od.precip(sc, rain_far, sc.layer("rain", z=20), snow_on=tops, max_lying=10)
-    od.levels(sc)
-    od.lightning(sc, bolts, sc.layer("light", z=22))
-    sc.warmup(40000)
+    od.weather_front(sc, behind, snow_on=od.tops(day["winter"]), max_lying=10)
     return sc
 
 
 if __name__ == "__main__":
-    out = _P(__file__).resolve().parents[2] / ".build" / "scenes" / "13x11" / "kite.lps"
-    out.parent.mkdir(parents=True, exist_ok=True)
-    scene().write(out)
-    print(out)
+    main(scene, __file__)

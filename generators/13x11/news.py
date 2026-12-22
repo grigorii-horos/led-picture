@@ -17,21 +17,13 @@ import sys
 from pathlib import Path as _P
 sys.path.insert(0, str(_P(__file__).resolve().parents[2] / "tools" / "lib"))
 from ledlib import mix                                                   # noqa: E402
-from scene import Scene, Range, Pass, Still, Plane, Rect, ByVar                 # noqa: E402
+from scene import Scene, Range, Pass, Still, Plane, Rect, ByVar, main  # noqa: E402
 import outdoors as od                                                    # noqa: E402
 
 W, H = 13, 11
 CLEAR = (0, 0, 0, 0)
 ANCHOR_MS, GAP_MS, STORY_MS, RAMP_MS = 10000, 600, 18000, 6000
 STORIES = ["weather", "football", "rocket", "traffic", "whale", "fireworks", "stocks", "cat"]
-
-
-def px_of(cells):
-    out = [CLEAR] * (W * H)
-    for (x, y), c in cells.items():
-        if 0 <= x < W and 0 <= y < H:
-            out[y * W + x] = c
-    return out
 
 
 def fill(c, x0=0, y0=0, x1=W - 1, y1=H - 1):
@@ -73,7 +65,7 @@ def anchor_layers(sc, z):
         cells[(x, y)] = L((50, 90, 170))
     cells.update(fill(L((150, 160, 185)), 0, 8, W - 1, 8))                                 # the desk's lit edge
     cells.update(fill(L((30, 45, 95)), 0, 9, W - 1, 9))                                    # the desk front
-    bg.state(px_of(cells))
+    bg.state(od.px_of(cells))
     person = sc.layer("anchor", z=z + 1, when=on, fade_ms=0)
     p = {}
     p.update(fill(L(HAIR), 5, 1, 7, 1))                                                    # hair
@@ -89,7 +81,7 @@ def anchor_layers(sc, z):
     p[(6, 7)] = L(TIE)
     p[(4, 8)] = p[(8, 8)] = L(SKIN)                                                        # hands on the desk
     p[(6, 8)] = p[(7, 8)] = L((245, 245, 235))                                             # papers
-    person.state(px_of(p))
+    person.state(od.px_of(p))
     person.flicker([(6, 4)], colours=[L((130, 55, 50)), L((70, 25, 25)), L(SKIN), L((100, 40, 35))],
                    period_ms=Range(140, 260))                                           # talking
     person.flicker([(5, 3), (7, 3)], colours=[L((45, 30, 30))] * 7 + [L(SKIN)], period_ms=Range(2500, 4000))  # blinks
@@ -97,12 +89,12 @@ def anchor_layers(sc, z):
     # a still ticker (owner: the running light read as a lamp): a red strip with white dashes like words
     strip = fill(L((150, 20, 25)), 0, 10, W - 1, 10)
     strip.update({(x, 10): L((235, 225, 220)) for x in (1, 2, 4, 5, 6, 8, 10, 11)})
-    ticker.state(px_of(strip))
+    ticker.state(od.px_of(strip))
     # the preview box (4 x 3, top right) showing the next story
     box = sc.layer("preview", z=z + 3, when=on, fade_ms=0)
     for k, icon in enumerate(PREVIEWS):
         cells = {(9 + x, y): L(c) for (x, y), c in icon.items()}
-        box.state(px_of(cells), when=f"s{k}", fade_ms=0)
+        box.state(od.px_of(cells), when=f"s{k}", fade_ms=0)
 
 
 B, Y, G, R, Wt, D = (40, 120, 230), (255, 215, 60), (40, 150, 50), (220, 40, 40), (240, 240, 240), (15, 15, 30)
@@ -125,10 +117,10 @@ PREVIEWS = [  # 4 x 3 icons, one per story
 def weather(sc, z, k):
     on = story(k)
     sky = sc.layer("w-sky", z=z, when=on, fade_ms=0)
-    sky.state(px_of(grad((120, 130, 150), (170, 175, 185))), when="weather>=2", fade_ms=0)
-    sky.state(px_of(grad((40, 125, 255), (160, 215, 255))), fade_ms=0)
+    sky.state(od.px_of(grad((120, 130, 150), (170, 175, 185))), when="weather>=2", fade_ms=0)
+    sky.state(od.px_of(grad((40, 125, 255), (160, 215, 255))), fade_ms=0)
     sun = sc.layer("w-sun", z=z + 1, when=on + "+!weather>=2", fade_ms=0)
-    sun.state(px_of(fill(L((255, 225, 90)), 2, 2, 3, 3)))
+    sun.state(od.px_of(fill(L((255, 225, 90)), 2, 2, 3, 3)))
     sun.flicker([(1, 1), (4, 1), (1, 4), (4, 4)], colours=[L((255, 225, 90), .6), CLEAR], period_ms=Range(800, 1400))
     cl = sc.layer("w-clouds", z=z + 2, when=on + "+weather>=1", fade_ms=0)
     cloud = sprite_of(sc, {**fill(L((245, 245, 250)), 1, 0, 3, 0), **fill(L((235, 238, 245)), 0, 1, 4, 1)}, 5, 2)
@@ -136,8 +128,8 @@ def weather(sc, z, k):
         sc.obj(cloud, cl, Pass([(-6, row), (W + 1, row)], sp, dir="fwd", pause=Range(500, 2500), flip=False),
                when=on + "+weather>=1", fade_ms=0)
     ground = sc.layer("w-ground", z=z + 3, when=on, fade_ms=0)
-    ground.state(px_of(fill(L((230, 236, 250)), 0, 8, W - 1, 10)), when="season=winter", fade_ms=0)
-    ground.state(px_of(fill(L((60, 160, 50)), 0, 8, W - 1, 10)), fade_ms=0)
+    ground.state(od.px_of(fill(L((230, 236, 250)), 0, 8, W - 1, 10)), when="season=winter", fade_ms=0)
+    ground.state(od.px_of(fill(L((60, 160, 50)), 0, 8, W - 1, 10)), fade_ms=0)
     fall = sc.layer("w-fall", z=z + 4, when=on, fade_ms=0)
     sc.particles([L((175, 195, 235), .85)], [Plane(fall)], rate=10, velocity=Range(6, 9), drift=.5,
                  when=od.rains(on + "+weather>=2"))
@@ -163,9 +155,9 @@ def football(sc, z, k):
     cells.update({(10, y): L(Wt) for y in range(4, 8)})                                    # the goal
     cells.update({(11, y): L((170, 170, 180), .6) for y in range(4, 8)})
     cells[(11, 4)] = L(Wt)
-    f.state(px_of(cells))
+    f.state(od.px_of(cells))
     cheer = sc.layer("f-goal", z=z + 1, when=goal, fade_ms=0)
-    cheer.state(px_of({**{(x, y): L(crowd[(x + y) % 6]) for x in range(W) for y in (1, 2)},
+    cheer.state(od.px_of({**{(x, y): L(crowd[(x + y) % 6]) for x in range(W) for y in (1, 2)},
                        **{(11, y): L((170, 170, 180), .6) for y in range(5, 8)}}))
     cheer.flicker([(x, y) for x in range(W) for y in (1, 2)], colours=[L(c) for c in crowd], period_ms=Range(250, 600))
     cheer.flicker([(11, y) for y in range(5, 8)], colours=[L((170, 170, 180), .6), L(Wt)], period_ms=Range(200, 400))
@@ -195,14 +187,14 @@ def rocket(sc, z, k):
     cells.update({(8, y): L((150, 60, 40)) for y in range(2, 9)})                          # the tower
     for y in (3, 5, 7):
         cells[(7, y)] = L((150, 60, 40))
-    bg.state(px_of(cells))
+    bg.state(od.px_of(cells))
     body = {(0, 0): L(R), (0, 1): L(Wt), (0, 2): L(Wt), (0, 3): L((200, 200, 210))}
     pad = sc.layer("r-pad", z=z + 1, when=on + "+!slot>=12", fade_ms=0)
-    pad.state(px_of({(5, 5 + y): c for (_, y), c in body.items()}))
+    pad.state(od.px_of({(5, 5 + y): c for (_, y), c in body.items()}))
     # the fire at the base: from ignition until the rocket is well up
     fire = sc.layer("r-fire", z=z + 2, when=lit + "+!boost>=6", fade_ms=0)
     base = [(4, 8), (5, 8), (6, 8), (3, 9), (4, 9), (5, 9), (6, 9), (7, 9)]
-    fire.state(px_of({p: L((255, 170, 50), .9) for p in base}))
+    fire.state(od.px_of({p: L((255, 170, 50), .9) for p in base}))
     fire.flicker(base, colours=[L((255, 240, 170)), L((255, 190, 60)), L((255, 110, 30)), L((255, 220, 120), .7)],
                  period_ms=Range(90, 200))
     smoke = sc.layer("r-smoke", z=z + 3, when=on, fade_ms=0)
@@ -241,7 +233,7 @@ def traffic(sc, z, k):
     for x in range(0, W, 3):
         cells[(x, 7)] = L((220, 220, 200))                                                 # the middle line
     cells.update(fill(L((90, 90, 95)), 0, 10, W - 1, 10))
-    bg.state(px_of(cells))
+    bg.state(od.px_of(cells))
     windows = [(1, 3), (3, 2), (4, 4), (6, 4), (8, 1), (9, 3), (11, 3), (12, 4)]
     bg.flicker(windows, colours=[L((255, 210, 100))] * 3 + [L((35, 35, 50))], period_ms=Range(3000, 7000))
     cars = sc.layer("t-cars", z=z + 1, when=on, fade_ms=0)
@@ -253,7 +245,7 @@ def traffic(sc, z, k):
             sc.obj(spr, cars, Pass(path, sp * (1 + .15 * i), dir="fwd", pause=Range(800 + 900 * i, 2500 + 900 * i),
                                    flip=False), when=on, fade_ms=0)
     light = sc.layer("t-light", z=z + 2, when=on, fade_ms=0)
-    light.state(px_of({(12, 6): L((30, 30, 30)), (12, 5): L((30, 30, 30))}))
+    light.state(od.px_of({(12, 6): L((30, 30, 30)), (12, 5): L((30, 30, 30))}))
     light.flicker([(12, 5)], colours=[L(R)] * 3 + [L((30, 30, 30))] * 3, period_ms=Range(4000, 4000))
     light.flicker([(12, 6)], colours=[L((30, 30, 30))] * 3 + [L((60, 230, 90))] * 3, period_ms=Range(4000, 4000))
 
@@ -263,7 +255,7 @@ def whale(sc, z, k):
     bg = sc.layer("wh-sea", z=z, when=on, fade_ms=0)
     cells = grad((120, 190, 255), (200, 230, 255), 0, 5)
     cells.update(grad((30, 110, 200), (10, 50, 120), 6, 10))
-    bg.state(px_of(cells))
+    bg.state(od.px_of(cells))
     bg.wave(Rect(0, 6, W, 5), "right", speed=2, width=3, colour=L((90, 170, 240)))
     beast = sc.layer("wh-whale", z=z + 1, when=on, fade_ms=0)
     # a bigger whale (owner: it did not read), 7 x 3, head to the right: dark back, white belly, an eye, the tail
@@ -279,7 +271,7 @@ def whale(sc, z, k):
     sc.particles([L((235, 245, 255)), L((190, 225, 255), .8)], [Plane(beast)], rate=8, velocity=Range(1.5, 3),
                  life=Range(400, 900), attach=(whale_o, 0, 1), when=on)
     front = sc.layer("wh-front", z=z + 2, when=on, fade_ms=0)
-    front.state(px_of(fill(L((25, 95, 185), .95), 0, 7, W - 1, 10)))
+    front.state(od.px_of(fill(L((25, 95, 185), .95), 0, 7, W - 1, 10)))
     front.wave(Rect(0, 7, W, 1), "right", speed=2.5, width=2, colour=L((200, 230, 255)))
     splash = sc.layer("wh-splash", z=z + 3, when=on, fade_ms=0)
     sc.particles([L((230, 245, 255)), L((180, 220, 255), .8)], [Plane(splash)], rate=3, velocity=Range(-3, -1.5),
@@ -292,7 +284,7 @@ def fireworks(sc, z, k):
     cells = grad((5, 5, 25), (25, 20, 50), 0, 7)
     for x0, x1, top in ((0, 1, 7), (2, 3, 6), (4, 6, 8), (7, 8, 5), (9, 10, 7), (11, 12, 6)):
         cells.update(fill(L((20, 20, 30)), x0, top, x1, 10))
-    bg.state(px_of(cells))
+    bg.state(od.px_of(cells))
     bg.flicker([(1, 8), (2, 7), (3, 9), (5, 9), (7, 6), (8, 8), (10, 9), (11, 7), (12, 9)],
                colours=[L((255, 210, 100))] * 3 + [L((20, 20, 30))], period_ms=Range(3000, 7000))
     sky = sc.layer("fw-sky", z=z + 1, when=on, fade_ms=0)
@@ -378,7 +370,7 @@ def stocks(sc, z, k):
             cells[(x, y)] = L((25, 35, 70))
     for y in (3, 6, 9):
         cells.update({(x, y): L((25, 35, 70)) for x in range(W)})
-    bg.state(px_of(cells))
+    bg.state(od.px_of(cells))
     bg.flicker([(11, 1)], colours=[L((90, 255, 120))] * 3 + [L((255, 60, 60))] * 2, period_ms=Range(5000, 5000))
     chart = sc.layer("s-chart", z=z + 1, when=on, fade_ms=0)
 
@@ -410,7 +402,7 @@ def cat(sc, z, k):
     cells = grad((230, 200, 150), (200, 160, 110), 0, 7)
     cells.update({(x, y): L((150, 95, 55) if (x + y) % 4 else (125, 80, 45)) for x in range(W) for y in range(8, H)})
     cells.update(fill(L((120, 170, 220)), 9, 2, 11, 4))                                    # a window
-    bg.state(px_of(cells))
+    bg.state(od.px_of(cells))
     play = sc.layer("c-play", z=z + 1, when=on, fade_ms=0)
     o = (255, 150, 40)
     run = [{(0, 0): L(o), (2, 0): L(o), (0, 1): L(o), (1, 1): L(o), (2, 1): L(o), (3, 1): L(o), (6, 1): L(R)},
@@ -437,7 +429,7 @@ def scene():
             sc.event(None, f"s{k}", 1, rise_ms=0, hold=hold, fall_ms=0, group="stories")
 
     static = sc.layer("static", z=0)
-    static.state(px_of(fill(L((90, 90, 95)))))
+    static.state(od.px_of(fill(L((90, 90, 95)))))
     static.flicker(Rect(0, 0, W, H), colours=[L((30, 30, 35)), L((120, 120, 125)), L((200, 200, 205)),
                                               L((60, 60, 65))], period_ms=Range(80, 180))
     z = 2
@@ -450,7 +442,4 @@ def scene():
 
 
 if __name__ == "__main__":
-    out = _P(__file__).resolve().parents[2] / ".build" / "scenes" / "13x11" / "news.lps"
-    out.parent.mkdir(parents=True, exist_ok=True)
-    scene().write(out)
-    print(out)
+    main(scene, __file__)

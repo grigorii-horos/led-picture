@@ -20,7 +20,7 @@ import sys
 from pathlib import Path as _P
 sys.path.insert(0, str(_P(__file__).resolve().parents[2] / "tools" / "lib"))
 from ledlib import mix                                                     # noqa: E402
-from scene import Scene, ByValue, Range, Pass, Plane                       # noqa: E402
+from scene import Scene, ByValue, Range, Pass, Plane, main  # noqa: E402
 import outdoors as od                                                      # noqa: E402
 
 W, H = 13, 11
@@ -102,11 +102,7 @@ def scene():
     sc = Scene(W, H, seed=41)
     # --- the sky and what passes behind the hills
     od.sky(sc, far_hill, z=0)
-    od.clouds(sc, sc.layer("clouds", z=1), rows=((0.4, 2.6, .8), (1.6, 2.0, .6), (0.0, 3.4, 1.0)))
-    od.overcast(sc, layer_z=2)
-    od.moon(sc, 10, 1, z=3)
-    bolts = sc.layer("bolts", z=4)
-    rain_far = sc.layer("rain-far", z=5)
+    behind = od.weather_behind(sc, moon_at=(10, 1), rows=((0.4, 2.6, .8), (1.6, 2.0, .6), (0.0, 3.4, 1.0)))
 
     # --- the hills, the rails, the field, the tree (z 6), the evening / night shade (z 7)
     _, _, day = od.ground(sc, ground, z=6)
@@ -131,15 +127,9 @@ def scene():
     winter = day["winter"]
     snow_on = [(x, y) for x in range(W) for y in range(RAIL_Y, H)] + [(0, 3), (1, 4), (2, 4)]   # the bare tree's tops
     assert all(winter[y * W + x][3] == 255 for x, y in snow_on)
-    od.precip(sc, rain_far, sc.layer("rain", z=20), snow_on=snow_on, land="scatter", max_lying=12)
-    od.levels(sc)
-    od.lightning(sc, bolts, sc.layer("light", z=22))
-    sc.warmup(40000)
+    od.weather_front(sc, behind, snow_on=snow_on, land="scatter", max_lying=12)
     return sc
 
 
 if __name__ == "__main__":
-    out = _P(__file__).resolve().parents[2] / ".build" / "scenes" / "13x11" / "train.lps"
-    out.parent.mkdir(parents=True, exist_ok=True)
-    scene().write(out)
-    print(out)
+    main(scene, __file__)

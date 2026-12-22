@@ -18,7 +18,7 @@ import sys
 from pathlib import Path as _P
 sys.path.insert(0, str(_P(__file__).resolve().parents[2] / "tools" / "lib"))
 from ledlib import mix, smooth, render, birds                            # noqa: E402
-from scene import Scene, Range, Rect, Plane                              # noqa: E402
+from scene import Scene, Range, Rect, Plane, main  # noqa: E402
 import outdoors as od                                                    # noqa: E402
 
 W, H = 13, 11
@@ -151,6 +151,7 @@ def scene():
             ks = list(range(7 * j, min(len(BANK), 7 * j + 8)))
             conds = ([lit[ks[0] - 1]] if j else []) + (["!" + lit[ks[-1]]] if ks[-1] + 1 < len(BANK) else [])
             L = sc.layer(f"{part}-{j}", z=z, when="+".join(conds) or None, fade_ms=300)
+            L.veil = part == "shade"
             for k in reversed(ks):
                 L.state(states[k], when=lit[k - 1] if k != ks[0] else None, fade_ms=300)
 
@@ -172,7 +173,4 @@ def scene():
 
 
 if __name__ == "__main__":
-    out = _P(__file__).resolve().parents[2] / ".build" / "scenes" / "13x11" / "rainbow.lps"
-    out.parent.mkdir(parents=True, exist_ok=True)
-    scene().write(out)
-    print(out)
+    main(scene, __file__)
