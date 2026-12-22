@@ -65,7 +65,7 @@ def test_fetch_failure_keeps_last_weather():
     st.step(datetime(2026, 6, 21, 9, 0, tzinfo=UTC))
     st.fetch = lambda la, lo: (_ for _ in ()).throw(OSError("offline"))
     st.step(datetime(2026, 6, 21, 9, 10, tzinfo=UTC))
-    assert sent[-1].endswith("weather=2")
+    assert sent[-1].endswith("weather=2,thaw=false")
 
 
 def test_send_failure_does_not_stop_the_loop():
@@ -83,3 +83,14 @@ def test_far_west_sunset_is_evening():
 def test_far_east_sunrise_is_morning():
     # Tokyo, 2026-06-20 20:00 UTC = 05:00 local, just after sunrise
     assert flags.compute(35.68, 139.69, datetime(2026, 6, 20, 20, 0, tzinfo=UTC), calm())["time"] == "morning"
+
+
+@pytest.mark.parametrize("month, code, deg, thaw", [
+    (12, 61, 0.5, "true"),       # it rains: rain whatever the thermometer says
+    (12, 73, 3, "false"),        # it snows
+    (12, 3, 9, "true"),          # no word on what falls: by the temperature
+    (12, 3, -4, "false"),
+    (6, 61, 20, "false")])       # only a winter can thaw
+def test_thaw_is_a_winter_day_with_rain(month, code, deg, thaw):
+    w = {**calm(), "weather_code": code, "temperature_2m": deg}
+    assert flags.compute(*BERLIN, datetime(2026, month, 21, 11, 0, tzinfo=UTC), w)["thaw"] == thaw

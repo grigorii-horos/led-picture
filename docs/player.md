@@ -94,4 +94,5 @@ Switching between scenes cross-fades the last frame of the old one into the new 
 through black. Values the reference scenes use (`tools/flags.py`,
 `ha/blueprints/led_picture_flags.yaml`): `time` morning/day/evening/night, `season`, `moon`
 new/first/full/last, `weather` 0..5 (0 calm, 1 windy, 2 rain/snow, 3 rain with wind, 4
-pouring/hail, 5 thunderstorm); optional `away`, `vacuum`, `heating` (true/false).
+pouring/hail, 5 thunderstorm), `thaw` true/false (winter, but it rains instead of snowing; the snow on the ground
+stays); optional `away`, `vacuum`, `heating` (true/false).

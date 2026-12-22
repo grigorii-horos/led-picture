@@ -8,6 +8,7 @@ forecast (no key). The same keys as ha/blueprints/led_picture_flags.yaml:
   moon    = new | first | full | last
   weather = 0 calm, 1 windy (> 6 m/s), 2 rain or snow (>= 0.3 mm/h), 3 rain with wind,
             4 pouring / hail (>= 4 mm/h), 5 thunderstorm
+  thaw    = true | false (winter, but what falls is rain: above zero)
 
   tools/flags.py --profile P.json --lat 52.52 --lon 13.40           # once
   tools/flags.py --host 192.168.1.50 --lat .. --lon .. --every 600  # every 10 minutes
@@ -25,7 +26,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-KEYS = ("time", "season", "moon", "weather")
+KEYS = ("time", "season", "moon", "weather", "thaw")
+SNOW_CODES = (71, 73, 75, 77, 85, 86)        # WMO: snow fall, snow grains, snow showers
 NEW_MOON = datetime(2000, 1, 6, 18, 14, tzinfo=timezone.utc)
 SYNODIC = 29.530588853
 
@@ -62,6 +64,14 @@ def weather_level(w):
     return 1 if windy else 0
 
 
+def thaw(season, w):
+    """Winter, but what falls is rain: the code says rain, or says nothing of the kind and it is 2 C or more"""
+    if season != "winter" or not w:
+        return False
+    code = int(w.get("weather_code", 0))
+    return code not in SNOW_CODES and (51 <= code <= 67 or 80 <= code <= 82 or float(w.get("temperature_2m", 0)) >= 2)
+
+
 def compute(lat, lon, now, weather):
     elev, rising = sun(lat, lon, now)
     t = "night" if elev < -6 else "day" if elev >= 10 else "morning" if rising else "evening"
@@ -69,7 +79,8 @@ def compute(lat, lon, now, weather):
     season = "winter" if m in (12, 1, 2) else "spring" if m in (3, 4, 5) else "summer" if m in (6, 7, 8) else "autumn"
     ph = ((now - NEW_MOON).total_seconds() / 86400 / SYNODIC) % 1
     moon = "new" if ph < .125 or ph >= .875 else "first" if ph < .375 else "full" if ph < .625 else "last"
-    return {"time": t, "season": season, "moon": moon, "weather": weather_level(weather) if weather else 0}
+    return {"time": t, "season": season, "moon": moon, "weather": weather_level(weather) if weather else 0,
+            "thaw": str(thaw(season, weather)).lower()}
 
 
 def as_set(f):
@@ -78,7 +89,7 @@ def as_set(f):
 
 def fetch_weather(lat, lon):
     url = (f"https://api.open-meteo.com/v1/forecast?latitude={lat}&longitude={lon}"
-           "&current=weather_code,precipitation,wind_speed_10m&wind_speed_unit=ms")
+           "&current=weather_code,precipitation,wind_speed_10m,temperature_2m&wind_speed_unit=ms")
     with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "led-picture-flags"}),
                                 timeout=15) as r:
         return json.loads(r.read())["current"]

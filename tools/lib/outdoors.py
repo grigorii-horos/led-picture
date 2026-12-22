@@ -3,7 +3,8 @@
 brightness, objects for clouds and birds, particles for rain and snow, events and objects for lightning.
 
 Values (as before, from HA or /flags): time = morning|day|evening|night, season = spring|summer|autumn|winter,
-moon = new|first|full|last, weather = 0..5 (>= 1 windy, >= 2 rain or snow, >= 4 dense, >= 5 thunder).
+moon = new|first|full|last, weather = 0..5 (>= 1 windy, >= 2 rain or snow, >= 4 dense, >= 5 thunder),
+thaw = true: a winter day above zero, its rain is rain and not snow (the snow on the ground stays).
 Everything is written so that with no values at all a plain day shows."""
 import math
 import random
@@ -19,7 +20,13 @@ NIGHT, EVENING, MORNING = "time=night", "time=evening", "time=morning"
 WET = "weather>=2"
 OUTDOORS = "!time=night+!weather>=2"
 STORM = "weather>=5+!season=winter"
+SNOWS = "season=winter+!thaw"               # what falls: snow in winter unless it thaws, rain otherwise
 TOD = {"day": "!time=evening|night", "evening": EVENING, "night": NIGHT}
+
+
+def rains(when):
+    """`when` (one conjunction) + it falls as rain (the complement of SNOWS)"""
+    return f"{when}+!season=winter,{when}+thaw"
 
 
 # --- colour conversion: the old frame strings -> RGBA lists for scene.py -------------------------
@@ -249,8 +256,8 @@ def levels(sc):
     sc.brightness(ByValue("weather", {3: 0, 4: -1}))
 
 
-def precip(sc, far, near, winter="season=winter", snow_on=None, land="first", max_lying=12):
-    """Rain or snow while weather >= 2 (snow in winter), particles over the whole width at three depths:
+def precip(sc, far, near, snow_on=None, land="first", max_lying=12):
+    """Rain or snow while weather >= 2 (snow in winter unless it thaws: SNOWS), particles over the whole width at three depths:
     a far plane behind the trees (dim, slow), a middle and a near one in front (brighter, faster). The
     weather sets the density and the slant. snow_on (a surface mask: cells, Rect, Mask): the middle plane's
     snowflakes lie there (`land` 'first': the first cell reached, roofs and tops; 'scatter': over a field of
@@ -263,7 +270,7 @@ def precip(sc, far, near, winter="season=winter", snow_on=None, land="first", ma
                      [Plane(far, share=2, speed=.7, bright=.55), Plane(near, share=2, speed=1, bright=.85),
                       Plane(near, share=1, speed=1.3, bright=1)],
                      rate=rate, velocity=vel, drift=ByValue("weather", {2: .5, 5: 2.5}), max_alive=56,
-                     when=when + "+!" + winter)
+                     when=rains(when))
     flake = lc((235, 240, 255), 1, floor=0)
     surf = None if snow_on is None else sc.surface(snow_on, max_lying)
     extra = {} if surf is None else dict(lie_ms=Range(20000, 40000), melt_ms=2000)
@@ -271,7 +278,7 @@ def precip(sc, far, near, winter="season=winter", snow_on=None, land="first", ma
                  [Plane(far, share=2, speed=.7, bright=.6), Plane(near, share=2, speed=1, bright=.9, surface=surf, land=land),
                   Plane(near, share=1, speed=1.3, bright=1)],
                  rate=ByValue("weather", {1: 0, 2: 1.3, 3: 1.6, 4: 2.8}), velocity=Range(.5, .9), wobble=.35,
-                 drift=ByValue("weather", {2: .15, 5: .7}), max_alive=56, when=WET + "+" + winter, **extra)
+                 drift=ByValue("weather", {2: .15, 5: .7}), max_alive=56, when=WET + "+" + SNOWS, **extra)
 
 
 def lightning(sc, bolts, light):

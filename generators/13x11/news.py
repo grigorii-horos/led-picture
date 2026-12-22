@@ -140,9 +140,9 @@ def weather(sc, z, k):
     ground.state(px_of(fill(L((60, 160, 50)), 0, 8, W - 1, 10)), fade_ms=0)
     fall = sc.layer("w-fall", z=z + 4, when=on, fade_ms=0)
     sc.particles([L((175, 195, 235), .85)], [Plane(fall)], rate=10, velocity=Range(6, 9), drift=.5,
-                 when=on + "+weather>=2+!season=winter")
+                 when=od.rains(on + "+weather>=2"))
     sc.particles([L((240, 245, 255))], [Plane(fall)], rate=3, velocity=Range(1, 1.8), wobble=.4,
-                 when=on + "+weather>=2+season=winter")
+                 when=f"{on}+weather>=2+{od.SNOWS}")
 
 
 def football(sc, z, k):
